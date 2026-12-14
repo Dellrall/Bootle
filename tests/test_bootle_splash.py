@@ -1,4 +1,4 @@
-"""Headless tests for gui/booto_splash.py: arguments, pid file, bar maths, --help without a display."""
+"""Headless tests for gui/bootle_splash.py: arguments, pid file, bar maths, --help without a display."""
 
 import os
 import subprocess
@@ -10,8 +10,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 GUI = os.path.join(os.path.dirname(HERE), "gui")
 sys.path.insert(0, GUI)
 
-import booto_gui_core as core  # noqa: E402
-import booto_splash as splash  # noqa: E402
+import bootle_gui_core as core  # noqa: E402
+import bootle_splash as splash  # noqa: E402
 
 
 class SplashTests(unittest.TestCase):
@@ -19,8 +19,8 @@ class SplashTests(unittest.TestCase):
         self.assertEqual(splash.SPLASH_READY_FILE, core.SPLASH_READY_FILE)
         self.assertEqual(splash.SPLASH_PID_FILE, core.SPLASH_PID_FILE)
         o = splash.parse_args([])
-        self.assertEqual((o.ready_file, o.pid_file, o.timeout), ("/tmp/booto-gui.ready", "/tmp/booto-splash.pid", 12.0))
-        self.assertEqual(o.message, "Starting Booto desktop...")
+        self.assertEqual((o.ready_file, o.pid_file, o.timeout), ("/tmp/bootle-gui.ready", "/tmp/bootle-splash.pid", 12.0))
+        self.assertEqual(o.message, "Starting Bootle desktop...")
         o = splash.parse_args(["--timeout", "3.5", "--message", "Hi", "--ready-file", "/r", "--pid-file", "/p"])
         self.assertEqual((o.timeout, o.message, o.ready_file, o.pid_file), (3.5, "Hi", "/r", "/p"))
         for bad in ("0", "-1", "nan", "inf", "x", "4000"):
@@ -29,7 +29,7 @@ class SplashTests(unittest.TestCase):
 
     def test_help_without_display(self):
         env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
-        r = subprocess.run([sys.executable, os.path.join(GUI, "booto_splash.py"), "--help"],
+        r = subprocess.run([sys.executable, os.path.join(GUI, "bootle_splash.py"), "--help"],
                            env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("--ready-file", r.stdout)
@@ -78,7 +78,7 @@ class SplashTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
             pid = os.path.join(d, "pid")
-            r = subprocess.run([sys.executable, os.path.join(GUI, "booto_splash.py"), "--pid-file", pid,
+            r = subprocess.run([sys.executable, os.path.join(GUI, "bootle_splash.py"), "--pid-file", pid,
                                 "--ready-file", os.path.join(d, "ready"), "--timeout", "2"],
                                env=env, capture_output=True, text=True, timeout=20)
             self.assertEqual(r.returncode, 1)

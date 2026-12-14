@@ -1,4 +1,4 @@
-"""Live desktop assets: xfconf files parse, nothing mounts drives, and booto-desktop falls back to the TUI."""
+"""Live desktop assets: xfconf files parse, nothing mounts drives, and bootle-desktop falls back to the TUI."""
 
 import fcntl
 import glob
@@ -59,12 +59,12 @@ class DesktopAssets(unittest.TestCase):
             with open(os.path.join(d, "startx"), "w") as f:
                 f.write("#!/bin/sh\nexit %d\n" % startx_status)
             os.chmod(os.path.join(d, "startx"), 0o755)
-            env = dict(os.environ, PATH=d + ":/usr/bin:/bin", BOOTO_TUI="/bin/echo")
+            env = dict(os.environ, PATH=d + ":/usr/bin:/bin", BOOTLE_TUI="/bin/echo")
             if tty_size is None:
-                return subprocess.run([os.path.join(XFCE, "booto-desktop")], env=env, capture_output=True, text=True)
+                return subprocess.run([os.path.join(XFCE, "bootle-desktop")], env=env, capture_output=True, text=True)
             master, slave = pty.openpty()
             fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", tty_size[0], tty_size[1], 0, 0))
-            p = subprocess.Popen([os.path.join(XFCE, "booto-desktop")], env=env, stdin=slave, stdout=slave,
+            p = subprocess.Popen([os.path.join(XFCE, "bootle-desktop")], env=env, stdin=slave, stdout=slave,
                                  stderr=subprocess.DEVNULL)
             os.close(slave)
             out = b""
@@ -84,17 +84,17 @@ class DesktopAssets(unittest.TestCase):
             rc, out = self.run_desktop(status, (30, 100))
             self.assertEqual(rc, 0)
             self.assertTrue(out.startswith("\033[2J\033[H\033[?25l"), repr(out[:20]))
-            self.assertIn("\033[14;48H\033[1;97mBOOTO", out)  # centred on 30x100
+            self.assertIn("\033[14;48H\033[1;97mBOOTLE", out)  # centred on 30x100
             self.assertIn("Starting graphical desktop...", out)
             self.assertIn("Falls back to console TUI if graphics fail", out)
             self.assertIn("\033[?25h", out)  # cursor restored before exit or the TUI
         rc, out = self.run_desktop(0, (0, 0))  # unknown size: 24x80
-        self.assertIn("\033[11;38H\033[1;97mBOOTO", out)
+        self.assertIn("\033[11;38H\033[1;97mBOOTLE", out)
 
     def test_falls_back_to_tui_when_x_fails(self):
         r = self.run_desktop(1)
         self.assertEqual(r.returncode, 0)
-        self.assertEqual(r.stdout, "\n")  # BOOTO_TUI (echo) ran
+        self.assertEqual(r.stdout, "\n")  # BOOTLE_TUI (echo) ran
         self.assertIn("starting the console TUI", r.stderr)
 
     def test_no_tui_after_clean_logout(self):
@@ -109,7 +109,7 @@ class DesktopAssets(unittest.TestCase):
             os.chmod(os.path.join(d, "startx"), 0o755)
             env = {k: v for k, v in os.environ.items() if k not in ("HOME", "USER")}
             env["PATH"] = d + ":/usr/bin:/bin"
-            r = subprocess.run([os.path.join(XFCE, "booto-desktop")], env=env, capture_output=True, text=True)
+            r = subprocess.run([os.path.join(XFCE, "bootle-desktop")], env=env, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0)
             with open(seen) as f:
                 self.assertEqual(f.read(), "/root:root")
@@ -118,16 +118,16 @@ class DesktopAssets(unittest.TestCase):
     def test_xinitrc_starts_splash_before_xfce(self):
         with open(os.path.join(XFCE, "xinitrc")) as f:
             text = f.read()
-        order = [text.index(k) for k in ("xsetroot", "rm -f /tmp/booto-gui.ready /tmp/booto-splash.pid",
-                                         "/usr/local/bin/booto-splash --timeout 12", "xfconf-query",
+        order = [text.index(k) for k in ("xsetroot", "rm -f /tmp/bootle-gui.ready /tmp/bootle-splash.pid",
+                                         "/usr/local/bin/bootle-splash --timeout 12", "xfconf-query",
                                          "exec startxfce4")]
         self.assertEqual(order, sorted(order))
 
     def test_iso_installs_splash(self):
         with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:
             text = f.read()
-        self.assertIn('ln -sf /usr/local/share/booto/gui/booto_splash.py "${ROOTFS_DIR}/usr/local/bin/booto-splash"', text)
-        self.assertIn("in_chroot /usr/local/bin/booto-splash --help", text)
+        self.assertIn('ln -sf /usr/local/share/bootle/gui/bootle_splash.py "${ROOTFS_DIR}/usr/local/bin/bootle-splash"', text)
+        self.assertIn("in_chroot /usr/local/bin/bootle-splash --help", text)
 
     def test_iso_forensic_tools_without_disk_daemons(self):
         with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:
@@ -159,7 +159,7 @@ class DesktopAssets(unittest.TestCase):
         self.assertIn('initramfs-tools/scripts/*/mdadm', code)
         self.assertLess(text.index("initramfs-tools/hooks/mdadm"), text.index("update-initramfs -u"))
         # md devices are write-blocked from the moment they appear.
-        with open(os.path.join(ROOT, "assets", "udev", "90-booto-readonly.rules")) as f:
+        with open(os.path.join(ROOT, "assets", "udev", "90-bootle-readonly.rules")) as f:
             self.assertIn("|md*", f.read())
 
     def test_iso_size_and_boot_hygiene(self):
@@ -173,17 +173,17 @@ class DesktopAssets(unittest.TestCase):
         self.assertIn("Storage=volatile", text)
         self.assertIn("--invalidation-mode checked-hash", text)
         self.assertIn('rm -f "${ROOTFS_DIR}/boot"/vmlinuz-*', text)
-        # Third-party man pages must be pruned BEFORE installing Booto's own man pages.
-        self.assertLess(text.index('rm -rf "${ROOTFS_DIR}/usr/share/man"/*'), text.index('man/booto.1'))
+        # Third-party man pages must be pruned BEFORE installing Bootle's own man pages.
+        self.assertLess(text.index('rm -rf "${ROOTFS_DIR}/usr/share/man"/*'), text.index('man/bootle.1'))
         # Never prune hwdb.d (SOURCE_DATE_EPOCH can trigger systemd-hwdb-update at boot).
         code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
         self.assertNotIn("hwdb.d", code)
 
     def test_shell_syntax(self):
-        for path in ("assets/xfce/booto-desktop", "assets/xfce/xinitrc", "assets/xfce/booto-reports",
-                     "assets/booto-storage", "scripts/build_iso.sh", "scripts/setup_usb.sh"):
+        for path in ("assets/xfce/bootle-desktop", "assets/xfce/xinitrc", "assets/xfce/bootle-reports",
+                     "assets/bootle-storage", "scripts/build_iso.sh", "scripts/setup_usb.sh"):
             path = os.path.join(ROOT, path)
-            shells = ["bash"] if (path.endswith(".sh") or path.endswith("booto-storage")) else ["bash", "sh"]
+            shells = ["bash"] if (path.endswith(".sh") or path.endswith("bootle-storage")) else ["bash", "sh"]
             for sh in shells:
                 r = subprocess.run([sh, "-n", path], capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, sh + " " + path + ": " + r.stderr)

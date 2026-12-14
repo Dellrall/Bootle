@@ -1,6 +1,6 @@
-# Booto Development Milestones
+# Bootle Development Milestones
 
-Full release and milestone history for Booto. For detailed per-release changes, see [CHANGELOG.md](../CHANGELOG.md).
+Full release and milestone history for Bootle. For detailed per-release changes, see [CHANGELOG.md](../CHANGELOG.md).
 
 | Stage | Version | Description | Status |
 | :--- | :--- | :--- | :--- |
@@ -31,12 +31,12 @@ Full release and milestone history for Booto. For detailed per-release changes, 
 | **Stage 21.2** | `v1.12.2-beta` | Target Symlinks Resolved Inside the Scanned Root, Output Files Never Follow Symlinks | **Completed** |
 | **Stage 21.3** | `v1.12.3-beta` | Security & Hardening Audit: Dual Authenticode, Verdict Honesty, Symlink & FIFO Containment, Parser DoS, LVM BLKROSET, TUI & Script Fixes | **Completed** |
 | **Stage 21.4** | `v1.12.4-beta` | Real-World False-Positive Reduction & Detection Coverage: Multi-Distro Initramfs, Multi-ESP, PAM/sshd/Systemd Persistence, Signed v2 Rules Anti-Rollback & Clean-OS Zoo | **Completed** |
-| **Stage 22** | `v1.13.0-beta` | Minimal XFCE Live Desktop, Native GTK 3 `booto-gui`, Two-Way GUI/TUI Switching, `--list-drives`, `--no-mouse`, `--expert` & Zero-Automount Live ISO | **Completed** |
-| **Stage 22.1** | `v1.13.1` | Real-Hardware Desktop & UEFI Polish: Dark XFCE Panel (`Adwaita-dark`), `booto-gui` Window Controls & 768p Sizing, Clearer Non-EFI Capsule Finding Title | **Completed** |
-| **Stage 22.2** | `v1.13.2` | Full TUI↔GUI Parity & Transition Splash: Persistent USB Storage (`BOOTO_DATA`), Binary Inspector (Map/Hex/Strings), Evidence & Forensic Tools in `booto-gui`, and Console + GTK 3 Transition Splash | **Completed** |
+| **Stage 22** | `v1.13.0-beta` | Minimal XFCE Live Desktop, Native GTK 3 `bootle-gui`, Two-Way GUI/TUI Switching, `--list-drives`, `--no-mouse`, `--expert` & Zero-Automount Live ISO | **Completed** |
+| **Stage 22.1** | `v1.13.1` | Real-Hardware Desktop & UEFI Polish: Dark XFCE Panel (`Adwaita-dark`), `bootle-gui` Window Controls & 768p Sizing, Clearer Non-EFI Capsule Finding Title | **Completed** |
+| **Stage 22.2** | `v1.13.2` | Full TUI↔GUI Parity & Transition Splash: Persistent USB Storage (`BOOTLE_DATA`), Binary Inspector (Map/Hex/Strings), Evidence & Forensic Tools in `bootle-gui`, and Console + GTK 3 Transition Splash | **Completed** |
 | **Stage 23** | `v1.14.0` | Forensic Hex Viewer (Paging, Search & Live Data Inspector), Capstone Disassembly, PE/ELF Imports & Signer, Compare Reports, `mactime` Timeline Viewer, Read-Only SMART Disk Health & Full USB Storage Integration | **Completed** |
 | **Stage 23.1** | `v1.14.1` | Performance & Size Optimization: Shrunken zstd Live ISO & Faster Boot, OpenSSL EVP Hashing & LUT CRC32, Single-Read ELF/PE/LKM Inspection, Fast UEFI/Windows Paths, Vectorized Hex Viewer, Lazy Inspector Tabs, Streaming `mactime` & Leaner Splash | **Completed** |
 | **Stage 23.2** | `v1.14.2` | Real-Hardware Fixes & Web Demo: Debian 12 `ntfs-3g` Read-Only Fallback, Btrfs Subvolume Root Auto-Descent (`root`/`@`/`@rootfs`), Mounted-Persistence Ed25519 Key Check, GUI `_inspect.json` Export, Self-Updating WebAssembly Demo & Online Docs | **Completed** |
-| **Stage 24** | `v1.15.0` | Windows `.cat` Catalog Signature Verification, Self-Contained HTML Case Reports, `booto-gui` Storage Auto-Refresh & Dark `terminalrc`, Read-Only `mdadm` RAID & Live Rescue Toolkit (`gddrescue`, `btrfs-progs`, `efibootmgr`), and Visual Storage & RAM Block Health Map | **Completed** |
+| **Stage 24** | `v1.15.0` | Windows `.cat` Catalog Signature Verification, Self-Contained HTML Case Reports, `bootle-gui` Storage Auto-Refresh & Dark `terminalrc`, Read-Only `mdadm` RAID & Live Rescue Toolkit (`gddrescue`, `btrfs-progs`, `efibootmgr`), and Visual Storage & RAM Block Health Map | **Completed** |
 
-> **Validation note:** Booto is in public beta—detections are verified against synthetic test images (`make zoo`) and formal/fuzzing checks, and have not yet been validated against real-world bootkit samples across a broad hardware matrix.
+> **Validation note:** Bootle is in public beta—detections are verified against synthetic test images (`make zoo`) and formal/fuzzing checks, and have not yet been validated against real-world bootkit samples across a broad hardware matrix.

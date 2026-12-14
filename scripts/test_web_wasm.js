@@ -3,8 +3,8 @@
 
 const path = require("path");
 
-const wasmJsPath = path.resolve(process.argv[2] || "build/web-dist/booto_wasm.js");
-const createBootoWasm = require(wasmJsPath);
+const wasmJsPath = path.resolve(process.argv[2] || "build/web-dist/bootle_wasm.js");
+const createBootleWasm = require(wasmJsPath);
 
 function assert(cond, msg) {
   if (!cond) {
@@ -14,17 +14,17 @@ function assert(cond, msg) {
 }
 
 (async () => {
-  const m = await createBootoWasm();
-  const ver = m.UTF8ToString(m._booto_wasm_version());
+  const m = await createBootleWasm();
+  const ver = m.UTF8ToString(m._bootle_wasm_version());
   assert(ver && ver.length > 0, "version string non-empty");
   console.log("Wasm version:", ver);
 
-  const scenarios = JSON.parse(m.UTF8ToString(m._booto_wasm_list_scenarios()));
+  const scenarios = JSON.parse(m.UTF8ToString(m._bootle_wasm_list_scenarios()));
   assert(Array.isArray(scenarios) && scenarios.length >= 4, "expected >= 4 scenarios");
 
   for (const s of scenarios) {
     const p = m.stringToNewUTF8(s.id);
-    const rep = JSON.parse(m.UTF8ToString(m._booto_wasm_scan_scenario(p)));
+    const rep = JSON.parse(m.UTF8ToString(m._bootle_wasm_scan_scenario(p)));
     m._free(p);
     console.log(`Scenario ${s.id}: verdict=${rep.verdict}, findings=${rep.findings.length}, inspect=${rep.inspect ? rep.inspect.format : "none"}`);
     assert(rep.verdict === s.expected, `${s.id}: got verdict ${rep.verdict}, expected ${s.expected}`);
@@ -45,7 +45,7 @@ function assert(cond, msg) {
   const np = m.stringToNewUTF8("rovnix_sample.mbr");
   const dp = m._malloc(mbr.length);
   m.HEAPU8.set(mbr, dp);
-  const custom = JSON.parse(m.UTF8ToString(m._booto_wasm_analyze_file(np, dp, mbr.length)));
+  const custom = JSON.parse(m.UTF8ToString(m._bootle_wasm_analyze_file(np, dp, mbr.length)));
   m._free(np);
   m._free(dp);
   console.log(`Custom upload: verdict=${custom.verdict}, rules=${custom.findings.map((f) => f.rule).join(",")}`);
@@ -53,7 +53,7 @@ function assert(cond, msg) {
   assert(custom.findings.some((f) => f.rule === "MBR_BOOTKIT_ROVNIX"), "should match MBR_BOOTKIT_ROVNIX");
   assert(custom.inspect && custom.inspect.format === "MBR boot sector", "inspect should identify MBR boot sector");
 
-  console.log("All Booto WebAssembly smoke tests passed.");
+  console.log("All Bootle WebAssembly smoke tests passed.");
 })().catch((err) => {
   console.error(err);
   process.exit(1);

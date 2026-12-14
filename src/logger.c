@@ -1,6 +1,6 @@
 /**
  * @file logger.c
- * @brief Implementation of forensic logger for Booto.
+ * @brief Implementation of forensic logger for Bootle.
  */
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
@@ -150,7 +150,7 @@ static void crash_puts(int fd, const char *s) {
 
 static void crash_report(int fd, int sig) {
     char num[4] = { (char)('0' + sig / 10 % 10), (char)('0' + sig % 10), '\n', 0 };
-    crash_puts(fd, "\n=== Booto crash ===\nversion: ");
+    crash_puts(fd, "\n=== Bootle crash ===\nversion: ");
     crash_puts(fd, g_crash_version);
     crash_puts(fd, "\nsignal: ");
     crash_puts(fd, sig < 10 ? num + 1 : num);
@@ -169,9 +169,9 @@ static void handle_crash(int sig) {
     if (fd >= 0) {
         crash_report(fd, sig);
         close(fd);
-        crash_puts(STDERR_FILENO, "\nBooto crashed. Report saved to ");
+        crash_puts(STDERR_FILENO, "\nBootle crashed. Report saved to ");
         crash_puts(STDERR_FILENO, path);
-        crash_puts(STDERR_FILENO, "\nPlease attach it to an issue: https://github.com/Dellrall/Booto/issues\n");
+        crash_puts(STDERR_FILENO, "\nPlease attach it to an issue: https://github.com/Dellrall/Bootle/issues\n");
     }
     signal(sig, SIG_DFL);
     raise(sig);

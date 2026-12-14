@@ -23,7 +23,7 @@ class WebDemoTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(out, "assets", "logo.png")))
             with open(os.path.join(out, "docs.html"), encoding="utf-8") as f:
                 docs = f.read()
-            self.assertIn("Booto v1.14.1-test", docs)
+            self.assertIn("Bootle v1.14.1-test", docs)
             self.assertIn("Live USB vs. WebAssembly Demo", docs)
             self.assertIn("UEFI_AUTHENTICODE_HASH_MISMATCH", docs)
             self.assertIn("MBR_BOOTKIT_ROVNIX", docs)
@@ -32,7 +32,7 @@ class WebDemoTests(unittest.TestCase):
 
     def test_web_sources_exist(self):
         for rel in ("web/index.html", "web/style.css", "web/app.js", "web/tui.js",
-                    "web/wasm/booto_wasm.c", "web/wasm/wasm_stubs.c",
+                    "web/wasm/bootle_wasm.c", "web/wasm/wasm_stubs.c",
                     "scripts/test_web_wasm.js", ".github/workflows/web-demo.yml"):
             self.assertTrue(os.path.isfile(os.path.join(ROOT, rel)), f"missing {rel}")
 

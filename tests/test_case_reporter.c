@@ -15,7 +15,7 @@
 #include <string.h>
 #include <unistd.h>
 
-static char g_dir[] = "/tmp/test_booto_cases_XXXXXX";
+static char g_dir[] = "/tmp/test_bootle_cases_XXXXXX";
 
 static void fill_summary(forensic_case_summary_t *sum, const char *case_id) {
     memset(sum, 0, sizeof(*sum));
@@ -47,7 +47,7 @@ static void test_report_generation(void) {
     fill_summary(&sum, "TEST-CASE-001");
 
     char json_path[512];
-    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, json_path, sizeof(json_path)), BOOTO_OK, "JSON generation must return BOOTO_OK");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, json_path, sizeof(json_path)), BOOTLE_OK, "JSON generation must return BOOTLE_OK");
     ASSERT_TRUE(strstr(json_path, "case_TEST-CASE-001.json") != NULL, "JSON filename must match Case ID");
     char buf[4096];
     slurp(json_path, buf, sizeof(buf));
@@ -55,7 +55,7 @@ static void test_report_generation(void) {
     ASSERT_TRUE(strstr(buf, "\"Packages\":\"SKIPPED\"") != NULL, "JSON must carry per-module status");
 
     char md_path[512];
-    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, md_path, sizeof(md_path)), BOOTO_OK, "Markdown generation must return BOOTO_OK");
+    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, md_path, sizeof(md_path)), BOOTLE_OK, "Markdown generation must return BOOTLE_OK");
     slurp(md_path, buf, sizeof(buf));
     ASSERT_TRUE(strstr(buf, "| Packages | 0 | `SKIPPED` |") != NULL, "Markdown must show module status");
     ASSERT_TRUE(strstr(buf, "| MBR/VBR | 1 | `OK` |") != NULL, "Markdown must show per-engine threat counts");
@@ -67,7 +67,7 @@ static void test_report_generation(void) {
                 "Seal names the bare file so sha256sum -c works from the cases directory");
 
     char seal[65];
-    ASSERT_INT_EQ(case_report_sign_and_seal(md_path, seal), BOOTO_OK, "Seal computation must return BOOTO_OK");
+    ASSERT_INT_EQ(case_report_sign_and_seal(md_path, seal), BOOTLE_OK, "Seal computation must return BOOTLE_OK");
     ASSERT_TRUE(strlen(seal) == 64, "SHA-256 seal must be 64 characters");
     TEST_PASS("test_report_generation");
 }
@@ -88,12 +88,12 @@ static void test_findings_and_notes_listed(void) {
     snprintf(sum.module_note[SCAN_MOD_KERNEL], sizeof(sum.module_note[0]), "NTFS not mounted (Invalid argument)");
 
     char path[512], buf[8192];
-    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTO_OK, "JSON");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "JSON");
     slurp(path, buf, sizeof(buf));
     ASSERT_TRUE(strstr(buf, "\"findings\":[{\"engine\":\"MBR/VBR\",\"severity\":\"HIGH\",\"name\":\"Rovnix VBR\"") != NULL,
                 "JSON lists the finding");
     ASSERT_TRUE(strstr(buf, "\"NTFS not mounted (Invalid argument)\"") != NULL, "JSON carries the module note");
-    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTO_OK, "Markdown");
+    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "Markdown");
     slurp(path, buf, sizeof(buf));
     ASSERT_TRUE(strstr(buf, "## Findings") != NULL && strstr(buf, "1. **HIGH** MBR/VBR: `Rovnix VBR`") != NULL,
                 "Markdown lists the finding");
@@ -107,9 +107,9 @@ static void test_report_signature(void) {
     forensic_case_summary_t sum;
     fill_summary(&sum, "SIG-1");
     char path[512], sig_path[600], pub_path[600];
-    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTO_OK, "JSON generation must succeed");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "JSON generation must succeed");
     snprintf(sig_path, sizeof(sig_path), "%s.sig", path);
-    snprintf(pub_path, sizeof(pub_path), "%s/booto_report_key.pub", g_dir);
+    snprintf(pub_path, sizeof(pub_path), "%s/bootle_report_key.pub", g_dir);
 
     unsigned char sig[64], data[4096];
     FILE *fp = fopen(sig_path, "rb");
@@ -149,13 +149,13 @@ static void test_json_and_markdown_escaping(void) {
     snprintf(sum.target_serial, sizeof(sum.target_serial), "S4EVNX0N");
 
     char path[512], buf[4096];
-    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTO_OK, "JSON generation must succeed");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "JSON generation must succeed");
     slurp(path, buf, sizeof(buf));
     ASSERT_TRUE(strstr(buf, "\"examiner\":\"a\\\"b\\\\c\\nd|e`f\"") != NULL, "JSON must escape quote, backslash and newline");
     ASSERT_TRUE(strstr(buf, "\"evidence_number\":\"EX-07\",\"notes\":\"seized|laptop\"") != NULL, "JSON carries evidence number and notes");
     ASSERT_TRUE(strstr(buf, "\"target_serial\":\"S4EVNX0N\"") != NULL, "JSON carries the disk serial");
 
-    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTO_OK, "Markdown generation must succeed");
+    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "Markdown generation must succeed");
     slurp(path, buf, sizeof(buf));
     ASSERT_TRUE(strstr(buf, "`a\"b\\c d\\|e'f`") != NULL, "Markdown cell must neutralise newline, pipe and backtick");
     ASSERT_TRUE(strstr(buf, "**Evidence number:** `EX-07`") != NULL && strstr(buf, "serial `S4EVNX0N`") != NULL,
@@ -185,7 +185,7 @@ static void test_html_report(void) {
     snprintf(sum.head_after, sizeof(sum.head_after), "bb");
 
     char path[512], sha[65], seal_path[600], sig_path[600], line[200];
-    ASSERT_INT_EQ(case_report_generate_html(&sum, g_dir, path, sizeof(path)), BOOTO_OK, "HTML generation");
+    ASSERT_INT_EQ(case_report_generate_html(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "HTML generation");
     ASSERT_TRUE(strstr(path, "case_HTML-1.html") != NULL, "HTML filename matches the case ID");
     slurp(path, buf, 65536);
     ASSERT_TRUE(strstr(buf, "<script") == NULL && strstr(buf, "\"onload=\"") == NULL, "No raw tag or attribute breakout");
@@ -208,16 +208,16 @@ static void test_html_report(void) {
     struct stat st;
     ASSERT_TRUE(stat(sig_path, &st) == 0 && st.st_size == 64, "64-byte Ed25519 signature written");
 
-    ASSERT_INT_EQ(case_report_generate_html(&sum, g_dir, path, sizeof(path)), BOOTO_ERR_IO, "Existing HTML report kept");
+    ASSERT_INT_EQ(case_report_generate_html(&sum, g_dir, path, sizeof(path)), BOOTLE_ERR_IO, "Existing HTML report kept");
     char link[512], victim[512];
     snprintf(victim, sizeof(victim), "%s/html_victim", g_dir);
     snprintf(link, sizeof(link), "%s/case_HTML-2.html", g_dir);
     ASSERT_TRUE(symlink(victim, link) == 0, "Symlink planted at the report path");
     snprintf(sum.case_id, sizeof(sum.case_id), "HTML-2");
-    ASSERT_INT_EQ(case_report_generate_html(&sum, g_dir, path, sizeof(path)), BOOTO_ERR_IO, "Symlink refused");
+    ASSERT_INT_EQ(case_report_generate_html(&sum, g_dir, path, sizeof(path)), BOOTLE_ERR_IO, "Symlink refused");
     ASSERT_TRUE(access(victim, F_OK) != 0, "Symlink target never created");
     snprintf(sum.case_id, sizeof(sum.case_id), "../x");
-    ASSERT_INT_EQ(case_report_generate_html(&sum, g_dir, path, sizeof(path)), BOOTO_ERR_INVALID_ARG, "Unsafe case ID rejected");
+    ASSERT_INT_EQ(case_report_generate_html(&sum, g_dir, path, sizeof(path)), BOOTLE_ERR_INVALID_ARG, "Unsafe case ID rejected");
     free(buf);
     free(r);
     TEST_PASS("test_html_report");
@@ -229,10 +229,10 @@ static void test_host_firmware_section(void) {
     fill_summary(&sum, "FW-1");
     char path[512], buf[8192];
 
-    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTO_OK, "JSON generation must succeed");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "JSON generation must succeed");
     slurp(path, buf, sizeof(buf));
     ASSERT_TRUE(strstr(buf, "\"host_firmware\":null") != NULL, "JSON must carry null firmware when not run");
-    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTO_OK, "Markdown generation must succeed");
+    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "Markdown generation must succeed");
     slurp(path, buf, sizeof(buf));
     ASSERT_TRUE(strstr(buf, "Not run (no raw target device).") != NULL, "Markdown must say firmware not run");
 
@@ -243,14 +243,14 @@ static void test_host_firmware_section(void) {
     sum.firmware.checks[FW_CHECK_SECURE_BOOT].result = FW_RESULT_FAIL;
     snprintf(sum.firmware.checks[FW_CHECK_SECURE_BOOT].detail, sizeof(sum.firmware.checks[0].detail), "say \"hi\" a|b");
 
-    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTO_OK, "JSON generation must succeed");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "JSON generation must succeed");
     slurp(path, buf, sizeof(buf));
-    ASSERT_TRUE(strstr(buf, "\"scope\":\"machine running Booto\"") != NULL, "JSON must carry firmware scope");
+    ASSERT_TRUE(strstr(buf, "\"scope\":\"machine running Bootle\"") != NULL, "JSON must carry firmware scope");
     ASSERT_TRUE(strstr(buf, "\"uefi_boot\":true") != NULL, "JSON must carry uefi_boot");
     ASSERT_TRUE(strstr(buf, "\"result\":\"fail\",\"detail\":\"say \\\"hi\\\" a|b\"") != NULL, "JSON must escape firmware detail");
     ASSERT_TRUE(strstr(buf, "\"verdict\":\"THREATS\"") != NULL, "Verdict must be untouched");
 
-    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTO_OK, "Markdown generation must succeed");
+    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "Markdown generation must succeed");
     slurp(path, buf, sizeof(buf));
     ASSERT_TRUE(strstr(buf, "## Host firmware") != NULL, "Markdown must have firmware section");
     ASSERT_TRUE(strstr(buf, "do not affect the disk verdict") != NULL, "Markdown must state scope");
@@ -259,11 +259,11 @@ static void test_host_firmware_section(void) {
     snprintf(sum.case_id, sizeof(sum.case_id), "VOL-1");
     snprintf(sum.volatility_file, sizeof(sum.volatility_file), "mem.json");
     sum.volatility_rows = 3;
-    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTO_OK, "JSON generation must succeed");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "JSON generation must succeed");
     slurp(path, buf, sizeof(buf));
     ASSERT_TRUE(strstr(buf, "\"volatility_file\":\"mem.json\",\"volatility_suspicious_rows\":3") != NULL,
                 "JSON must carry the Volatility evidence");
-    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTO_OK, "Markdown generation must succeed");
+    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "Markdown generation must succeed");
     slurp(path, buf, sizeof(buf));
     ASSERT_TRUE(strstr(buf, "**Memory (Volatility 3):** `mem.json`, 3 suspicious row(s)") != NULL,
                 "Markdown must carry the Volatility evidence");
@@ -277,8 +277,8 @@ static void test_unsafe_case_id_rejected(void) {
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         forensic_case_summary_t sum;
         fill_summary(&sum, bad[i]);
-        ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTO_ERR_INVALID_ARG, "Unsafe case ID must be rejected (JSON)");
-        ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTO_ERR_INVALID_ARG, "Unsafe case ID must be rejected (MD)");
+        ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTLE_ERR_INVALID_ARG, "Unsafe case ID must be rejected (JSON)");
+        ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTLE_ERR_INVALID_ARG, "Unsafe case ID must be rejected (MD)");
     }
     TEST_PASS("test_unsafe_case_id_rejected");
 }
@@ -288,7 +288,7 @@ static void test_unwritable_dir_fails(void) {
     forensic_case_summary_t sum;
     fill_summary(&sum, "NODIR");
     char path[512];
-    ASSERT_INT_EQ(case_report_generate_json(&sum, "/nonexistent/booto", path, sizeof(path)), BOOTO_ERR_IO, "Missing output dir must return BOOTO_ERR_IO");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, "/nonexistent/bootle", path, sizeof(path)), BOOTLE_ERR_IO, "Missing output dir must return BOOTLE_ERR_IO");
     TEST_PASS("test_unwritable_dir_fails");
 }
 
@@ -297,12 +297,12 @@ static void test_existing_report_kept(void) {
     forensic_case_summary_t sum;
     fill_summary(&sum, "KEEP-1");
     char path[512], before[8192], after[8192];
-    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTO_OK, "First report is written");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "First report is written");
     slurp(path, before, sizeof(before));
     snprintf(sum.verdict, sizeof(sum.verdict), "CLEAN");
-    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTO_ERR_IO, "Same case ID must not overwrite");
-    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTO_OK, "Markdown is a separate file");
-    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTO_ERR_IO, "Markdown must not overwrite");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTLE_ERR_IO, "Same case ID must not overwrite");
+    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "Markdown is a separate file");
+    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTLE_ERR_IO, "Markdown must not overwrite");
     snprintf(path, sizeof(path), "%s/case_KEEP-1.json", g_dir);
     slurp(path, after, sizeof(after));
     ASSERT_STR_EQ(after, before, "Existing report is unchanged");
@@ -320,7 +320,7 @@ static void test_planted_symlink_not_followed(void) {
     forensic_case_summary_t sum;
     fill_summary(&sum, "LINK-1");
     char path[512];
-    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTO_ERR_IO, "Seal through a symlink fails");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTLE_ERR_IO, "Seal through a symlink fails");
     slurp(victim, got, sizeof(got));
     ASSERT_STR_EQ(got, "keep", "Symlink target is not overwritten");
     TEST_PASS("test_planted_symlink_not_followed");
@@ -332,7 +332,7 @@ static void test_evidence_and_inspect_file(void) {
     forensic_scan_report_t *r = calloc(1, sizeof(*r));
     ASSERT_TRUE(r != NULL, "alloc");
     snprintf(r->target_dev, sizeof(r->target_dev), "/dev/sda2");
-    snprintf(r->scan_root, sizeof(r->scan_root), "/tmp/booto_scan_target");
+    snprintf(r->scan_root, sizeof(r->scan_root), "/tmp/bootle_scan_target");
     r->mounted = true;
     snprintf(r->esp_dev, sizeof(r->esp_dev), "/dev/sda1");
     r->quarantined = 2;
@@ -346,9 +346,9 @@ static void test_evidence_and_inspect_file(void) {
     sum.scan = r;
 
     char path[512], buf[8192], ipath[600];
-    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTO_OK, "JSON without a capture");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "JSON without a capture");
     slurp(path, buf, sizeof(buf));
-    ASSERT_TRUE(strstr(buf, ",\"evidence\":{\"target_dev\":\"/dev/sda2\",\"scan_root\":\"/tmp/booto_scan_target\","
+    ASSERT_TRUE(strstr(buf, ",\"evidence\":{\"target_dev\":\"/dev/sda2\",\"scan_root\":\"/tmp/bootle_scan_target\","
                             "\"mounted\":true,\"esp_dev\":\"/dev/sda1\",\"quarantined\":2,"
                             "\"quarantine_zip\":\"/persistence/cases/q.zip\",\"measured_note\":\"\",") != NULL,
                 "evidence: target, mount, ESP, quarantine");
@@ -358,10 +358,10 @@ static void test_evidence_and_inspect_file(void) {
     ASSERT_TRUE(strstr(buf, "\"inspect_file\":\"\"}") != NULL, "no capture: no inspect file");
     ASSERT_TRUE(strstr(buf, "\"verdict\":\"THREATS\"") != NULL, "existing fields kept");
 
-    ASSERT_INT_EQ(inspect_capture(NULL, "/proc/self/exe", 4096, &r->inspect), BOOTO_OK, "capture");
+    ASSERT_INT_EQ(inspect_capture(NULL, "/proc/self/exe", 4096, &r->inspect), BOOTLE_OK, "capture");
     fill_summary(&sum, "TEST-INSPECT");
     sum.scan = r;
-    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTO_OK, "JSON with a capture");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "JSON with a capture");
     slurp(path, buf, sizeof(buf));
     ASSERT_TRUE(strstr(buf, "\"inspect_file\":\"case_TEST-INSPECT_inspect.json\"}") != NULL, "report names the inspect file");
     snprintf(ipath, sizeof(ipath), "%s/case_TEST-INSPECT_inspect.json", g_dir);
@@ -373,7 +373,7 @@ static void test_evidence_and_inspect_file(void) {
     ASSERT_TRUE(access(ipath, F_OK) == 0, "inspect file is sealed");
 
     fill_summary(&sum, "TEST-NOSCAN");
-    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTO_OK, "JSON without a scan");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "JSON without a scan");
     slurp(path, buf, sizeof(buf));
     ASSERT_TRUE(strstr(buf, ",\"evidence\":null,\"inspect_file\":\"\"}") != NULL, "no scan: evidence null");
     free(r);
@@ -383,7 +383,7 @@ static void test_evidence_and_inspect_file(void) {
 /* Unmounted /persistence directory in RAM must never get an ephemeral signing key; mounted /persistence signs normally. */
 static void test_mountpoint_required_for_signing_key(void) {
     TEST_START("test_mountpoint_required_for_signing_key");
-    char sub[] = "/tmp/test_booto_mntsig_XXXXXX";
+    char sub[] = "/tmp/test_bootle_mntsig_XXXXXX";
     ASSERT_TRUE(mkdtemp(sub) != NULL, "Create temp dir");
     char keys[300], cases[300], minfo[300], pem[360];
     snprintf(keys, sizeof(keys), "%s/keys", sub);
@@ -403,13 +403,13 @@ static void test_mountpoint_required_for_signing_key(void) {
     forensic_case_summary_t sum;
     fill_summary(&sum, "UNMOUNTED-1");
     char path[512], sig_path[600], pub_path[600], seal_path[600];
-    ASSERT_INT_EQ(case_report_generate_json(&sum, cases, path, sizeof(path)), BOOTO_OK, "Unmounted JSON succeeds");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, cases, path, sizeof(path)), BOOTLE_OK, "Unmounted JSON succeeds");
     snprintf(sig_path, sizeof(sig_path), "%s.sig", path);
     snprintf(seal_path, sizeof(seal_path), "%s.sha256", path);
-    snprintf(pub_path, sizeof(pub_path), "%s/booto_report_key.pub", cases);
+    snprintf(pub_path, sizeof(pub_path), "%s/bootle_report_key.pub", cases);
     ASSERT_TRUE(access(seal_path, F_OK) == 0, "SHA-256 seal written when unmounted");
     ASSERT_TRUE(access(sig_path, F_OK) != 0, "No bogus RAM .sig when /persistence is unmounted");
-    ASSERT_TRUE(access(pub_path, F_OK) != 0, "No booto_report_key.pub written when unmounted");
+    ASSERT_TRUE(access(pub_path, F_OK) != 0, "No bootle_report_key.pub written when unmounted");
     ASSERT_TRUE(access(pem, F_OK) != 0, "No ephemeral keypair created when /persistence is unmounted");
 
     /* Now mount /persistence in mountinfo: signing must succeed. */
@@ -420,10 +420,10 @@ static void test_mountpoint_required_for_signing_key(void) {
     fclose(fp);
 
     fill_summary(&sum, "MOUNTED-1");
-    ASSERT_INT_EQ(case_report_generate_json(&sum, cases, path, sizeof(path)), BOOTO_OK, "Mounted JSON succeeds");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, cases, path, sizeof(path)), BOOTLE_OK, "Mounted JSON succeeds");
     snprintf(sig_path, sizeof(sig_path), "%s.sig", path);
     ASSERT_TRUE(access(sig_path, F_OK) == 0, "Ed25519 .sig written once /persistence is mounted");
-    ASSERT_TRUE(access(pub_path, F_OK) == 0, "booto_report_key.pub written once /persistence is mounted");
+    ASSERT_TRUE(access(pub_path, F_OK) == 0, "bootle_report_key.pub written once /persistence is mounted");
     ASSERT_TRUE(access(pem, F_OK) == 0, "Persistent keypair created once /persistence is mounted");
 
     /* Restore test suite default key dir */

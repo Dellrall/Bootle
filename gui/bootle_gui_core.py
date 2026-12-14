@@ -1,7 +1,7 @@
-"""Pure-Python logic behind booto-gui: parsers, verdict text, filters, command lines.
+"""Pure-Python logic behind bootle-gui: parsers, verdict text, filters, command lines.
 
-No GTK here, so every function runs headless under `make test-gui`. booto-gui never
-mounts or parses a disk itself: it runs `booto` and reads what booto writes, and all
+No GTK here, so every function runs headless under `make test-gui`. bootle-gui never
+mounts or parses a disk itself: it runs `bootle` and reads what bootle writes, and all
 of that output is treated as untrusted (sizes capped, types checked).
 """
 
@@ -52,15 +52,15 @@ SHA256_RE = re.compile(r"[0-9a-fA-F]{64}")
 MD5_RE = re.compile(r"[0-9a-fA-F]{32}")
 INSPECT_FILE_RE = re.compile(r"case_[A-Za-z0-9_-]{1,50}_inspect\.json")
 
-MAX_PATH_ARG = 511          # char path[512] in booto_context_t
+MAX_PATH_ARG = 511          # char path[512] in bootle_context_t
 MAX_META = {"--examiner": 63, "--evidence-number": 63, "--notes": 255}
 
-SPLASH_READY_FILE = "/tmp/booto-gui.ready"
-SPLASH_PID_FILE = "/tmp/booto-splash.pid"
+SPLASH_READY_FILE = "/tmp/bootle-gui.ready"
+SPLASH_PID_FILE = "/tmp/bootle-splash.pid"
 
 
-class BootoDataError(ValueError):
-    """booto output that cannot be used (missing, too big, malformed)."""
+class BootleDataError(ValueError):
+    """bootle output that cannot be used (missing, too big, malformed)."""
 
 
 # ---------- small helpers ----------
@@ -77,14 +77,14 @@ def _int(v):
 def load_json_text(text):
     if isinstance(text, bytes):
         if len(text) > MAX_JSON_BYTES:
-            raise BootoDataError("output too large")
+            raise BootleDataError("output too large")
         text = text.decode("utf-8", errors="replace")
     if len(text) > MAX_JSON_BYTES:
-        raise BootoDataError("output too large")
+        raise BootleDataError("output too large")
     try:
         return json.loads(text)
     except (ValueError, RecursionError) as e:
-        raise BootoDataError("not valid JSON: %s" % e.__class__.__name__) from None
+        raise BootleDataError("not valid JSON: %s" % e.__class__.__name__) from None
 
 
 def read_capped(path, limit=MAX_JSON_BYTES):
@@ -92,9 +92,9 @@ def read_capped(path, limit=MAX_JSON_BYTES):
         with open(path, "rb") as f:
             data = f.read(limit + 1)
     except OSError as e:
-        raise BootoDataError("cannot read %s: %s" % (path, e.strerror)) from None
+        raise BootleDataError("cannot read %s: %s" % (path, e.strerror)) from None
     if len(data) > limit:
-        raise BootoDataError("%s is larger than %d bytes" % (path, limit))
+        raise BootleDataError("%s is larger than %d bytes" % (path, limit))
     return data
 
 
@@ -106,7 +106,7 @@ def is_safe_case_id(case_id):
 
 
 def make_case_id(now=None, suffix=None):
-    """Unique per scan: booto refuses to overwrite an existing report."""
+    """Unique per scan: bootle refuses to overwrite an existing report."""
     t = time.localtime(now if now is not None else time.time())
     if suffix is None:
         suffix = os.urandom(2).hex()
@@ -132,10 +132,10 @@ def encryption_type(drive):
 
 
 def parse_drives(text):
-    """`booto --list-drives` JSON -> list of drive dicts. Rows with a bad device path are dropped."""
+    """`bootle --list-drives` JSON -> list of drive dicts. Rows with a bad device path are dropped."""
     doc = load_json_text(text)
     if not isinstance(doc, dict) or not isinstance(doc.get("drives"), list):
-        raise BootoDataError("no \"drives\" list")
+        raise BootleDataError("no \"drives\" list")
     out = []
     for d in doc["drives"][:MAX_DRIVES]:
         if not isinstance(d, dict) or not is_safe_dev(d.get("dev")):
@@ -162,7 +162,7 @@ def parse_drives(text):
 
 
 def recommended_drive(drives):
-    """Index of the drive to preselect: booto's target, never the boot USB; else None."""
+    """Index of the drive to preselect: bootle's target, never the boot USB; else None."""
     for i, d in enumerate(drives):
         if d["is_target"] and not d["is_boot_media"]:
             return i
@@ -192,7 +192,7 @@ def parse_report(text):
     """case_<id>.json (src/case_reporter.c) -> normalized dict. Unknown verdict -> INCOMPLETE."""
     doc = load_json_text(text)
     if not isinstance(doc, dict):
-        raise BootoDataError("report is not a JSON object")
+        raise BootleDataError("report is not a JSON object")
     meta = doc.get("case_metadata") if isinstance(doc.get("case_metadata"), dict) else {}
     summ = doc.get("findings_summary") if isinstance(doc.get("findings_summary"), dict) else {}
     verdict = _str(doc.get("verdict"), 32)
@@ -246,7 +246,7 @@ def parse_report(text):
 
 def load_report(report_dir, case_id):
     if not is_safe_case_id(case_id):
-        raise BootoDataError("unsafe case ID")
+        raise BootleDataError("unsafe case ID")
     return parse_report(read_capped(os.path.join(report_dir, "case_%s.json" % case_id)))
 
 
@@ -260,11 +260,11 @@ def incomplete_report(reason):
 # ---------- verdict banner ----------
 
 VERDICT_TEXT = {
-    "READY": ("READY TO SCAN", "Pick a drive and press Scan. Booto only reads it; nothing on the disk is changed."),
+    "READY": ("READY TO SCAN", "Pick a drive and press Scan. Bootle only reads it; nothing on the disk is changed."),
     "CLEAN": ("CLEAN", "Every check that applies to this system ran and found no sign of a rootkit or bootkit."),
-    "SUSPICIOUS": ("SUSPICIOUS", "Booto found unusual settings that legitimate software also makes; review each one."),
-    "THREATS": ("THREATS DETECTED", "Booto found signs of a rootkit, bootkit or backdoor; do not trust this system."),
-    "INCOMPLETE": ("INCOMPLETE", "Some checks could not run, so Booto cannot call this system clean."),
+    "SUSPICIOUS": ("SUSPICIOUS", "Bootle found unusual settings that legitimate software also makes; review each one."),
+    "THREATS": ("THREATS DETECTED", "Bootle found signs of a rootkit, bootkit or backdoor; do not trust this system."),
+    "INCOMPLETE": ("INCOMPLETE", "Some checks could not run, so Bootle cannot call this system clean."),
 }
 
 
@@ -277,7 +277,7 @@ def verdict_display(report):
     v = v if v in VERDICTS else "INCOMPLETE"
     title, text = VERDICT_TEXT[v]
     if report.get("error"):
-        text = "The scan did not finish (%s), so Booto cannot call this system clean." % report["error"]
+        text = "The scan did not finish (%s), so Bootle cannot call this system clean." % report["error"]
     c = severity_counts(report.get("findings", []))
     counts = "%d critical, %d high, %d medium, %d low" % (c["CRITICAL"], c["HIGH"], c["MEDIUM"], c["LOW"])
     return v.lower(), title, text, counts
@@ -340,7 +340,7 @@ ENGINE_CONTEXT = {
 
 
 def explain_finding(f):
-    """Plain-language 'What Booto found' paragraph."""
+    """Plain-language 'What Bootle found' paragraph."""
     where = f.get("where") or "an unnamed location"
     ctx = ENGINE_CONTEXT.get(f.get("engine", ""), "the %s checks" % (f.get("engine") or "scan"))
     text = "%s, in %s. This was found while checking %s." % (f.get("name") or "A finding", where, ctx)
@@ -360,7 +360,7 @@ def next_step(f):
                     "Export the report, back up personal files from this live USB, then rebuild the boot area: "
                     "wipe and reinstall the OS, recreate the EFI partition, and turn Secure Boot on. "
                     "If it comes back after a reinstall, ask an expert to check the firmware.")
-        if engine == "Kernel LKM" or rule.startswith(("LKM_", "BOOTO_YARA")):
+        if engine == "Kernel LKM" or rule.startswith(("LKM_", "BOOTLE_YARA")):
             return ("A kernel-level rootkit can hide files, processes and network traffic, so the installed system "
                     "cannot check itself. Export the report, copy your personal data from this live USB, "
                     "change your passwords from a different, clean device, and reinstall the operating system.")
@@ -382,8 +382,8 @@ def next_step(f):
 
 # ---------- command lines ----------
 
-def build_list_drives_args(booto, mock=False):
-    return [booto, "--list-drives"] + (["-m"] if mock else [])
+def build_list_drives_args(bootle, mock=False):
+    return [bootle, "--list-drives"] + (["-m"] if mock else [])
 
 
 def _scan_source(target, scan_dir):
@@ -407,7 +407,7 @@ def clean_meta(value, limit=255):
 
 
 def validate_input_path(path):
-    """An existing regular file booto reads (--compare, --volatility, --inspect-file) -> absolute path."""
+    """An existing regular file bootle reads (--compare, --volatility, --inspect-file) -> absolute path."""
     if not isinstance(path, str) or not path.strip() or "\0" in path:
         raise ValueError("empty file path")
     p = os.path.abspath(path)
@@ -422,7 +422,7 @@ def validate_output_path(path, target_dev=None, scan_dir=None):
     """Where a forensic tool may write -> resolved absolute path.
 
     Never under /dev, never a block device, never the target device, never inside the folder being
-    scanned: booto's outputs go to report storage or a local folder, not onto the evidence."""
+    scanned: bootle's outputs go to report storage or a local folder, not onto the evidence."""
     if not isinstance(path, str) or not path.strip() or "\0" in path:
         raise ValueError("empty output path")
     p = os.path.realpath(os.path.abspath(path))
@@ -444,13 +444,13 @@ def validate_output_path(path, target_dev=None, scan_dir=None):
     return p
 
 
-def build_scan_args(booto, report_dir, case_id, target=None, scan_dir=None,
+def build_scan_args(bootle, report_dir, case_id, target=None, scan_dir=None,
                     quarantine=False, expert_firmware=False, mock=False,
                     examiner=None, evidence_number=None, notes=None, baseline_out=None,
                     compare_baseline=None, bodyfile_out=None, hashlist_out=None, volatility_in=None):
     if not is_safe_case_id(case_id):
         raise ValueError("unsafe case ID")
-    args = [booto, "-c"] + _scan_source(target, scan_dir)
+    args = [bootle, "-c"] + _scan_source(target, scan_dir)
     args += ["-p", report_dir, "--case-id", case_id]
     if quarantine:
         args.append("-q")
@@ -473,49 +473,49 @@ def build_scan_args(booto, report_dir, case_id, target=None, scan_dir=None,
 
 # ---------- forensic tools (Expert > Case & Tools) ----------
 
-def build_acquire_args(booto, target_dev, image_path):
+def build_acquire_args(bootle, target_dev, image_path):
     """Raw read-only image of target_dev; the image never lands on the target."""
-    return [booto, "-c"] + _scan_source(target_dev, None) + [
+    return [bootle, "-c"] + _scan_source(target_dev, None) + [
         "--acquire", validate_output_path(image_path, target_dev)]
 
 
-def build_undelete_args(booto, target_dev, out_dir):
-    """Deleted NTFS files of target_dev copied into out_dir (on Booto storage or a local folder)."""
-    return [booto, "-c"] + _scan_source(target_dev, None) + [
+def build_undelete_args(bootle, target_dev, out_dir):
+    """Deleted NTFS files of target_dev copied into out_dir (on Bootle storage or a local folder)."""
+    return [bootle, "-c"] + _scan_source(target_dev, None) + [
         "--undelete", validate_output_path(out_dir, target_dev)]
 
 
-def _output_tool(booto, flag, out_path, target, scan_dir):
-    return [booto, "-c"] + _scan_source(target, scan_dir) + [flag, validate_output_path(out_path, target, scan_dir)]
+def _output_tool(bootle, flag, out_path, target, scan_dir):
+    return [bootle, "-c"] + _scan_source(target, scan_dir) + [flag, validate_output_path(out_path, target, scan_dir)]
 
 
-def build_hashlist_args(booto, out_path, target=None, scan_dir=None):
-    return _output_tool(booto, "--hashlist", out_path, target, scan_dir)
+def build_hashlist_args(bootle, out_path, target=None, scan_dir=None):
+    return _output_tool(bootle, "--hashlist", out_path, target, scan_dir)
 
 
-def build_bodyfile_args(booto, out_path, target=None, scan_dir=None):
-    return _output_tool(booto, "--bodyfile", out_path, target, scan_dir)
+def build_bodyfile_args(bootle, out_path, target=None, scan_dir=None):
+    return _output_tool(bootle, "--bodyfile", out_path, target, scan_dir)
 
 
-def build_baseline_args(booto, out_path, target=None, scan_dir=None):
-    return _output_tool(booto, "--baseline", out_path, target, scan_dir)
+def build_baseline_args(bootle, out_path, target=None, scan_dir=None):
+    return _output_tool(bootle, "--baseline", out_path, target, scan_dir)
 
 
-def build_compare_args(booto, baseline_path, target=None, scan_dir=None):
-    return [booto, "-c"] + _scan_source(target, scan_dir) + ["--compare", validate_input_path(baseline_path)]
+def build_compare_args(bootle, baseline_path, target=None, scan_dir=None):
+    return [bootle, "-c"] + _scan_source(target, scan_dir) + ["--compare", validate_input_path(baseline_path)]
 
 
-def booto_cwd(booto):
-    """Repo checkout (bin/booto beside rules/) runs from the repo so ./rules is found."""
-    root = os.path.dirname(os.path.dirname(os.path.abspath(booto)))
+def bootle_cwd(bootle):
+    """Repo checkout (bin/bootle beside rules/) runs from the repo so ./rules is found."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(bootle)))
     return root if os.path.isdir(os.path.join(root, "rules")) else None
 
 
-def default_booto_bin(gui_dir):
-    repo_bin = os.path.join(os.path.dirname(os.path.abspath(gui_dir)), "bin", "booto")
+def default_bootle_bin(gui_dir):
+    repo_bin = os.path.join(os.path.dirname(os.path.abspath(gui_dir)), "bin", "bootle")
     if os.access(repo_bin, os.X_OK):
         return repo_bin
-    return shutil.which("booto") or "/usr/local/bin/booto"
+    return shutil.which("bootle") or "/usr/local/bin/bootle"
 
 
 def parse_version(text):
@@ -540,8 +540,8 @@ def build_terminal_args(command, which=shutil.which):
     return None
 
 
-def build_tui_args(booto, mock=False, which=shutil.which, expert=False):
-    cmd = [booto] + (["-m"] if mock else []) + (["--expert"] if expert else [])
+def build_tui_args(bootle, mock=False, which=shutil.which, expert=False):
+    cmd = [bootle] + (["-m"] if mock else []) + (["--expert"] if expert else [])
     return build_terminal_args(cmd, which)
 
 
@@ -553,7 +553,7 @@ def power_args(action, mock=False):
 
 
 def mapper_name(dev):
-    return "booto_" + re.sub(r"[^A-Za-z0-9_-]", "_", os.path.basename(dev))[:40]
+    return "bootle_" + re.sub(r"[^A-Za-z0-9_-]", "_", os.path.basename(dev))[:40]
 
 
 def build_unlock_commands(drive):
@@ -577,10 +577,10 @@ def passphrase_stdin(passphrase):
     return passphrase.encode("utf-8")
 
 
-# ---------- report storage (BOOTO_DATA) ----------
+# ---------- report storage (BOOTLE_DATA) ----------
 
 STORAGE_STATES = ("unlocked", "locked", "unavailable")
-STORAGE_HELPER = "/usr/local/sbin/booto-storage"
+STORAGE_HELPER = "/usr/local/sbin/bootle-storage"
 STORAGE_PASSPHRASE_MAX = 512  # PASSPHRASE_MAX in src/main.c
 STORAGE_ACTIONS = {"status": "--storage-status", "unlock": "--storage-unlock", "lock": "--storage-lock"}
 
@@ -588,53 +588,53 @@ STORAGE_ACTIONS = {"status": "--storage-status", "unlock": "--storage-unlock", "
 def _abs_path_field(v):
     p = _str(v, 512)
     if p and (not p.startswith("/") or "\0" in p or "/../" in p + "/"):
-        raise BootoDataError("unsafe path in storage status")
+        raise BootleDataError("unsafe path in storage status")
     return p
 
 
 def parse_storage_status(text):
-    """`booto --storage-status|--storage-unlock|--storage-lock` JSON -> dict."""
+    """`bootle --storage-status|--storage-unlock|--storage-lock` JSON -> dict."""
     doc = load_json_text(text)
     if not isinstance(doc, dict) or doc.get("state") not in STORAGE_STATES:
-        raise BootoDataError("not a storage status")
+        raise BootleDataError("not a storage status")
     dev = _str(doc.get("dev"), 128)
     if dev and not is_safe_dev(dev):
-        raise BootoDataError("unsafe storage device path")
+        raise BootleDataError("unsafe storage device path")
     return {"state": doc["state"], "dev": dev, "encrypted": doc.get("encrypted") is True,
             "mount_point": _abs_path_field(doc.get("mount_point")), "cases_dir": _abs_path_field(doc.get("cases_dir")),
             "can_create": doc.get("can_create") is True}
 
 
 def unknown_storage():
-    """What the GUI assumes when booto cannot report storage: RAM only."""
+    """What the GUI assumes when bootle cannot report storage: RAM only."""
     return {"state": "unavailable", "dev": "", "encrypted": False, "mount_point": "", "cases_dir": "",
             "can_create": False}
 
 
-def build_storage_args(booto, action):
+def build_storage_args(bootle, action):
     if action not in STORAGE_ACTIONS:
         raise ValueError("unknown storage action")
-    return [booto, STORAGE_ACTIONS[action]]
+    return [bootle, STORAGE_ACTIONS[action]]
 
 
-def fetch_storage_status(booto, cwd=None, timeout=15, action="status"):
-    """Fresh `booto --storage-status` (or unlock without a passphrase) -> dict, or None when booto fails
+def fetch_storage_status(bootle, cwd=None, timeout=15, action="status"):
+    """Fresh `bootle --storage-status` (or unlock without a passphrase) -> dict, or None when bootle fails
     (callers keep what they had)."""
     try:
-        r = subprocess.run(build_storage_args(booto, action), input=b"", capture_output=True, timeout=timeout,
+        r = subprocess.run(build_storage_args(bootle, action), input=b"", capture_output=True, timeout=timeout,
                            cwd=cwd)
         return parse_storage_status(r.stdout) if r.returncode == 0 else None
-    except (OSError, subprocess.SubprocessError, BootoDataError):
+    except (OSError, subprocess.SubprocessError, BootleDataError):
         return None
 
 
 def should_auto_unlock(storage):
-    """Plain (unencrypted) BOOTO_DATA is mounted without asking, as the TUI does."""
+    """Plain (unencrypted) BOOTLE_DATA is mounted without asking, as the TUI does."""
     return bool(storage) and storage["state"] == "locked" and not storage["encrypted"]
 
 
 def storage_passphrase_stdin(passphrase):
-    """Bytes for `booto --storage-unlock`, which reads one line: no newline, CR or NUL, at most 512 bytes."""
+    """Bytes for `bootle --storage-unlock`, which reads one line: no newline, CR or NUL, at most 512 bytes."""
     data = passphrase_stdin(passphrase)
     if not data or len(data) > STORAGE_PASSPHRASE_MAX or any(c in data for c in b"\n\r\0"):
         raise ValueError("passphrase must be one line of 1-%d bytes" % STORAGE_PASSPHRASE_MAX)
@@ -652,7 +652,7 @@ def storage_display(storage):
 
 
 def build_create_storage_args(which=shutil.which):
-    """Terminal running booto-storage create (F4 in the TUI), paused so its result stays readable."""
+    """Terminal running bootle-storage create (F4 in the TUI), paused so its result stays readable."""
     script = "%s create; read -rp 'Press Enter to close this window. ' _" % STORAGE_HELPER
     return build_terminal_args(["bash", "-c", script], which)
 
@@ -681,17 +681,17 @@ def is_safe_inspect_file(name):
 
 
 def parse_inspect(text):
-    """case_<id>_inspect.json or `booto --inspect-file` JSON -> dict with the sample as bytes."""
+    """case_<id>_inspect.json or `bootle --inspect-file` JSON -> dict with the sample as bytes."""
     doc = load_json_text(text)
     if not isinstance(doc, dict):
-        raise BootoDataError("inspect data is not a JSON object")
+        raise BootleDataError("inspect data is not a JSON object")
     b64 = doc.get("data_b64", "")
     if not isinstance(b64, str) or len(b64) > INSPECT_MAX_B64:
-        raise BootoDataError("inspect sample missing or too large")
+        raise BootleDataError("inspect sample missing or too large")
     try:
         data = base64.b64decode(b64, validate=True)[:INSPECT_MAX_BYTES]
     except (binascii.Error, ValueError):
-        raise BootoDataError("inspect sample is not valid Base64") from None
+        raise BootleDataError("inspect sample is not valid Base64") from None
     sha, md5 = _str(doc.get("sha256"), 64), _str(doc.get("md5"), 32)
     regions = doc.get("regions") if isinstance(doc.get("regions"), list) else []
     blocks = doc.get("block_entropy") if isinstance(doc.get("block_entropy"), list) else []
@@ -724,7 +724,7 @@ def parse_inspect(text):
 def load_inspect(report_dir, inspect_file):
     """The inspect JSON a scan wrote beside its report; only a bare case_<id>_inspect.json name is accepted."""
     if not is_safe_inspect_file(inspect_file):
-        raise BootoDataError("unsafe inspect file name")
+        raise BootleDataError("unsafe inspect file name")
     return parse_inspect(read_capped(os.path.join(report_dir, inspect_file), MAX_INSPECT_JSON))
 
 
@@ -738,13 +738,13 @@ def inspect_matches(finding, inspect):
     return where.startswith("/") and (inspect["path"] == where or inspect["path"].endswith(where))
 
 
-def build_inspect_file_args(booto, path, offset=0):
-    """booto --inspect-file <path> [--inspect-offset <offset>]: booto reads the file, never booto-gui."""
+def build_inspect_file_args(bootle, path, offset=0):
+    """bootle --inspect-file <path> [--inspect-offset <offset>]: bootle reads the file, never bootle-gui."""
     if not isinstance(path, str) or not path or "\0" in path:
         raise ValueError("empty file path")
     if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset <= MAX_FILE_OFFSET:
         raise ValueError("offset must be a non-negative integer")
-    args = [booto, "--inspect-file", os.path.abspath(path)]
+    args = [bootle, "--inspect-file", os.path.abspath(path)]
     return args + ["--inspect-offset", str(offset)] if offset else args
 
 
@@ -989,7 +989,7 @@ def _signed(v, lo=-1, hi=1 << 31):
 
 
 def parse_evidence(ev):
-    """The report's "evidence" object -> dict, or None when the report has none (older booto, or null)."""
+    """The report's "evidence" object -> dict, or None when the report has none (older bootle, or null)."""
     if not isinstance(ev, dict):
         return None
     read = ev.get("engines_read") if isinstance(ev.get("engines_read"), dict) else {}
@@ -1059,7 +1059,7 @@ def evidence_rows(report):
         quar = ("nothing exported (off, or nothing flagged)", "muted")
     return [
         ("Target", ev["target_dev"] or "-", "text"),
-        ("Scanned at", (ev["scan_root"] or "-") + (" (mounted read-only by Booto)" if ev["mounted"] else ""), "text"),
+        ("Scanned at", (ev["scan_root"] or "-") + (" (mounted read-only by Bootle)" if ev["mounted"] else ""), "text"),
         ("EFI partition", ev["esp_dev"] or "none found", "text" if ev["esp_dev"] else "muted"),
         ("First 1 MiB", first[0], first[1]),
         ("SHA-256 before", before or "-", "muted"),
@@ -1095,7 +1095,7 @@ def report_files(report_dir, case_id):
     inspect_names = ["case_%s%s" % (case_id, s) for s in INSPECT_SUFFIXES]
     if any(os.path.isfile(os.path.join(report_dir, n)) for n in inspect_names):
         names += inspect_names
-    names.append("booto_report_key.pub")
+    names.append("bootle_report_key.pub")
     return [(n, os.path.isfile(os.path.join(report_dir, n))) for n in names]
 
 
@@ -1112,7 +1112,7 @@ def verify_seal(path, file_hash=None):
     try:
         line = read_capped(path + ".sha256", 4096).decode("ascii", errors="replace")
         return line.split()[0].lower() == (file_hash if file_hash is not None else sha256_file(path))
-    except (BootoDataError, OSError, IndexError):
+    except (BootleDataError, OSError, IndexError):
         return False
 
 
@@ -1121,8 +1121,8 @@ def export_report(src_dir, case_id, dest_dir):
     os.makedirs(dest_dir, exist_ok=True)
     out = []
     dst_hashes = {}
-    src_pub = os.path.join(src_dir, "booto_report_key.pub")
-    dst_pub = os.path.join(dest_dir, "booto_report_key.pub")
+    src_pub = os.path.join(src_dir, "bootle_report_key.pub")
+    dst_pub = os.path.join(dest_dir, "bootle_report_key.pub")
     key_mismatch = os.path.isfile(src_pub) and os.path.isfile(dst_pub) and sha256_file(src_pub) != sha256_file(dst_pub)
     for name, exists in report_files(src_dir, case_id):
         if not exists:
@@ -1174,7 +1174,7 @@ def default_export_dir(report_dir=None, persistence="/persistence/cases"):
 
 
 def dismiss_splash(ready_file=SPLASH_READY_FILE, pid_file=SPLASH_PID_FILE):
-    """Tell booto-splash the window is up: touch the ready file and SIGUSR1 the splash. Never raises."""
+    """Tell bootle-splash the window is up: touch the ready file and SIGUSR1 the splash. Never raises."""
     try:
         os.close(os.open(ready_file, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644))
     except OSError:
@@ -1185,11 +1185,11 @@ def dismiss_splash(ready_file=SPLASH_READY_FILE, pid_file=SPLASH_PID_FILE):
             pid = int(os.read(fd, 32).strip())
         finally:
             os.close(fd)
-        # SIGUSR1 kills a process that does not handle it: only signal a live booto-splash of ours, never a reused pid.
+        # SIGUSR1 kills a process that does not handle it: only signal a live bootle-splash of ours, never a reused pid.
         if pid > 1 and os.stat("/proc/%d" % pid).st_uid == os.getuid():
             with open("/proc/%d/cmdline" % pid, "rb") as f:
                 cmdline = f.read(4096)
-            if b"booto-splash" in cmdline or b"booto_splash" in cmdline:
+            if b"bootle-splash" in cmdline or b"bootle_splash" in cmdline:
                 os.kill(pid, signal.SIGUSR1)
     except (OSError, ValueError):
         pass
@@ -1380,7 +1380,7 @@ def build_disk_health_args(dev, which=shutil.which):
     nvme = which("nvme")
     if nvme and disk.startswith("/dev/nvme"):
         return [nvme, "smart-log", disk]
-    raise ValueError("smartctl is not installed (package smartmontools), so Booto cannot read the health of %s."
+    raise ValueError("smartctl is not installed (package smartmontools), so Bootle cannot read the health of %s."
                      % disk)
 
 
@@ -1463,7 +1463,7 @@ def format_diff_report(d):
         "%s (unchanged)" % d["new_verdict"])
     disk = {None: "Not compared", False: "Unchanged", True: "CHANGED"}[d["disk_changed"]]
     lines = [
-        "# Booto Case Report Comparison",
+        "# Bootle Case Report Comparison",
         "",
         "- **Earlier:** %s (%s)" % (d["old_case_id"] or "-", d["old_time"] or "-"),
         "- **Later:** %s (%s)" % (d["new_case_id"] or "-", d["new_time"] or "-"),
@@ -1493,7 +1493,7 @@ def format_diff_report(d):
 def format_smart_report(args, summary, raw_text, rc=0):
     """Readable text report of a read-only SMART / NVMe health check."""
     lines = [
-        "Booto Disk Health Report (Read-Only)",
+        "Bootle Disk Health Report (Read-Only)",
         "====================================",
         "Device: %s" % (args[-1] if args else "-"),
         "Command: %s" % " ".join(args or ()),
@@ -1514,7 +1514,7 @@ def format_inspect_report(ins):
     """Readable Markdown summary of a Binary Inspector capture for saving to USB storage."""
     entry = "0x%x" % ins["entry_offset"] if ins["entry_offset"] >= 0 else "-"
     lines = [
-        "# Booto Binary Inspector Summary",
+        "# Bootle Binary Inspector Summary",
         "",
         "- **Path:** `%s`" % (ins["path"] or "-"),
         "- **Format:** %s" % (ins["format"] or "-"),
@@ -1557,18 +1557,18 @@ def _map_cells(cells):
     return cells
 
 
-def build_disk_map_args(booto, dev, cells=256, full=False):
-    """booto --disk-map <dev> --map-cells N [--map-full]: booto reads the device itself, read-only."""
+def build_disk_map_args(bootle, dev, cells=256, full=False):
+    """bootle --disk-map <dev> --map-cells N [--map-full]: bootle reads the device itself, read-only."""
     if not is_safe_dev(dev):
         raise ValueError("unsafe device path")
-    args = [booto, "--disk-map", dev, "--map-cells", str(_map_cells(cells))]
+    args = [bootle, "--disk-map", dev, "--map-cells", str(_map_cells(cells))]
     return args + ["--map-full"] if full else args
 
 
-def build_ram_map_args(booto, mib=64, cells=256):
+def build_ram_map_args(bootle, mib=64, cells=256):
     if isinstance(mib, bool) or not isinstance(mib, int) or not RAM_MIB_MIN <= mib <= RAM_MIB_MAX:
         raise ValueError("RAM test size must be %d..%d MiB" % (RAM_MIB_MIN, RAM_MIB_MAX))
-    return [booto, "--ram-map", str(mib), "--map-cells", str(_map_cells(cells))]
+    return [bootle, "--ram-map", str(mib), "--map-cells", str(_map_cells(cells))]
 
 
 def _map_int(v, lo=0):
@@ -1576,15 +1576,15 @@ def _map_int(v, lo=0):
 
 
 def parse_health_map_json(raw):
-    """booto --disk-map / --ram-map JSON -> clean dict. Hostile-input safe: size-capped, counts clamped,
-    unknown block statuses become skipped (disk) or reserved (ram). Raises BootoDataError."""
+    """bootle --disk-map / --ram-map JSON -> clean dict. Hostile-input safe: size-capped, counts clamped,
+    unknown block statuses become skipped (disk) or reserved (ram). Raises BootleDataError."""
     if isinstance(raw, str):
         raw = raw.encode("utf-8", errors="replace")
     if not isinstance(raw, (bytes, bytearray)) or len(raw) > HEALTH_MAP_MAX_BYTES:
-        raise BootoDataError("health map output too large or missing")
+        raise BootleDataError("health map output too large or missing")
     d = load_json_text(bytes(raw))
     if not isinstance(d, dict) or d.get("kind") not in ("disk", "ram"):
-        raise BootoDataError("not a booto health map")
+        raise BootleDataError("not a bootle health map")
     kind = d["kind"]
     blocks = []
     for b in (d.get("blocks") if isinstance(d.get("blocks"), list) else [])[:MAP_CELLS_MAX]:
@@ -1653,10 +1653,10 @@ def health_map_summary(data):
 def format_health_map_report(data):
     """Plain-text report: summary counters, then every slow or dead block with offsets and counts."""
     if data["kind"] == "disk":
-        head = ["Booto Storage Block Map (Read-Only)", "Device: %s" % data["device"], "Mode: %s" % data["mode"],
+        head = ["Bootle Storage Block Map (Read-Only)", "Device: %s" % data["device"], "Mode: %s" % data["mode"],
                 "Size: %s (%d bytes)" % (human_size(data["size_bytes"]), data["size_bytes"])]
     else:
-        head = ["Booto RAM Block Map", "Userspace test of free RAM only; reserved blocks hold the live OS/kernel."]
+        head = ["Bootle RAM Block Map", "Userspace test of free RAM only; reserved blocks hold the live OS/kernel."]
     lines = head + ["Cells: %d" % data["cells"]]
     lines += ["%s: %s" % kv for kv in health_map_summary(data)]
     bad = [b for b in data["blocks"] if b["status"] in ("dead", "slow")]

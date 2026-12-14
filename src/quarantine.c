@@ -112,42 +112,42 @@ static void entry_name(char *out, size_t len, const char *prefix, const char *re
     for (char *c = strstr(out, ".."); c; c = strstr(c, "..")) c[0] = c[1] = '_';
 }
 
-static booto_error_t create_zip(quarantine_t *q) {
+static bootle_error_t create_zip(quarantine_t *q) {
     time_t now = time(NULL);
     struct tm tm;
-    if (!gmtime_r(&now, &tm)) return BOOTO_ERR_IO;
+    if (!gmtime_r(&now, &tm)) return BOOTLE_ERR_IO;
     q->dos_time = (uint16_t)((tm.tm_hour << 11) | (tm.tm_min << 5) | (tm.tm_sec / 2));
     // DOS dates count 7 bits of years from 1980; a reset CMOS clock (1970) must not shift a negative value
     unsigned year = tm.tm_year < 80 ? 0u : tm.tm_year > 80 + 127 ? 127u : (unsigned)(tm.tm_year - 80);
     q->dos_date = (uint16_t)((year << 9) | (unsigned)((tm.tm_mon + 1) << 5) | (unsigned)tm.tm_mday);
     char stamp[32];
     strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
-    snprintf(q->path, sizeof(q->path), "%.255s/booto-quarantine-%s.zip", q->dir, stamp);
+    snprintf(q->path, sizeof(q->path), "%.255s/bootle-quarantine-%s.zip", q->dir, stamp);
     q->fd = open(q->path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0644);  // password-locked ZIP: readable on the analysis host
     if (q->fd < 0) {
         LOG_ERROR("Cannot create quarantine archive %s: %s", q->path, strerror(errno));
-        return BOOTO_ERR_IO;
+        return BOOTLE_ERR_IO;
     }
     LOG_INFO("Quarantine archive: %s (password \"%s\")", q->path, QUARANTINE_PASSWORD);
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-booto_error_t quarantine_resolve_inside(const char *root, const char *path, char *resolved, const char **rel) {
+bootle_error_t quarantine_resolve_inside(const char *root, const char *path, char *resolved, const char **rel) {
     char rroot[PATH_MAX];
-    if (!realpath(path, resolved)) return errno == ENOENT ? BOOTO_ERR_NOT_FOUND : BOOTO_ERR_IO;
+    if (!realpath(path, resolved)) return errno == ENOENT ? BOOTLE_ERR_NOT_FOUND : BOOTLE_ERR_IO;
     if (!root) {
         const char *slash = strrchr(resolved, '/');
         *rel = slash ? slash + 1 : resolved;
-        return BOOTO_OK;
+        return BOOTLE_OK;
     }
-    if (!realpath(root, rroot)) return BOOTO_ERR_IO;
+    if (!realpath(root, rroot)) return BOOTLE_ERR_IO;
     size_t n = strcmp(rroot, "/") == 0 ? 0 : strlen(rroot);
-    if (strncmp(resolved, rroot, n) != 0 || resolved[n] != '/') return BOOTO_ERR_PERMISSION_DENIED;
+    if (strncmp(resolved, rroot, n) != 0 || resolved[n] != '/') return BOOTLE_ERR_PERMISSION_DENIED;
     *rel = resolved + n;
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-static booto_error_t copy_encrypted(quarantine_t *q, int in, uint32_t size, uint32_t crc, uint8_t *buf) {
+static bootle_error_t copy_encrypted(quarantine_t *q, int in, uint32_t size, uint32_t crc, uint8_t *buf) {
     zc_keys_t k;
     zc_init(&k);
     uint8_t hdr[12];
@@ -156,45 +156,45 @@ static booto_error_t copy_encrypted(quarantine_t *q, int in, uint32_t size, uint
     }
     hdr[11] = (uint8_t)(crc >> 24);
     zc_encrypt(&k, hdr, sizeof(hdr));
-    if (!write_all(q->fd, hdr, sizeof(hdr))) return BOOTO_ERR_IO;
+    if (!write_all(q->fd, hdr, sizeof(hdr))) return BOOTLE_ERR_IO;
 
     uint32_t left = size;
     while (left > 0) {
         size_t want = left < CHUNK ? left : CHUNK;
         ssize_t r = read_full(in, buf, want);
-        if (r != (ssize_t)want) return BOOTO_ERR_IO;  /* file changed between passes */
+        if (r != (ssize_t)want) return BOOTLE_ERR_IO;  /* file changed between passes */
         zc_encrypt(&k, buf, want);
-        if (!write_all(q->fd, buf, want)) return BOOTO_ERR_IO;
+        if (!write_all(q->fd, buf, want)) return BOOTLE_ERR_IO;
         left -= (uint32_t)want;
     }
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-booto_error_t quarantine_add(quarantine_t *q, const char *prefix, const char *root, const char *path, uint64_t max_bytes) {
-    if (!q || !prefix || !path) return BOOTO_ERR_INVALID_ARG;
-    if (q->fd == -2) return BOOTO_ERR_IO;
+bootle_error_t quarantine_add(quarantine_t *q, const char *prefix, const char *root, const char *path, uint64_t max_bytes) {
+    if (!q || !prefix || !path) return BOOTLE_ERR_INVALID_ARG;
+    if (q->fd == -2) return BOOTLE_ERR_IO;
     if (max_bytes > QUARANTINE_MAX_ITEM) max_bytes = QUARANTINE_MAX_ITEM;
 
     char resolved[PATH_MAX];
     const char *rel = NULL;
-    booto_error_t e = quarantine_resolve_inside(root, path, resolved, &rel);
-    if (e == BOOTO_ERR_PERMISSION_DENIED) LOG_WARN("Quarantine: %s resolves outside the target, not exported", path);
-    if (e != BOOTO_OK) return e;
+    bootle_error_t e = quarantine_resolve_inside(root, path, resolved, &rel);
+    if (e == BOOTLE_ERR_PERMISSION_DENIED) LOG_WARN("Quarantine: %s resolves outside the target, not exported", path);
+    if (e != BOOTLE_OK) return e;
 
     char name[224];
     entry_name(name, sizeof(name), prefix, rel);
     for (int i = 0; i < q->count; i++)
-        if (strcmp(q->e[i].name, name) == 0) return BOOTO_OK;
-    if (q->count >= QUARANTINE_MAX_FILES) return BOOTO_ERR_IO;
+        if (strcmp(q->e[i].name, name) == 0) return BOOTLE_OK;
+    if (q->count >= QUARANTINE_MAX_FILES) return BOOTLE_ERR_IO;
 
     int in = open(resolved, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);  // a planted FIFO must not block
-    if (in < 0) return BOOTO_ERR_IO;
+    if (in < 0) return BOOTLE_ERR_IO;
     struct stat st;
     uint8_t *buf = malloc(CHUNK);
     if (!buf || fstat(in, &st) != 0 || !(S_ISREG(st.st_mode) || S_ISBLK(st.st_mode))) {
         free(buf);
         close(in);
-        return buf ? BOOTO_ERR_IO : BOOTO_ERR_OUT_OF_MEMORY;
+        return buf ? BOOTLE_ERR_IO : BOOTLE_ERR_OUT_OF_MEMORY;
     }
 
     uint32_t crc = 0xFFFFFFFFu;
@@ -202,7 +202,7 @@ booto_error_t quarantine_add(quarantine_t *q, const char *prefix, const char *ro
     while (size < max_bytes) {
         uint64_t want = max_bytes - size < CHUNK ? max_bytes - size : CHUNK;
         ssize_t r = read_full(in, buf, (size_t)want);
-        if (r < 0) { e = BOOTO_ERR_IO; break; }
+        if (r < 0) { e = BOOTLE_ERR_IO; break; }
         crc = crc32_update(crc, buf, (size_t)r);
         size += (uint64_t)r;
         if ((uint64_t)r < want) break;
@@ -210,14 +210,14 @@ booto_error_t quarantine_add(quarantine_t *q, const char *prefix, const char *ro
     crc = ~crc;
     size_t nlen = strlen(name);
     /* keep room for this entry's central record and the end record so the archive stays ZIP32 */
-    if (e == BOOTO_OK && q->off + 30 + nlen + 12 + size + (uint64_t)(q->count + 1) * (46 + 224) + 22 > ZIP32_LIMIT) {
+    if (e == BOOTLE_OK && q->off + 30 + nlen + 12 + size + (uint64_t)(q->count + 1) * (46 + 224) + 22 > ZIP32_LIMIT) {
         LOG_WARN("Quarantine archive full (4 GiB): %s not exported", path);
-        e = BOOTO_ERR_IO;
+        e = BOOTLE_ERR_IO;
     }
-    if (e == BOOTO_OK && q->fd < 0) e = create_zip(q);
-    if (e == BOOTO_OK && lseek(in, 0, SEEK_SET) != 0) e = BOOTO_ERR_IO;
+    if (e == BOOTLE_OK && q->fd < 0) e = create_zip(q);
+    if (e == BOOTLE_OK && lseek(in, 0, SEEK_SET) != 0) e = BOOTLE_ERR_IO;
 
-    if (e == BOOTO_OK) {
+    if (e == BOOTLE_OK) {
         uint8_t lh[30] = {0};
         put32(lh, 0x04034b50u);
         put16(lh + 4, 20);
@@ -228,9 +228,9 @@ booto_error_t quarantine_add(quarantine_t *q, const char *prefix, const char *ro
         put32(lh + 18, (uint32_t)size + 12);
         put32(lh + 22, (uint32_t)size);
         put16(lh + 26, (uint32_t)nlen);
-        if (!write_all(q->fd, lh, sizeof(lh)) || !write_all(q->fd, (const uint8_t *)name, nlen)) e = BOOTO_ERR_IO;
-        if (e == BOOTO_OK) e = copy_encrypted(q, in, (uint32_t)size, crc, buf);
-        if (e == BOOTO_OK) {
+        if (!write_all(q->fd, lh, sizeof(lh)) || !write_all(q->fd, (const uint8_t *)name, nlen)) e = BOOTLE_ERR_IO;
+        if (e == BOOTLE_OK) e = copy_encrypted(q, in, (uint32_t)size, crc, buf);
+        if (e == BOOTLE_OK) {
             q_entry_t *en = &q->e[q->count++];
             snprintf(en->name, sizeof(en->name), "%s", name);
             en->crc = crc;
@@ -245,7 +245,7 @@ booto_error_t quarantine_add(quarantine_t *q, const char *prefix, const char *ro
     }
     free(buf);
     close(in);
-    if (e == BOOTO_OK) LOG_INFO("Quarantined %s as %s (%" PRIu64 " bytes)", path, name, size);
+    if (e == BOOTLE_OK) LOG_INFO("Quarantined %s as %s (%" PRIu64 " bytes)", path, name, size);
     return e;
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Booto Automated Code Coverage Evaluator
+# Bootle Automated Code Coverage Evaluator
 # Uses gcov/lcov to compute line & branch coverage metrics.
 # ==============================================================================
 set -euo pipefail
@@ -8,7 +8,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-echo "=== Booto Code Coverage Assessment ==="
+echo "=== Bootle Code Coverage Assessment ==="
 
 cd "${REPO_ROOT}"
 

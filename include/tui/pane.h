@@ -1,12 +1,12 @@
 /**
  * @file pane.h
- * @brief Pane renderers and interactive state handlers for Booto TUI.
+ * @brief Pane renderers and interactive state handlers for Bootle TUI.
  */
-#ifndef BOOTO_PANE_H
-#define BOOTO_PANE_H
+#ifndef BOOTLE_PANE_H
+#define BOOTLE_PANE_H
 
 #include "tui/wm.h"
-#include "booto.h"
+#include "bootle.h"
 #include "logger.h"
 #include "forensic_scan.h"
 #include "persistence_mgr.h"
@@ -56,7 +56,7 @@ typedef struct {
     bool is_boot_media;
 } drive_item_t;
 
-/* Worth scanning first: an installed system's filesystem or an encrypted volume, never the Booto stick. */
+/* Worth scanning first: an installed system's filesystem or an encrypted volume, never the Bootle stick. */
 static inline bool pane_drive_is_priority(const drive_item_t *d) {
     static const char *const fs[] = {"ext4", "xfs", "btrfs", "ntfs", "crypto_LUKS", "BitLocker"};
     if (d->is_boot_media) return false;
@@ -70,7 +70,7 @@ static inline bool pane_drive_is_locked(const drive_item_t *d) {
     return strcmp(d->fs_type, "crypto_LUKS") == 0 || strcmp(d->fs_type, "BitLocker") == 0;
 }
 
-/* No filesystem Booto knows: a blank disk, or one it cannot read. Nothing to mount. */
+/* No filesystem Bootle knows: a blank disk, or one it cannot read. Nothing to mount. */
 static inline bool pane_drive_is_blank(const drive_item_t *d) {
     return d->fs_type[0] == '\0' || strcmp(d->fs_type, "unknown") == 0;
 }
@@ -83,7 +83,7 @@ static inline const char *pane_drive_kind(const drive_item_t *d) {
         {"LVM2_member", "Linux volumes"}, {"linux_raid_member", "RAID member"}, {"swap", "Swap"},
     };
     const char *base = strrchr(d->name, '/');
-    if (d->is_boot_media) return strncmp(base ? base + 1 : d->name, "sr", 2) == 0 ? "Booto CD" : "Booto USB";
+    if (d->is_boot_media) return strncmp(base ? base + 1 : d->name, "sr", 2) == 0 ? "Bootle CD" : "Bootle USB";
     if (pane_drive_is_blank(d)) return "No filesystem";
     for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++)
         if (strcmp(d->fs_type, k[i].fs) == 0) return k[i].kind;
@@ -111,7 +111,7 @@ static inline bool pane_has_text(const char *s, const char *q) {
 
 /* The k-th finding of r at or above min whose name, place, rule or detail holds q: its index in r
  * (copied to *f), or -1 past the end. */
-static inline int pane_finding_index(const forensic_scan_report_t *r, booto_severity_t min, const char *q, int k,
+static inline int pane_finding_index(const forensic_scan_report_t *r, bootle_severity_t min, const char *q, int k,
                                      scan_finding_t *f) {
     for (int i = 0; forensic_scan_finding(r, i, f); i++)
         if (f->severity >= min &&
@@ -121,7 +121,7 @@ static inline int pane_finding_index(const forensic_scan_report_t *r, booto_seve
     return -1;
 }
 
-static inline int pane_finding_shown(const forensic_scan_report_t *r, booto_severity_t min, const char *q) {
+static inline int pane_finding_shown(const forensic_scan_report_t *r, bootle_severity_t min, const char *q) {
     int n = 0;
     scan_finding_t f;
     for (int i = 0; forensic_scan_finding(r, i, &f); i++)
@@ -146,7 +146,7 @@ static inline const char *pane_engine_meaning(scan_module_id_t e) {
 }
 
 /* What a new user should do about a finding of this severity. */
-static inline const char *pane_next_step(booto_severity_t s) {
+static inline const char *pane_next_step(bootle_severity_t s) {
     if (s >= SEVERITY_HIGH) return "What a bootkit does. Save the report (F6) and do not trust this system until it is checked.";
     if (s == SEVERITY_MEDIUM) return "A normal setup can do this too (DKMS module, custom loader). Check that you installed it.";
     return "For information. No action needed unless it is unexpected.";
@@ -165,7 +165,7 @@ typedef struct {
 } log_entry_t;
 
 typedef struct {
-    booto_context_t *ctx;
+    bootle_context_t *ctx;
     wm_tree_t *wm;
     bool running;
     bool expert;                        // E: full dashboard (engines, log) instead of the simple view
@@ -193,7 +193,7 @@ typedef struct {
     forensic_scan_report_t *last_scan;  // heap-allocated on first scan, freed at exit
     int page;
     int finding_cursor;                 // selected row of the Findings page (among the rows the filter shows)
-    booto_severity_t finding_min_sev;   // f: Findings page shows this severity and above
+    bootle_severity_t finding_min_sev;   // f: Findings page shows this severity and above
     char finding_query[48];             // /: Findings page shows only findings holding this text
     bool finding_searching;             // / typed: keys edit finding_query until Enter or Esc
     int finding_first, finding_list_y, finding_vis; // listed rows: first index, screen row, count (last render)
@@ -206,7 +206,7 @@ typedef struct {
     long scan_started_ms;               // CLOCK_MONOTONIC ms at F5, for the elapsed time
     _Atomic int scan_step;              // 0..SCAN_MOD_COUNT, from the progress callback
     forensic_scan_report_t *pending_scan;
-    booto_error_t pending_err;
+    bootle_error_t pending_err;
     char scan_target[128];
     bool scan_enabled[SCAN_MOD_COUNT];
     char scan_quarantine_dir[300];      // "" = no quarantine export for this scan
@@ -218,7 +218,7 @@ typedef struct {
 
     // Status bar & modal state
     bool show_help;                     // ?: what each key does
-    bool show_welcome;                  // first screen: what Booto does and the four steps
+    bool show_welcome;                  // first screen: what Bootle does and the four steps
     bool exported;                      // F6 saved the report of last_scan
     bool show_exit_modal;
     char exit_confirm;                  // 'p' or 'r': exit menu asks before powering off or rebooting
@@ -240,7 +240,7 @@ typedef struct {
 /**
  * @brief Initialize TUI application state with mock/initial forensic data.
  */
-void tui_app_state_init(tui_app_state_t *app, booto_context_t *ctx);
+void tui_app_state_init(tui_app_state_t *app, bootle_context_t *ctx);
 
 /**
  * @brief Append a log entry to the live log ring buffer.
@@ -267,4 +267,4 @@ void pane_write_drives_json(FILE *fp, const disk_discovery_result_t *res);
 }
 #endif
 
-#endif /* BOOTO_PANE_H */
+#endif /* BOOTLE_PANE_H */

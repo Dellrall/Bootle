@@ -1,12 +1,12 @@
-/* Booto Live WebAssembly Demo controller (GUI + Binary Inspector + Drag & Drop + TUI toggle). */
+/* Bootle Live WebAssembly Demo controller (GUI + Binary Inspector + Drag & Drop + TUI toggle). */
 (function () {
   const SEV_RANK = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
   const VERDICT_META = {
-    READY: ["ready", "READY TO SCAN", "Pick a scenario (or drop a local file) and run Booto's real C11 WebAssembly engines."],
+    READY: ["ready", "READY TO SCAN", "Pick a scenario (or drop a local file) and run Bootle's real C11 WebAssembly engines."],
     CLEAN: ["clean", "CLEAN", "Every WebAssembly check that applies ran and found no sign of a rootkit or bootkit."],
-    SUSPICIOUS: ["suspicious", "SUSPICIOUS", "Booto found unusual settings that legitimate software also makes; review each one."],
-    THREATS: ["threats", "THREATS DETECTED", "Booto found signs of a rootkit, bootkit or backdoor; do not trust this system."],
-    INCOMPLETE: ["incomplete", "INCOMPLETE", "A check could not finish cleanly, so Booto will not call this target clean."],
+    SUSPICIOUS: ["suspicious", "SUSPICIOUS", "Bootle found unusual settings that legitimate software also makes; review each one."],
+    THREATS: ["threats", "THREATS DETECTED", "Bootle found signs of a rootkit, bootkit or backdoor; do not trust this system."],
+    INCOMPLETE: ["incomplete", "INCOMPLETE", "A check could not finish cleanly, so Bootle will not call this target clean."],
   };
 
   let wasm = null;
@@ -47,7 +47,7 @@
   function nextStep(f) {
     if (f.severity === "CRITICAL" || f.severity === "HIGH") {
       if (f.engine === "MBR/VBR" || f.engine === "UEFI ESP" || /^(MBR_|UEFI_)/.test(f.rule || "")) {
-        return "Treat this machine as compromised below the OS. Export the report, back up personal files from the Booto Live USB, wipe and reinstall the OS, recreate the EFI partition, and enable Secure Boot.";
+        return "Treat this machine as compromised below the OS. Export the report, back up personal files from the Bootle Live USB, wipe and reinstall the OS, recreate the EFI partition, and enable Secure Boot.";
       }
       if (f.engine === "Kernel LKM" || /^LKM_/.test(f.rule || "")) {
         return "A kernel-level rootkit can hide files and processes from the running OS. Export the report, recover personal files offline from the Live USB, rotate passwords from a clean device, and reinstall.";
@@ -79,7 +79,7 @@
     const dataPtr = wasm._malloc(bytes.length);
     try {
       wasm.HEAPU8.set(bytes, dataPtr);
-      const resPtr = wasm._booto_wasm_analyze_file(namePtr, dataPtr, bytes.length);
+      const resPtr = wasm._bootle_wasm_analyze_file(namePtr, dataPtr, bytes.length);
       return JSON.parse(wasm.UTF8ToString(resPtr));
     } finally {
       wasm._free(namePtr);
@@ -88,7 +88,7 @@
   }
 
   /* ---------- TUI bridge ---------- */
-  const tui = window.BootoWebTui.create($("tui-screen"), {
+  const tui = window.BootleWebTui.create($("tui-screen"), {
     onSelectScenario(id) {
       selectedScenarioId = id;
       renderScenarios();
@@ -226,7 +226,7 @@
   function renderFindingDetail(f) {
     if (!f) {
       $("d-title").textContent = currentReport && currentReport.findings.length
-        ? "Select a finding to see what Booto found and what to do next."
+        ? "Select a finding to see what Bootle found and what to do next."
         : "No threats to review.";
       $("d-title").className = "detail-title muted";
       $("d-body").classList.add("hidden");
@@ -506,7 +506,7 @@
     $("progress-label").textContent = "Running C11 WebAssembly engines...";
     setTimeout(() => {
       try {
-        const raw = wasmCallString("_booto_wasm_scan_scenario", selectedScenarioId);
+        const raw = wasmCallString("_bootle_wasm_scan_scenario", selectedScenarioId);
         applyReport(JSON.parse(raw));
       } catch (err) {
         $("progress-label").textContent = `Error: ${err.message}`;
@@ -541,7 +541,7 @@
 
   function reportToMarkdown(rep) {
     const lines = [
-      `# Booto WebAssembly Scan Report`,
+      `# Bootle WebAssembly Scan Report`,
       ``,
       `- **Version:** ${rep.version}`,
       `- **Scenario / Target:** ${rep.scenario} (\`${rep.target}\`)`,
@@ -610,10 +610,10 @@
   $("hex-find").addEventListener("keydown", (e) => { if (e.key === "Enter") findInHex(1); });
 
   $("btn-dl-json").addEventListener("click", () => {
-    if (currentReport) downloadText(`booto_${currentReport.scenario}.json`, JSON.stringify(currentReport, null, 2), "application/json");
+    if (currentReport) downloadText(`bootle_${currentReport.scenario}.json`, JSON.stringify(currentReport, null, 2), "application/json");
   });
   $("btn-dl-md").addEventListener("click", () => {
-    if (currentReport) downloadText(`booto_${currentReport.scenario}.md`, reportToMarkdown(currentReport), "text/markdown");
+    if (currentReport) downloadText(`bootle_${currentReport.scenario}.md`, reportToMarkdown(currentReport), "text/markdown");
   });
 
   const dz = $("dropzone");
@@ -631,9 +631,9 @@
   /* ---------- Bootstrap WebAssembly ---------- */
   async function boot() {
     try {
-      wasm = await window.createBootoWasm();
-      version = wasmCallString("_booto_wasm_version");
-      scenarios = JSON.parse(wasmCallString("_booto_wasm_list_scenarios"));
+      wasm = await window.createBootleWasm();
+      version = wasmCallString("_bootle_wasm_version");
+      scenarios = JSON.parse(wasmCallString("_bootle_wasm_list_scenarios"));
       selectedScenarioId = scenarios[0] ? scenarios[0].id : null;
       $("app-version").textContent = version;
       $("btn-scan").disabled = false;

@@ -33,7 +33,7 @@ static const struct {
     {"Windows boot & triage", "winload, drivers, Run keys, event logs"},
 };
 
-void tui_app_state_init(tui_app_state_t *app, booto_context_t *ctx) {
+void tui_app_state_init(tui_app_state_t *app, bootle_context_t *ctx) {
     if (!app) return;
     memset(app, 0, sizeof(*app));
     pthread_mutex_init(&app->log_lock, NULL);
@@ -83,7 +83,7 @@ void tui_app_state_init(tui_app_state_t *app, booto_context_t *ctx) {
     char found[128];
     snprintf(found, sizeof(found), "Found %d disks and partitions; %d in orange hold an installed system. Select a target and press F5.",
              app->drive_count, priority);
-    tui_app_append_log(app, LOG_LEVEL_INFO, NULL, "Booto started. Running from RAM; nothing is written to disks.");
+    tui_app_append_log(app, LOG_LEVEL_INFO, NULL, "Bootle started. Running from RAM; nothing is written to disks.");
     tui_app_append_log(app, LOG_LEVEL_INFO, NULL, "Persistence is locked.");
     tui_app_append_log(app, LOG_LEVEL_INFO, NULL, found);
 }
@@ -153,7 +153,7 @@ static uint32_t status_attr(scan_status_t s) {
     }
 }
 
-static uint32_t severity_attr(booto_severity_t s) {
+static uint32_t severity_attr(bootle_severity_t s) {
     return s >= SEVERITY_HIGH ? A_BAD : s == SEVERITY_MEDIUM ? A_WARN : A_MUTED;
 }
 
@@ -469,7 +469,7 @@ static void render_findings_pane(wm_node_t *n, bool focused, tui_app_state_t *ap
         snprintf(line, sizeof(line), "%d finding%s. Press 2 to list them all.", nf, nf == 1 ? "" : "s");
         put_row(x0, &y, bottom, iw, line, A_MUTED);
         put_row(x0, &y, bottom, iw, f.name, A_STRONG);
-        put_row(x0, &y, bottom, iw, booto_severity_str(f.severity), severity_attr(f.severity));
+        put_row(x0, &y, bottom, iw, bootle_severity_str(f.severity), severity_attr(f.severity));
         put_row(x0, &y, bottom, iw, f.where, A_TEXT);
         if (r->inspect.path[0]) {
             app->inspect_hint_y = y >= top && y < bottom ? y : -1;
@@ -550,14 +550,14 @@ static void put_wrapped(int x, int *y, int bottom, int w, const char *s, uint32_
 
 static void render_findings_list(wm_node_t *n, bool focused, tui_app_state_t *app) {
     const forensic_scan_report_t *r = app->last_scan;
-    booto_severity_t min = app->finding_min_sev;
+    bootle_severity_t min = app->finding_min_sev;
     const char *q = app->finding_query;
     int total = forensic_scan_finding_count(r), count = pane_finding_shown(r, min, q);
     char title[128];
     if (app->finding_searching || q[0])
         snprintf(title, sizeof(title), "Search: %s%s (%d of %d, Esc clears)", q, app->finding_searching ? "_" : "", count, total);
     else if (min > SEVERITY_INFO)
-        snprintf(title, sizeof(title), "Findings: %s and above (%d of %d, f: filter, /: search)", booto_severity_str(min), count, total);
+        snprintf(title, sizeof(title), "Findings: %s and above (%d of %d, f: filter, /: search)", bootle_severity_str(min), count, total);
     else
         snprintf(title, sizeof(title), "All findings (%d, f: filter, /: search)", count);
     draw_frame(n, focused, title);
@@ -600,7 +600,7 @@ static void render_findings_list(wm_node_t *n, bool focused, tui_app_state_t *ap
             cursor_row = y;
             term_fill(n->x + 1, y, n->w - 2, 1, A_CURSOR);
         }
-        term_puts_clip(x0, y, sev_w - 1, booto_severity_str(f.severity), row_attr(cur, severity_attr(f.severity)));
+        term_puts_clip(x0, y, sev_w - 1, bootle_severity_str(f.severity), row_attr(cur, severity_attr(f.severity)));
         term_puts_clip(x0 + sev_w, y, eng_w - 1, forensic_scan_module_name(f.engine), row_attr(cur, A_TEXT));
         term_puts_clip(name_x, y, name_w - 1, f.name, row_attr(cur, A_STRONG));
         if (where_x < right) term_puts_clip(where_x, y, right - where_x, f.where, row_attr(cur, A_TEXT));
@@ -631,7 +631,7 @@ static void render_firmware_page(wm_node_t *n, bool focused, tui_app_state_t *ap
         return;
     }
     int y = top + scroll_begin(app, n->pane_type, top, bottom);
-    put_row(x0, &y, bottom, iw, "Checks the machine Booto runs on, not the target disk. Never part of the verdict.", A_MUTED);
+    put_row(x0, &y, bottom, iw, "Checks the machine Bootle runs on, not the target disk. Never part of the verdict.", A_MUTED);
     y++;
     /* Check names run to 27 columns. */
     int frx = x0 + 29, fdx = frx + 9;
@@ -651,7 +651,7 @@ static void render_firmware_page(wm_node_t *n, bool focused, tui_app_state_t *ap
     }
     if (r->firmware.chipset_unconfirmed) {
         y++;
-        put_row(x0, &y, bottom, iw, "Chipset not confirmed yet: run booto -c -t <disk> to see how to help.", A_WARN);
+        put_row(x0, &y, bottom, iw, "Chipset not confirmed yet: run bootle -c -t <disk> to see how to help.", A_WARN);
     }
     scroll_end(n, app, top, bottom, y);
 }
@@ -677,7 +677,7 @@ static void render_evidence_page(wm_node_t *n, bool focused, tui_app_state_t *ap
     int y = top + scroll_begin(app, n->pane_type, top, bottom);
     char v[384];
     put_kv(x0, &y, bottom, iw, "Target", r->target_dev[0] ? r->target_dev : "-", A_TARGET);
-    snprintf(v, sizeof(v), "%.255s%s", r->scan_root[0] ? r->scan_root : "-", r->mounted ? " (mounted read-only by Booto)" : "");
+    snprintf(v, sizeof(v), "%.255s%s", r->scan_root[0] ? r->scan_root : "-", r->mounted ? " (mounted read-only by Bootle)" : "");
     put_kv(x0, &y, bottom, iw, "Scanned at", v, A_TEXT);
     put_kv(x0, &y, bottom, iw, "EFI partition", r->esp_dev[0] ? r->esp_dev : "none found", r->esp_dev[0] ? A_TEXT : A_MUTED);
     y++;
@@ -698,13 +698,13 @@ static void render_evidence_page(wm_node_t *n, bool focused, tui_app_state_t *ap
     if (r->target_dev[0]) {  // CLI-only evidence tools, ready to paste into the F10 root shell
         const char *cases = app->persist.cases_dir;
         put_row(x0, &y, bottom, iw, "More evidence from the root shell (F10)", A_STRONG);
-        snprintf(v, sizeof(v), "booto -c -t %.120s --acquire %.200s/disk.img", r->target_dev, cases);
+        snprintf(v, sizeof(v), "bootle -c -t %.120s --acquire %.200s/disk.img", r->target_dev, cases);
         put_kv(x0, &y, bottom, iw, "Disk image", v, A_TEXT);
-        snprintf(v, sizeof(v), "mkdir %.100s/undeleted; booto -c -t %.100s --undelete %.100s/undeleted", cases, r->target_dev, cases);
+        snprintf(v, sizeof(v), "mkdir %.100s/undeleted; bootle -c -t %.100s --undelete %.100s/undeleted", cases, r->target_dev, cases);
         put_kv(x0, &y, bottom, iw, "Deleted files", v, A_TEXT);
-        snprintf(v, sizeof(v), "booto -c -t %.120s --hashlist %.200s/hashes.txt", r->target_dev, cases);
+        snprintf(v, sizeof(v), "bootle -c -t %.120s --hashlist %.200s/hashes.txt", r->target_dev, cases);
         put_kv(x0, &y, bottom, iw, "Hash list", v, A_TEXT);
-        put_row(x0, &y, bottom, iw, "Deleted files: NTFS only. Write to Booto storage, never to the disk being read.", A_MUTED);
+        put_row(x0, &y, bottom, iw, "Deleted files: NTFS only. Write to Bootle storage, never to the disk being read.", A_MUTED);
         y++;
     }
     put_row(x0, &y, bottom, iw, "What each engine read", A_STRONG);
@@ -824,13 +824,13 @@ bool pane_handle_input(wm_node_t *node, const input_event_t *event, tui_app_stat
         }
         drive_item_t *sel = app->drive_count > 0 ? &app->drives[app->drive_cursor] : NULL;
         if (sel && sel->is_boot_media && (event->type == KEY_ENTER || (event->type == KEY_CHAR && event->ch == ' '))) {
-            snprintf(app->status_msg, sizeof(app->status_msg), "%.120s is the drive Booto runs from, not evidence. Pick another drive.",
+            snprintf(app->status_msg, sizeof(app->status_msg), "%.120s is the drive Bootle runs from, not evidence. Pick another drive.",
                      sel->name);
             return true;
         }
         if (sel && pane_drive_is_blank(sel) && event->type == KEY_ENTER) {
             snprintf(app->status_msg, sizeof(app->status_msg),
-                     "%.120s has no filesystem Booto knows: nothing to open. Space then F5 still checks its boot sectors.", sel->name);
+                     "%.120s has no filesystem Bootle knows: nothing to open. Space then F5 still checks its boot sectors.", sel->name);
             return true;
         }
         if (event->type == KEY_CHAR && event->ch == ' ') {
@@ -851,7 +851,7 @@ bool pane_handle_input(wm_node_t *node, const input_event_t *event, tui_app_stat
                 /* Same path as F3: one mapper device, so a second unlock is refused. */
                 if (app->luks_unlocked) {
                     snprintf(app->status_msg, sizeof(app->status_msg),
-                             "A volume is already unlocked at /dev/mapper/booto_target_luks.");
+                             "A volume is already unlocked at /dev/mapper/bootle_target_luks.");
                     return true;
                 }
                 app->luks_bitlocker = strcmp(sel->fs_type, "BitLocker") == 0;
@@ -873,10 +873,10 @@ bool pane_handle_input(wm_node_t *node, const input_event_t *event, tui_app_stat
                         return true;
                     }
                 }
-                booto_error_t err = disk_mount_ro(app->drives[app->drive_cursor].name,
+                bootle_error_t err = disk_mount_ro(app->drives[app->drive_cursor].name,
                                                    DEFAULT_RO_MOUNT_POINT,
                                                    app->drives[app->drive_cursor].fs_type);
-                if (err == BOOTO_OK) {
+                if (err == BOOTLE_OK) {
                     app->drives[app->drive_cursor].is_ro_mounted = true;
                     tui_app_append_log(app, LOG_LEVEL_INFO, NULL,
                                        "Forensically mounted target storage strictly READ-ONLY (MS_RDONLY, noload)");
@@ -887,8 +887,8 @@ bool pane_handle_input(wm_node_t *node, const input_event_t *event, tui_app_stat
                     tui_app_append_log(app, LOG_LEVEL_ERROR, NULL, msg);
                 }
             } else {
-                booto_error_t uerr = disk_unmount(DEFAULT_RO_MOUNT_POINT);
-                if (uerr == BOOTO_OK) {
+                bootle_error_t uerr = disk_unmount(DEFAULT_RO_MOUNT_POINT);
+                if (uerr == BOOTLE_OK) {
                     app->drives[app->drive_cursor].is_ro_mounted = false;
                     tui_app_append_log(app, LOG_LEVEL_INFO, NULL, "Cleanly unmounted target storage");
                 } else {
@@ -931,7 +931,7 @@ bool pane_handle_input(wm_node_t *node, const input_event_t *event, tui_app_stat
         }
         if (event->type == KEY_CHAR && (event->ch == 'f' || event->ch == 'F')) {
             /* All -> MEDIUM and above -> HIGH and above -> all. */
-            booto_severity_t *m = &app->finding_min_sev;
+            bootle_severity_t *m = &app->finding_min_sev;
             *m = *m == SEVERITY_INFO ? SEVERITY_MEDIUM : *m == SEVERITY_MEDIUM ? SEVERITY_HIGH : SEVERITY_INFO;
             app->finding_cursor = 0;
             snprintf(app->status_msg, sizeof(app->status_msg), "Findings: showing %s.",

@@ -1,6 +1,6 @@
 /**
  * @file test_fuzz.c
- * @brief Deterministic mutation fuzzer for Booto binary parsers.
+ * @brief Deterministic mutation fuzzer for Bootle binary parsers.
  *
  * Every parser gets a VALID seed built in memory, so mutations reach deep paths
  * (section/symbol tables, PE sections, certificate table, CPIO entries). Each
@@ -337,12 +337,12 @@ static size_t build_cpio(uint8_t *b, fuzz_region_t *hot, size_t *nhot) {
 static void target_elf(const uint8_t *buf, size_t len) {
     elf_binary_info_t info;
     memset(&info, 0, sizeof(info));
-    if (elf_parse_buffer(buf, len, &info) == BOOTO_OK) elf_free_info(&info);
+    if (elf_parse_buffer(buf, len, &info) == BOOTLE_OK) elf_free_info(&info);
 }
 
 static void target_pe(const uint8_t *buf, size_t len) {
     pe_efi_info_t info;
-    if (uefi_parse_pe_buffer(buf, len, &info) != BOOTO_OK) return;
+    if (uefi_parse_pe_buffer(buf, len, &info) != BOOTLE_OK) return;
     authenticode_verify(buf, len, &info);
     if (info.vendor_cert_size) authenticode_chains_to(buf, len, &info, buf + info.vendor_cert_ptr, info.vendor_cert_size);
 }
@@ -447,7 +447,7 @@ static void target_mdadm_uuid(const uint8_t *buf, size_t len) {
     char txt[512], uuid[MDADM_UUID_LEN + 1];
     size_t n = len < sizeof(txt) - 1 ? len : sizeof(txt) - 1;
     memcpy(txt, buf, n), txt[n] = '\0';
-    if (disk_mdadm_parse_uuid(txt, uuid, sizeof(uuid)) != BOOTO_OK) return;
+    if (disk_mdadm_parse_uuid(txt, uuid, sizeof(uuid)) != BOOTLE_OK) return;
     for (size_t i = 0; i < MDADM_UUID_LEN; i++)
         if (!(uuid[i] == ':' || (uuid[i] >= '0' && uuid[i] <= '9') || (uuid[i] >= 'a' && uuid[i] <= 'f'))) g_mduuid_bad = true;
 }
@@ -478,7 +478,7 @@ static void hive_walk(const reg_hive_t *h, uint32_t key, int depth) {
 static void target_hive(const uint8_t *buf, size_t len) {
     memcpy(g_hive + 0x1000, buf, len);
     reg_hive_t h;
-    if (reg_hive_open(g_hive, 0x1000 + len, &h) == BOOTO_OK) hive_walk(&h, reg_hive_root(&h), 0);
+    if (reg_hive_open(g_hive, 0x1000 + len, &h) == BOOTLE_OK) hive_walk(&h, reg_hive_root(&h), 0);
 }
 
 /* EVTX: file header and chunk tail fixed; mutations hit the chunk header and first records. */
@@ -521,7 +521,7 @@ static void target_preload_conf(const uint8_t *buf, size_t len) {
     s[len] = '\0';
     static preload_scan_result_t res;
     memset(&res, 0, sizeof(res));
-    preload_scan_conf_buffer(g_conf_kind, "/nonexistent-booto-fuzz", "/nonexistent-booto-fuzz/etc/pam.d/sshd", s, len,
+    preload_scan_conf_buffer(g_conf_kind, "/nonexistent-bootle-fuzz", "/nonexistent-bootle-fuzz/etc/pam.d/sshd", s, len,
                              &res);
     free(s);
 }
@@ -535,7 +535,7 @@ static void test_fuzz_elf_parser(void) {
     static const fuzz_region_t hot[] = {{0x140, 4 * 24}, {ELF_SHOFF, ELF_SHNUM * 64}};
 
     elf_binary_info_t info;
-    ASSERT_INT_EQ(elf_parse_buffer(g_seed_a, len, &info), BOOTO_OK, "ELF seed parses");
+    ASSERT_INT_EQ(elf_parse_buffer(g_seed_a, len, &info), BOOTLE_OK, "ELF seed parses");
     bool deep = info.section_count == ELF_SHNUM && info.symbol_count == 4 && info.modinfo.has_modinfo &&
                 strcmp(info.modinfo.license, "GPL") == 0 && elf_find_symbol(&info, "sys_call_table") != NULL;
     elf_free_info(&info);
@@ -553,10 +553,10 @@ static void test_fuzz_uefi_parser(void) {
     static const fuzz_region_t hot[] = {{0x80, 0x180}, {0x300, 0x10}, {0x400, 0x91}};
 
     pe_efi_info_t info;
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(g_seed_a, len64, &info), BOOTO_OK, "PE32+ seed parses");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(g_seed_a, len64, &info), BOOTLE_OK, "PE32+ seed parses");
     ASSERT_TRUE(info.is_pe32_plus && info.has_authenticode, "PE32+ seed reaches cert table");
     ASSERT_TRUE(info.vendor_cert_ptr == 0x310 && info.vendor_cert_size == 0x40, "PE32+ seed names .vendor_cert");
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(g_seed_b, len32, &info), BOOTO_OK, "PE32 seed parses");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(g_seed_b, len32, &info), BOOTLE_OK, "PE32 seed parses");
     ASSERT_TRUE(!info.is_pe32_plus && info.has_authenticode, "PE32 seed reaches cert table");
 
     // A dual-signed image reaches the nested-signature walk in each_sig.
@@ -567,7 +567,7 @@ static void test_fuzz_uefi_parser(void) {
     X509_free(cert);
     EVP_PKEY_free(key);
     ASSERT_TRUE(lend > 0, "Dual-signed seed built");
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(dual, lend, &info), BOOTO_OK, "Dual-signed seed parses");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(dual, lend, &info), BOOTLE_OK, "Dual-signed seed parses");
     authenticode_verify(dual, lend, &info);
     ASSERT_INT_EQ(info.authenticode_state, AUTHENTICODE_VALID, "Dual-signed seed verifies by its nested signature");
     static const fuzz_region_t hot_dual[] = {{0x300, 0x10}, {0x308, FUZZ_MAX_LEN - 0x308}};
@@ -576,7 +576,7 @@ static void test_fuzz_uefi_parser(void) {
     static uint8_t stub[FUZZ_MAX_LEN];
     memcpy(stub, g_seed_a, len64);
     memcpy(stub + 0x202, "HdrS", 4);
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(stub, len64, &info), BOOTO_OK, "EFI-stub seed parses");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(stub, len64, &info), BOOTLE_OK, "EFI-stub seed parses");
     ASSERT_TRUE(info.is_linux_kernel, "EFI-stub seed is a Linux kernel");
     static const fuzz_region_t hot_stub[] = {{0x1F0, 0x20}};
 
@@ -619,7 +619,7 @@ static void test_fuzz_mbr_auditor(void) {
 
     mbr_scan_result_t res;
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_buffer(g_seed_a, len, "/dev/fuzz_disk", &res), BOOTO_OK, "MBR seed audits");
+    ASSERT_INT_EQ(mbr_audit_buffer(g_seed_a, len, "/dev/fuzz_disk", &res), BOOTLE_OK, "MBR seed audits");
     ASSERT_INT_EQ(res.mbr_info.valid_partition_count, 2, "MBR seed partition table parsed");
 
     // Whole-disk LUKS/ext seed: no 0x55AA, magics at 0 and 1080, junk where the partition table would be.
@@ -629,7 +629,7 @@ static void test_fuzz_mbr_auditor(void) {
     g_seed_b[1080] = 0x53;
     g_seed_b[1081] = 0xEF;
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_buffer(g_seed_b, 2048, "/dev/fuzz_disk", &res), BOOTO_OK, "Whole-disk seed audits");
+    ASSERT_INT_EQ(mbr_audit_buffer(g_seed_b, 2048, "/dev/fuzz_disk", &res), BOOTLE_OK, "Whole-disk seed audits");
     ASSERT_TRUE(res.mbr_info.whole_disk_fs != NULL, "Whole-disk seed recognized");
     static const fuzz_region_t hot_fs[] = {{0, 8}, {0x1FE, 2}, {1078, 6}};
 
@@ -645,7 +645,7 @@ static void test_fuzz_vbr_auditor(void) {
 
     mbr_scan_result_t res;
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_vbr_buffer(g_seed_a, len, 2048, "/dev/fuzz_part", &res), BOOTO_OK, "VBR seed audits");
+    ASSERT_INT_EQ(mbr_audit_vbr_buffer(g_seed_a, len, 2048, "/dev/fuzz_part", &res), BOOTLE_OK, "VBR seed audits");
     ASSERT_INT_EQ(res.vbr_scanned, 1, "VBR seed scanned");
 
     fuzz_seed_t seed = {g_seed_a, len, hot, 2};
@@ -660,7 +660,7 @@ static void test_fuzz_gap_auditor(void) {
 
     mbr_scan_result_t res;
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_gap_buffer(g_seed_a, len, 1, "/dev/fuzz_disk", &res), BOOTO_OK, "Gap seed audits");
+    ASSERT_INT_EQ(mbr_audit_gap_buffer(g_seed_a, len, 1, "/dev/fuzz_disk", &res), BOOTLE_OK, "Gap seed audits");
     ASSERT_TRUE(res.mbr_info.has_mbr_gap_payload, "Gap seed reaches opcode heuristics");
 
     fuzz_seed_t seed = {g_seed_a, len, hot, 4};
@@ -675,7 +675,7 @@ static void test_fuzz_initramfs_parser(void) {
     size_t len = build_cpio(g_seed_a, hot, &nhot);
 
     initramfs_scan_result_t res;
-    ASSERT_INT_EQ(initramfs_audit_buffer(g_seed_a, len, &res), BOOTO_OK, "CPIO seed parses");
+    ASSERT_INT_EQ(initramfs_audit_buffer(g_seed_a, len, &res), BOOTLE_OK, "CPIO seed parses");
     ASSERT_INT_EQ(res.files_extracted, 2, "CPIO seed entries extracted");
     ASSERT_INT_EQ(res.scripts_audited, 2, "CPIO seed scripts audited");
 
@@ -692,7 +692,7 @@ static void test_fuzz_baseline_parser(void) {
         "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210  root/boot/vmlinuz\n";
     size_t len = sizeof(text) - 1;
     memcpy(g_seed_a, text, len);
-    ASSERT_INT_EQ(baseline_parse(text, len, &g_baseline), BOOTO_OK, "Baseline seed parses");
+    ASSERT_INT_EQ(baseline_parse(text, len, &g_baseline), BOOTLE_OK, "Baseline seed parses");
     ASSERT_INT_EQ(g_baseline.count, 3, "Baseline seed entries");
 
     static const fuzz_region_t hot[] = {{0, 70}, {80, 40}};
@@ -709,7 +709,7 @@ static void test_fuzz_volatility(void) {
     memcpy(g_seed_a, json, len);
     volatility_row_t rows[4];
     int n = 0;
-    ASSERT_INT_EQ(rules_parse_volatility(json, len, rows, 4, &n), BOOTO_OK, "Volatility seed parses");
+    ASSERT_INT_EQ(rules_parse_volatility(json, len, rows, 4, &n), BOOTLE_OK, "Volatility seed parses");
     ASSERT_INT_EQ(n, 2, "Volatility seed flags two rows");
     static const fuzz_region_t hot[] = {{0, 16}, {40, 30}};
     fuzz_seed_t seed = {g_seed_a, len, hot, 2};
@@ -815,7 +815,7 @@ static void test_fuzz_reg_hive(void) {
     memcpy(g_hive, full, 0x1000);
     memcpy(g_seed_a, full + 0x1000, len - 0x1000);
     reg_hive_t hv;
-    ASSERT_INT_EQ(reg_hive_open(full, len, &hv), BOOTO_OK, "Hive seed opens");
+    ASSERT_INT_EQ(reg_hive_open(full, len, &hv), BOOTLE_OK, "Hive seed opens");
     ASSERT_TRUE(reg_hive_subkey(&hv, reg_hive_subkey(&hv, reg_hive_root(&hv), "Services"), "y") != 0, "Seed walks");
     ASSERT_TRUE(reg_hive_subkey(&hv, reg_hive_subkey(&hv, reg_hive_root(&hv), "Indirect"), "y") != 0, "Seed walks ri");
 
@@ -879,7 +879,7 @@ static void test_fuzz_mft(void) {
     static uint8_t copy[1024];
     memcpy(copy, r, sizeof(copy));
     ntfs_record_t nr;
-    ASSERT_INT_EQ(ntfs_parse_record(copy, sizeof(copy), &nr), BOOTO_OK, "MFT seed parses");
+    ASSERT_INT_EQ(ntfs_parse_record(copy, sizeof(copy), &nr), BOOTLE_OK, "MFT seed parses");
     ASSERT_TRUE(nr.nruns == 2 && nr.runs[0].lcn == 4 && nr.runs[1].lcn == 244 && nr.runs[1].len == 1,
                 "MFT seed reaches the runlist");
     ASSERT_TRUE(strcmp(nr.name, "abcd") == 0, "MFT seed reaches the file name");
@@ -910,7 +910,7 @@ static void test_fuzz_preload_conf(void) {
         size_t n = strlen(seeds[i].text);
         memcpy(g_seed_a, seeds[i].text, n + 1);
         memset(&res, 0, sizeof(res));
-        preload_scan_conf_buffer(seeds[i].kind, "/nonexistent-booto-fuzz", "/nonexistent-booto-fuzz/etc/pam.d/sshd",
+        preload_scan_conf_buffer(seeds[i].kind, "/nonexistent-bootle-fuzz", "/nonexistent-bootle-fuzz/etc/pam.d/sshd",
                                  (char *)g_seed_a, n, &res);
         ASSERT_TRUE(res.threats_detected > 0, "Preload config seed reaches a finding");
         g_conf_kind = seeds[i].kind;
@@ -933,7 +933,7 @@ static void test_fuzz_inspect_meta(void) {
     inspect_parse_meta(e32, l32, &g_meta);
     ASSERT_TRUE(g_meta.import_count == 2 && g_meta.entry_offset == 0x100, "ELF32 seed reaches DT_NEEDED and .dynsym");
     inspect_parse_meta(sig, lsig, &g_meta);
-    ASSERT_TRUE(lsig > 0 && strcmp(g_meta.signer, "CN=Booto Test") == 0, "Signed seed reaches the signer");
+    ASSERT_TRUE(lsig > 0 && strcmp(g_meta.signer, "CN=Bootle Test") == 0, "Signed seed reaches the signer");
 
     static const fuzz_region_t hot_pe[] = {{0x80, 0x170}, {0x300, 0x20}, {0x380, 0x10}, {0x400, 0x50}};
     static const fuzz_region_t hot_elf[] = {{0, 0xb0}, {0x200, 0x60}, {0x300, 0x140}};

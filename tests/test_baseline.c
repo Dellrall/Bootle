@@ -13,7 +13,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static char g_root[] = "/tmp/test_booto_baseline_XXXXXX";
+static char g_root[] = "/tmp/test_bootle_baseline_XXXXXX";
 
 static void put(const char *rel, const char *data) {
     char p[512];
@@ -29,10 +29,10 @@ static int scan_into(baseline_t *b) {
     forensic_scan_report_t *r = calloc(1, sizeof(*r));
     if (!r) return -1;
     forensic_scan_set_baseline(b);
-    booto_error_t e = forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r);
+    bootle_error_t e = forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r);
     forensic_scan_set_baseline(NULL);
     free(r);
-    return e == BOOTO_OK ? 0 : -1;
+    return e == BOOTLE_OK ? 0 : -1;
 }
 
 static void test_scan_records_and_compares(void) {
@@ -53,8 +53,8 @@ static void test_scan_records_and_compares(void) {
 
     char file[512];
     snprintf(file, sizeof(file), "%s/base.txt", g_root);
-    ASSERT_INT_EQ(baseline_write(a, file), BOOTO_OK, "Baseline written");
-    ASSERT_INT_EQ(baseline_load(file, c), BOOTO_OK, "Baseline read back");
+    ASSERT_INT_EQ(baseline_write(a, file), BOOTLE_OK, "Baseline written");
+    ASSERT_INT_EQ(baseline_load(file, c), BOOTLE_OK, "Baseline read back");
     ASSERT_INT_EQ(baseline_compare(a, c, NULL), 0, "Read-back equals what was written");
 
     put("boot/vmlinuz", "kernel v2 patched");
@@ -81,8 +81,8 @@ static void test_parse_rejects_bad_lines(void) {
     static const char *const bad[] = { "abc  short-hash\n", "unreadable\n", "unreadable label-one-space\n",
                                        "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef  upper\n" };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++)
-        ASSERT_INT_EQ(baseline_parse(bad[i], strlen(bad[i]), b), BOOTO_ERR_CORRUPT_DATA, bad[i]);
-    ASSERT_INT_EQ(baseline_parse("\n\n", 2, b), BOOTO_OK, "Blank lines are fine");
+        ASSERT_INT_EQ(baseline_parse(bad[i], strlen(bad[i]), b), BOOTLE_ERR_CORRUPT_DATA, bad[i]);
+    ASSERT_INT_EQ(baseline_parse("\n\n", 2, b), BOOTLE_OK, "Blank lines are fine");
     ASSERT_INT_EQ(b->count, 0, "Blank file has no entries");
 
     baseline_add_hash(b, "esp/evil\nname", "unreadable");
@@ -91,9 +91,9 @@ static void test_parse_rejects_bad_lines(void) {
     static char full[BASELINE_MAX * 72];
     size_t len = 0;
     for (int i = 0; i < BASELINE_MAX; i++) len += (size_t)snprintf(full + len, sizeof(full) - len, "%064d  f%d\n", 0, i);
-    ASSERT_INT_EQ(baseline_parse(full, len, b), BOOTO_OK, "Full baseline parses");
+    ASSERT_INT_EQ(baseline_parse(full, len, b), BOOTLE_OK, "Full baseline parses");
     ASSERT_TRUE(b->truncated, "A baseline at the cap stays marked incomplete after reload");
-    ASSERT_INT_EQ(baseline_parse(full, len - 72, b), BOOTO_OK, "Baseline below the cap parses");
+    ASSERT_INT_EQ(baseline_parse(full, len - 72, b), BOOTLE_OK, "Baseline below the cap parses");
     free(b);
     TEST_PASS("test_parse_rejects_bad_lines");
 }
@@ -129,11 +129,11 @@ static void test_bodyfile(void) {
     int pipes = 0;
     for (const char *s = line; s && *s && *s != '\n'; s++) pipes += *s == '|';
     ASSERT_INT_EQ(pipes, 10, "eleven fields on one line");
-    ASSERT_INT_EQ(bodyfile_write("/nonexistent-booto", out), BOOTO_ERR_IO, "missing root fails");
+    ASSERT_INT_EQ(bodyfile_write("/nonexistent-bootle", out), BOOTLE_ERR_IO, "missing root fails");
 
     /* Hash list: executables only, sha256sum format, same name escaping. */
     put("etc/plain", "y");
-    ASSERT_INT_EQ(hashlist_write(g_root, out), BOOTO_OK, "hash list written");
+    ASSERT_INT_EQ(hashlist_write(g_root, out), BOOTLE_OK, "hash list written");
     fp = fopen(out, "r");
     n = fp ? fread(text, 1, sizeof(text) - 1, fp) : 0;
     if (fp) fclose(fp);
@@ -144,7 +144,7 @@ static void test_bodyfile(void) {
     /* A trailing-slash root and a one-character relative root still print /-rooted names. */
     char slash_root[600], cwd[4096];
     snprintf(slash_root, sizeof(slash_root), "%s/", g_root);
-    ASSERT_INT_EQ(hashlist_write(slash_root, out), BOOTO_OK, "trailing-slash root written");
+    ASSERT_INT_EQ(hashlist_write(slash_root, out), BOOTLE_OK, "trailing-slash root written");
     fp = fopen(out, "r");
     n = fp ? fread(text, 1, sizeof(text) - 1, fp) : 0;
     if (fp) fclose(fp);
@@ -152,7 +152,7 @@ static void test_bodyfile(void) {
     ASSERT_TRUE(strstr(text, "  /etc/a\\x7cb") != NULL && strstr(text, "//etc") == NULL, "no double slash");
     bool moved = getcwd(cwd, sizeof(cwd)) != NULL && chdir(g_root) == 0;
     ASSERT_TRUE(moved, "chdir into root");
-    ASSERT_INT_EQ(hashlist_write(".", out), BOOTO_OK, "relative root written");
+    ASSERT_INT_EQ(hashlist_write(".", out), BOOTLE_OK, "relative root written");
     if (moved && chdir(cwd) != 0) return;
     fp = fopen(out, "r");
     n = fp ? fread(text, 1, sizeof(text) - 1, fp) : 0;

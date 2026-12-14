@@ -149,7 +149,7 @@ static const builtin_mbr_t G_BUILTIN_MBR[] = {
 
 static const char *const LEVELS[] = { "INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL" };
 
-const char *booto_severity_str(booto_severity_t severity) {
+const char *bootle_severity_str(bootle_severity_t severity) {
     return (unsigned)severity < ARRAY_LEN(LEVELS) ? LEVELS[severity] : "INFO";
 }
 
@@ -671,9 +671,13 @@ static int read_version(const char *s, size_t len, size_t *pos) {
 }
 
 int rules_yara_version(const char *src, size_t len) {
-    static const char prefix[] = "// booto_rules_version: ";
-    size_t pos = sizeof(prefix) - 1;
-    if (!src || len < pos || memcmp(src, prefix, pos) != 0) return -1;
+    static const char p_bootle[] = "// bootle_rules_version: ";
+    static const char p_booto[] = "// booto_rules_version: ";
+    size_t pos = 0;
+    if (!src) return -1;
+    if (len >= sizeof(p_bootle) - 1 && memcmp(src, p_bootle, sizeof(p_bootle) - 1) == 0) pos = sizeof(p_bootle) - 1;
+    else if (len >= sizeof(p_booto) - 1 && memcmp(src, p_booto, sizeof(p_booto) - 1) == 0) pos = sizeof(p_booto) - 1;
+    else return -1;
     int v = read_version(src, len, &pos);
     return pos < len && src[pos] == '\n' ? v : -1;
 }
@@ -717,24 +721,24 @@ static bool parse_document(const char *buf, size_t len, const char *array_key, e
 /* File location, seal verification and caching                              */
 /* ========================================================================== */
 
-static booto_error_t read_whole_file(const char *path, size_t max, char **out, size_t *out_len) {
+static bootle_error_t read_whole_file(const char *path, size_t max, char **out, size_t *out_len) {
     FILE *f = fopen(path, "rb");
-    if (!f) return errno == ENOENT ? BOOTO_ERR_NOT_FOUND : BOOTO_ERR_IO;
+    if (!f) return errno == ENOENT ? BOOTLE_ERR_NOT_FOUND : BOOTLE_ERR_IO;
     char *buf = malloc(max + 1);
     if (!buf) {
         fclose(f);
-        return BOOTO_ERR_OUT_OF_MEMORY;
+        return BOOTLE_ERR_OUT_OF_MEMORY;
     }
     size_t n = fread(buf, 1, max + 1, f);
     bool failed = ferror(f) != 0;
     fclose(f);
     if (failed || n > max) {
         free(buf);
-        return failed ? BOOTO_ERR_IO : BOOTO_ERR_CORRUPT_DATA;
+        return failed ? BOOTLE_ERR_IO : BOOTLE_ERR_CORRUPT_DATA;
     }
     *out = buf;
     *out_len = n;
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 #ifndef __EMSCRIPTEN__
@@ -759,22 +763,22 @@ void rules_set_signing_key(const uint8_t pubkey[32]) {
 }
 
 /* "<path>.sig" holds the raw 64-byte Ed25519 signature over the file's exact bytes. */
-static booto_error_t verify_signature(const char *path, const char *data, size_t len) {
+static bootle_error_t verify_signature(const char *path, const char *data, size_t len) {
 #ifdef __EMSCRIPTEN__
     /* Browser demo rules are embedded directly into the Wasm bundle at build time. */
     (void)path; (void)data; (void)len;
-    return BOOTO_OK;
+    return BOOTLE_OK;
 #else
     char sig_path[600];
     if ((size_t)snprintf(sig_path, sizeof(sig_path), "%s.sig", path) >= sizeof(sig_path)) {
-        return BOOTO_ERR_CORRUPT_DATA;
+        return BOOTLE_ERR_CORRUPT_DATA;
     }
     char *sig = NULL;
     size_t sig_len = 0;
-    if (read_whole_file(sig_path, SIG_BYTES, &sig, &sig_len) != BOOTO_OK || sig_len != SIG_BYTES) {
+    if (read_whole_file(sig_path, SIG_BYTES, &sig, &sig_len) != BOOTLE_OK || sig_len != SIG_BYTES) {
         free(sig);
         LOG_ERROR("Rules signature '%s' missing or malformed; refusing '%s'", sig_path, path);
-        return BOOTO_ERR_CORRUPT_DATA;
+        return BOOTLE_ERR_CORRUPT_DATA;
     }
     EVP_PKEY *key = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, NULL, g_test_key ? g_rules_pubkey : RELEASE_PUBKEY, 32);
     EVP_MD_CTX *ctx = EVP_MD_CTX_new();
@@ -785,18 +789,18 @@ static booto_error_t verify_signature(const char *path, const char *data, size_t
     free(sig);
     if (!ok) {
         LOG_ERROR("Rules signature invalid for '%s'; refusing tampered or unsigned rules", path);
-        return BOOTO_ERR_CORRUPT_DATA;
+        return BOOTLE_ERR_CORRUPT_DATA;
     }
-    return BOOTO_OK;
+    return BOOTLE_OK;
 #endif
 }
 
 /* First search directory containing `file` -> path; false when absent everywhere. */
 static bool locate_rules_file(const char *file, char *path, size_t cap) {
-    const char *env = getenv("BOOTO_RULES_DIR");
-    const char *only = getenv("BOOTO_RULES_DIR_ONLY");
+    const char *env = getenv("BOOTLE_RULES_DIR");
+    const char *only = getenv("BOOTLE_RULES_DIR_ONLY");
     bool env_only = only && strcmp(only, "1") == 0;
-    const char *dirs[] = { (env && *env) ? env : NULL, "/persistence/rules", "/usr/share/booto/rules", "./rules" };
+    const char *dirs[] = { (env && *env) ? env : NULL, "/persistence/rules", "/usr/share/bootle/rules", "./rules" };
     size_t ndirs = env_only ? 1 : ARRAY_LEN(dirs);
     for (size_t i = 0; i < ndirs; i++) {
         if (!dirs[i]) continue;
@@ -808,61 +812,61 @@ static bool locate_rules_file(const char *file, char *path, size_t cap) {
     return false;
 }
 
-booto_error_t rules_read_signed(const char *file, char **buf, size_t *len, char *path, size_t path_cap) {
-    if (!file || !buf || !len || !path || path_cap == 0) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t rules_read_signed(const char *file, char **buf, size_t *len, char *path, size_t path_cap) {
+    if (!file || !buf || !len || !path || path_cap == 0) return BOOTLE_ERR_INVALID_ARG;
     *buf = NULL;
     *len = 0;
     if (!locate_rules_file(file, path, path_cap)) {
         path[0] = '\0';
-        return BOOTO_ERR_NOT_FOUND;
+        return BOOTLE_ERR_NOT_FOUND;
     }
-    booto_error_t err = read_whole_file(path, RULES_MAX_FILE_BYTES, buf, len);
-    if (err != BOOTO_OK) {
+    bootle_error_t err = read_whole_file(path, RULES_MAX_FILE_BYTES, buf, len);
+    if (err != BOOTLE_OK) {
         LOG_ERROR("Cannot read rules file '%s' (err: %d)", path, err);
-        return err == BOOTO_ERR_NOT_FOUND ? BOOTO_ERR_IO : err;
+        return err == BOOTLE_ERR_NOT_FOUND ? BOOTLE_ERR_IO : err;
     }
     (*buf)[*len] = '\0'; // read_whole_file allocates max + 1 bytes
     err = verify_signature(path, *buf, *len);
-    if (err != BOOTO_OK) {
+    if (err != BOOTLE_OK) {
         free(*buf);
         *buf = NULL;
     }
     return err;
 }
 
-static booto_error_t load_rules(const char *file, const char *array_key, entry_parser_t parse_entry, void *set,
+static bootle_error_t load_rules(const char *file, const char *array_key, entry_parser_t parse_entry, void *set,
                                 rules_source_t *source, char *path, size_t path_cap, int *count) {
     if (!locate_rules_file(file, path, path_cap)) {
         path[0] = '\0';
         *source = RULES_SOURCE_BUILTIN;
-        return BOOTO_OK;
+        return BOOTLE_OK;
     }
     *source = RULES_SOURCE_FILE;
     char *buf = NULL;
     size_t len = 0;
-    booto_error_t err = read_whole_file(path, RULES_MAX_FILE_BYTES, &buf, &len);
-    if (err != BOOTO_OK) {
+    bootle_error_t err = read_whole_file(path, RULES_MAX_FILE_BYTES, &buf, &len);
+    if (err != BOOTLE_OK) {
         LOG_ERROR("Cannot read rules file '%s' (err: %d)", path, err);
-        return err == BOOTO_ERR_NOT_FOUND ? BOOTO_ERR_IO : err;
+        return err == BOOTLE_ERR_NOT_FOUND ? BOOTLE_ERR_IO : err;
     }
     err = verify_signature(path, buf, len);
     int version = -1;
-    if (err == BOOTO_OK && !parse_document(buf, len, array_key, parse_entry, set, &version)) {
+    if (err == BOOTLE_OK && !parse_document(buf, len, array_key, parse_entry, set, &version)) {
         LOG_ERROR("Rules file '%s' is malformed or violates the schema", path);
-        err = BOOTO_ERR_CORRUPT_DATA;
-    } else if (err == BOOTO_OK && version < RULES_MIN_VERSION) {
+        err = BOOTLE_ERR_CORRUPT_DATA;
+    } else if (err == BOOTLE_OK && version < RULES_MIN_VERSION) {
         LOG_ERROR("Rules file '%s' has version %d, below the minimum %d; refusing rolled-back rules", path, version,
                   RULES_MIN_VERSION);
-        err = BOOTO_ERR_CORRUPT_DATA;
+        err = BOOTLE_ERR_CORRUPT_DATA;
     }
     free(buf);
-    if (err == BOOTO_OK) LOG_INFO("Loaded %d signed rules from %s", *count, path);
+    if (err == BOOTLE_OK) LOG_INFO("Loaded %d signed rules from %s", *count, path);
     return err;
 }
 
 typedef struct {
     bool loaded;
-    booto_error_t err;
+    bootle_error_t err;
 } rules_cache_t;
 
 static rules_dbx_set_t g_dbx;
@@ -874,33 +878,33 @@ static rules_cache_t g_dbx_cache, g_lkm_cache, g_mbr_cache, g_ioc_cache;
 /* Expands the shared lazy-load body for one rule family. */
 #define RULES_GET(cache, set, file, key, parser, builtin, out)                                          \
     do {                                                                                                 \
-        if (!(out)) return BOOTO_ERR_INVALID_ARG;                                                        \
+        if (!(out)) return BOOTLE_ERR_INVALID_ARG;                                                        \
         if (!(cache).loaded) {                                                                           \
             memset(&(set), 0, sizeof(set));                                                              \
             (cache).err = load_rules(file, key, parser, &(set), &(set).source, (set).path,               \
                                      sizeof((set).path), &(set).count);                                  \
-            if ((cache).err == BOOTO_OK && (set).source == RULES_SOURCE_BUILTIN && !builtin(&(set))) {   \
-                (cache).err = BOOTO_ERR_CORRUPT_DATA;                                                    \
+            if ((cache).err == BOOTLE_OK && (set).source == RULES_SOURCE_BUILTIN && !builtin(&(set))) {   \
+                (cache).err = BOOTLE_ERR_CORRUPT_DATA;                                                    \
             }                                                                                            \
             (cache).loaded = true;                                                                       \
         }                                                                                                \
-        *(out) = (cache).err == BOOTO_OK ? &(set) : NULL;                                                \
+        *(out) = (cache).err == BOOTLE_OK ? &(set) : NULL;                                                \
         return (cache).err;                                                                              \
     } while (0)
 
-booto_error_t rules_get_dbx(const rules_dbx_set_t **out) {
+bootle_error_t rules_get_dbx(const rules_dbx_set_t **out) {
     RULES_GET(g_dbx_cache, g_dbx, DBX_FILE, "revocations", parse_dbx_entry, builtin_dbx, out);
 }
 
-booto_error_t rules_get_lkm(const rules_lkm_set_t **out) {
+bootle_error_t rules_get_lkm(const rules_lkm_set_t **out) {
     RULES_GET(g_lkm_cache, g_lkm, LKM_FILE, "signatures", parse_lkm_entry, builtin_lkm, out);
 }
 
-booto_error_t rules_get_mbr(const rules_mbr_set_t **out) {
+bootle_error_t rules_get_mbr(const rules_mbr_set_t **out) {
     RULES_GET(g_mbr_cache, g_mbr, MBR_FILE, "signatures", parse_mbr_entry, builtin_mbr, out);
 }
 
-booto_error_t rules_get_ioc(const rules_ioc_set_t **out) {
+bootle_error_t rules_get_ioc(const rules_ioc_set_t **out) {
     RULES_GET(g_ioc_cache, g_ioc, IOC_FILE, "files", parse_ioc_entry, builtin_ioc, out);
 }
 
@@ -972,14 +976,14 @@ static bool vol_rows(jp_t *p, vol_ctx_t *c) {
     return r == 0;
 }
 
-booto_error_t rules_parse_volatility(const char *text, size_t len, volatility_row_t *out, int max, int *flagged) {
-    if (!text || !flagged || (max > 0 && !out)) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t rules_parse_volatility(const char *text, size_t len, volatility_row_t *out, int max, int *flagged) {
+    if (!text || !flagged || (max > 0 && !out)) return BOOTLE_ERR_INVALID_ARG;
     jp_t p = { text, len, 0, 0 };
     vol_ctx_t c = { out, max, 0, 0 };
     *flagged = 0;
-    if (!vol_rows(&p, &c)) return BOOTO_ERR_CORRUPT_DATA;
+    if (!vol_rows(&p, &c)) return BOOTLE_ERR_CORRUPT_DATA;
     jp_ws(&p);
-    if (p.pos != p.len) return BOOTO_ERR_CORRUPT_DATA;
+    if (p.pos != p.len) return BOOTLE_ERR_CORRUPT_DATA;
     *flagged = c.flagged;
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }

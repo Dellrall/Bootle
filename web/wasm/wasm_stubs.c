@@ -1,6 +1,6 @@
 /**
  * @file wasm_stubs.c
- * @brief Browser-sandbox stubs for native-only Booto subsystems (PKCS#7 OpenSSL, libyara, subprocess exec, TPM log).
+ * @brief Browser-sandbox stubs for native-only Bootle subsystems (PKCS#7 OpenSSL, libyara, subprocess exec, TPM log).
  */
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
@@ -22,8 +22,8 @@
 #include <sys/stat.h>
 
 /* Synthetic demo certificate markers (only inside in-browser demo scenarios). */
-#define DEMO_MS_SIG      "BOOTO_DEMO_MS_SIGNED"
-#define DEMO_TAMPER_SIG  "BOOTO_DEMO_TAMPERED"
+#define DEMO_MS_SIG      "BOOTLE_DEMO_MS_SIGNED"
+#define DEMO_TAMPER_SIG  "BOOTLE_DEMO_TAMPERED"
 #define DEMO_SIGNER_CN   "CN=Microsoft Windows UEFI Driver Publisher"
 
 static bool mem_contains(const uint8_t *buf, size_t len, const char *needle) {
@@ -77,40 +77,40 @@ int authenticode_catalog_hashes(const uint8_t *buf, size_t len, const uint8_t *c
     return -1;
 }
 
-booto_error_t yara_rules_status(void) { return BOOTO_OK; }
+bootle_error_t yara_rules_status(void) { return BOOTLE_OK; }
 
-booto_error_t yara_scan_buffer(const uint8_t *buf, size_t len, yara_match_t *out, int max, int *count) {
+bootle_error_t yara_scan_buffer(const uint8_t *buf, size_t len, yara_match_t *out, int max, int *count) {
     (void)buf; (void)len; (void)out; (void)max;
     if (count) *count = 0;
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-booto_error_t yara_scan_file(const char *path, yara_match_t *out, int max, int *count) {
+bootle_error_t yara_scan_file(const char *path, yara_match_t *out, int max, int *count) {
     (void)path; (void)out; (void)max;
     if (count) *count = 0;
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 void yara_scan_reset(void) {}
 
-booto_error_t disk_resolve_in_root(const char *root, const char *rel, mode_t type, char *out, size_t out_len) {
-    if (!root || !rel || !out || out_len == 0) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t disk_resolve_in_root(const char *root, const char *rel, mode_t type, char *out, size_t out_len) {
+    if (!root || !rel || !out || out_len == 0) return BOOTLE_ERR_INVALID_ARG;
     char joined[PATH_MAX];
     while (*rel == '/') rel++;
-    if (strstr(rel, "..") != NULL) return BOOTO_ERR_PERMISSION_DENIED;
+    if (strstr(rel, "..") != NULL) return BOOTLE_ERR_PERMISSION_DENIED;
     int w = snprintf(joined, sizeof(joined), "%s/%s", root, rel);
-    if (w < 0 || (size_t)w >= sizeof(joined)) return BOOTO_ERR_INVALID_ARG;
+    if (w < 0 || (size_t)w >= sizeof(joined)) return BOOTLE_ERR_INVALID_ARG;
     struct stat st;
-    if (stat(joined, &st) != 0) return BOOTO_ERR_NOT_FOUND;
-    if (type != 0 && (st.st_mode & S_IFMT) != type) return BOOTO_ERR_NOT_FOUND;
-    if ((size_t)snprintf(out, out_len, "%s", joined) >= out_len) return BOOTO_ERR_INVALID_ARG;
-    return BOOTO_OK;
+    if (stat(joined, &st) != 0) return BOOTLE_ERR_NOT_FOUND;
+    if (type != 0 && (st.st_mode & S_IFMT) != type) return BOOTLE_ERR_NOT_FOUND;
+    if ((size_t)snprintf(out, out_len, "%s", joined) >= out_len) return BOOTLE_ERR_INVALID_ARG;
+    return BOOTLE_OK;
 }
 
-booto_error_t disk_exec_capture(const char *const argv[], const uint8_t *in_buf, size_t in_len,
+bootle_error_t disk_exec_capture(const char *const argv[], const uint8_t *in_buf, size_t in_len,
                                 uint8_t **out_buf, size_t *out_len, size_t max_out) {
     (void)argv; (void)in_buf; (void)in_len; (void)out_buf; (void)out_len; (void)max_out;
-    return BOOTO_ERR_NOT_FOUND;
+    return BOOTLE_ERR_NOT_FOUND;
 }
 
 int firmware_tpm_log_apps(const uint8_t *buf, size_t len, uint8_t out[][32], int max) {
@@ -118,12 +118,12 @@ int firmware_tpm_log_apps(const uint8_t *buf, size_t len, uint8_t out[][32], int
     return 0;
 }
 
-booto_error_t quarantine_resolve_inside(const char *root, const char *path, char resolved[PATH_MAX],
+bootle_error_t quarantine_resolve_inside(const char *root, const char *path, char resolved[PATH_MAX],
                                         const char **rel_out) {
-    if (!path || !resolved) return BOOTO_ERR_INVALID_ARG;
-    if (strstr(path, "..") != NULL) return BOOTO_ERR_PERMISSION_DENIED;
-    if (root && strncmp(path, root, strlen(root)) != 0) return BOOTO_ERR_PERMISSION_DENIED;
-    if ((size_t)snprintf(resolved, PATH_MAX, "%s", path) >= PATH_MAX) return BOOTO_ERR_INVALID_ARG;
+    if (!path || !resolved) return BOOTLE_ERR_INVALID_ARG;
+    if (strstr(path, "..") != NULL) return BOOTLE_ERR_PERMISSION_DENIED;
+    if (root && strncmp(path, root, strlen(root)) != 0) return BOOTLE_ERR_PERMISSION_DENIED;
+    if ((size_t)snprintf(resolved, PATH_MAX, "%s", path) >= PATH_MAX) return BOOTLE_ERR_INVALID_ARG;
     if (rel_out) *rel_out = root ? resolved + strlen(root) : resolved;
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }

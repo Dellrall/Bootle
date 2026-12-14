@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- One top panel: Booto GUI, Booto TUI, Reports and Terminal launchers, window buttons, clock.
+<!-- One top panel: Bootle GUI, Bootle TUI, Reports and Terminal launchers, window buttons, clock.
      Launcher items resolve in ~/.config/xfce4/panel/launcher-<id>/, where build_iso.sh copies them. -->
 <channel name="xfce4-panel" version="1.0">
   <property name="configver" type="int" value="2"/>
@@ -34,17 +34,17 @@
   <property name="plugins" type="empty">
     <property name="plugin-1" type="string" value="launcher">
       <property name="items" type="array">
-        <value type="string" value="booto-gui.desktop"/>
+        <value type="string" value="bootle-gui.desktop"/>
       </property>
     </property>
     <property name="plugin-2" type="string" value="launcher">
       <property name="items" type="array">
-        <value type="string" value="booto-tui.desktop"/>
+        <value type="string" value="bootle-tui.desktop"/>
       </property>
     </property>
     <property name="plugin-3" type="string" value="launcher">
       <property name="items" type="array">
-        <value type="string" value="booto-reports.desktop"/>
+        <value type="string" value="bootle-reports.desktop"/>
       </property>
     </property>
     <property name="plugin-4" type="string" value="launcher">

@@ -1,9 +1,9 @@
 /**
- * @file booto.h
- * @brief Core global types, error codes, and runtime context for Booto.
+ * @file bootle.h
+ * @brief Core global types, error codes, and runtime context for Bootle.
  */
-#ifndef BOOTO_H
-#define BOOTO_H
+#ifndef BOOTLE_H
+#define BOOTLE_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -16,21 +16,21 @@ extern "C" {
 #endif
 
 /**
- * @brief Error codes returned across Booto subsystems.
+ * @brief Error codes returned across Bootle subsystems.
  */
 typedef enum {
-    BOOTO_OK                    =  0,
-    BOOTO_ERR_GENERIC           = -1,
-    BOOTO_ERR_INVALID_ARG       = -2,
-    BOOTO_ERR_OUT_OF_MEMORY     = -3,
-    BOOTO_ERR_IO                = -4,
-    BOOTO_ERR_MOUNT_FAILED      = -5,
-    BOOTO_ERR_PERMISSION_DENIED = -6,
-    BOOTO_ERR_NOT_FOUND         = -7,
-    BOOTO_ERR_CORRUPT_DATA      = -8,
-    BOOTO_ERR_LUKS_LOCKED       = -9,
-    BOOTO_ERR_CANCELLED         = -10
-} booto_error_t;
+    BOOTLE_OK                    =  0,
+    BOOTLE_ERR_GENERIC           = -1,
+    BOOTLE_ERR_INVALID_ARG       = -2,
+    BOOTLE_ERR_OUT_OF_MEMORY     = -3,
+    BOOTLE_ERR_IO                = -4,
+    BOOTLE_ERR_MOUNT_FAILED      = -5,
+    BOOTLE_ERR_PERMISSION_DENIED = -6,
+    BOOTLE_ERR_NOT_FOUND         = -7,
+    BOOTLE_ERR_CORRUPT_DATA      = -8,
+    BOOTLE_ERR_LUKS_LOCKED       = -9,
+    BOOTLE_ERR_CANCELLED         = -10
+} bootle_error_t;
 
 /** Finding severity, shared by every engine; the order matches rules_severity_level(). */
 typedef enum {
@@ -39,30 +39,30 @@ typedef enum {
     SEVERITY_MEDIUM,
     SEVERITY_HIGH,
     SEVERITY_CRITICAL
-} booto_severity_t;
+} bootle_severity_t;
 
 /** "INFO".."CRITICAL"; out-of-range values map to "INFO". */
-const char *booto_severity_str(booto_severity_t severity);
+const char *bootle_severity_str(bootle_severity_t severity);
 
 /**
  * @brief Runtime mode of operation.
  */
 typedef enum {
-    BOOTO_MODE_TUI,      /**< Interactive raw termios/ANSI dynamic window manager (Default) */
-    BOOTO_MODE_CLI,      /**< Headless/scripted CLI scanner */
-    BOOTO_MODE_DRY_RUN   /**< Print the planned scan and exit without touching any disk */
-} booto_mode_t;
+    BOOTLE_MODE_TUI,      /**< Interactive raw termios/ANSI dynamic window manager (Default) */
+    BOOTLE_MODE_CLI,      /**< Headless/scripted CLI scanner */
+    BOOTLE_MODE_DRY_RUN   /**< Print the planned scan and exit without touching any disk */
+} bootle_mode_t;
 
 /**
  * @brief Global execution context & configuration.
  */
 typedef struct {
-    booto_mode_t mode;
+    bootle_mode_t mode;
     bool verbose;
     bool mock_drives;
     bool expert_firmware;      /**< Slow, root-only NVRAM scan and SPI flash dump (-x) */
     bool quarantine;           /**< Export flagged files to <persistence_dir>/quarantine (-q) */
-    bool no_mouse;             /**< TUI: keyboard only, no mouse tracking (--no-mouse, BOOTO_NO_MOUSE=1) */
+    bool no_mouse;             /**< TUI: keyboard only, no mouse tracking (--no-mouse, BOOTLE_NO_MOUSE=1) */
     bool start_expert;         /**< TUI: open in the Expert view (--expert) */
     char target_dev[128];      /**< Raw block device to scan (-t) */
     char target_rootfs[512];   /**< Already-available rootfs directory to inspect (-s) */
@@ -78,16 +78,16 @@ typedef struct {
     char examiner[64];         /**< --examiner; "" = $USER */
     char evidence_number[64];  /**< Exhibit or evidence tag on the report (--evidence-number) */
     char notes[256];           /**< Free text on the report (--notes) */
-} booto_context_t;
+} bootle_context_t;
 
 /**
  * @brief Initialize the global context with safe defaults.
- * @param ctx Pointer to booto_context_t instance.
+ * @param ctx Pointer to bootle_context_t instance.
  */
-void booto_context_init(booto_context_t *ctx);
+void bootle_context_init(bootle_context_t *ctx);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* BOOTO_H */
+#endif /* BOOTLE_H */

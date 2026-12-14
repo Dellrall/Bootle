@@ -11,7 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static char g_dir[] = "/tmp/test_booto_quar_XXXXXX";
+static char g_dir[] = "/tmp/test_bootle_quar_XXXXXX";
 
 static void write_file(const char *path, const char *data) {
     FILE *f = fopen(path, "wb");
@@ -37,12 +37,12 @@ static void test_roundtrip(void) {
 
     quarantine_t *q = quarantine_open(out);
     ASSERT_TRUE(q != NULL, "open");
-    ASSERT_INT_EQ(quarantine_add(q, "preload", root, p, QUARANTINE_MAX_ITEM), BOOTO_OK, "add sample");
-    ASSERT_INT_EQ(quarantine_add(q, "preload", root, p, QUARANTINE_MAX_ITEM), BOOTO_OK, "repeat is a no-op");
+    ASSERT_INT_EQ(quarantine_add(q, "preload", root, p, QUARANTINE_MAX_ITEM), BOOTLE_OK, "add sample");
+    ASSERT_INT_EQ(quarantine_add(q, "preload", root, p, QUARANTINE_MAX_ITEM), BOOTLE_OK, "repeat is a no-op");
     char big[400];
     snprintf(big, sizeof(big), "%s/lib/big.bin", root);
     write_file(big, "0123456789");
-    ASSERT_INT_EQ(quarantine_add(q, "pkg", root, big, 4), BOOTO_OK, "add truncated");
+    ASSERT_INT_EQ(quarantine_add(q, "pkg", root, big, 4), BOOTLE_OK, "add truncated");
     ASSERT_INT_EQ(quarantine_close(q, zip, sizeof(zip)), 2, "two files exported");
 
     struct stat st;
@@ -79,11 +79,11 @@ static void test_escape_rejected(void) {
     ASSERT_TRUE(symlink("/etc/hostname", link) == 0, "plant absolute symlink");
 
     quarantine_t *q = quarantine_open(out);
-    ASSERT_INT_EQ(quarantine_add(q, "pkg", root, link, QUARANTINE_MAX_ITEM), BOOTO_ERR_PERMISSION_DENIED,
+    ASSERT_INT_EQ(quarantine_add(q, "pkg", root, link, QUARANTINE_MAX_ITEM), BOOTLE_ERR_PERMISSION_DENIED,
                   "symlink out of the target is refused");
     char dots[400];
     snprintf(dots, sizeof(dots), "%s/../root/lib/evil.so", root);
-    ASSERT_INT_EQ(quarantine_add(q, "pkg", root, dots, QUARANTINE_MAX_ITEM), BOOTO_ERR_PERMISSION_DENIED,
+    ASSERT_INT_EQ(quarantine_add(q, "pkg", root, dots, QUARANTINE_MAX_ITEM), BOOTLE_ERR_PERMISSION_DENIED,
                   "dot-dot out of the target is refused");
     ASSERT_INT_EQ(quarantine_close(q, zip, sizeof(zip)), 0, "nothing exported");
     ASSERT_STR_EQ(zip, "", "no archive created when nothing was added");
@@ -101,7 +101,7 @@ static void test_fifo_refused(void) {
     snprintf(fifo, sizeof(fifo), "%s/evil.so", root);
     ASSERT_TRUE(mkfifo(fifo, 0600) == 0, "plant FIFO");
     quarantine_t *q = quarantine_open(out);
-    ASSERT_INT_EQ(quarantine_add(q, "preload", root, fifo, QUARANTINE_MAX_ITEM), BOOTO_ERR_IO, "FIFO refused");
+    ASSERT_INT_EQ(quarantine_add(q, "preload", root, fifo, QUARANTINE_MAX_ITEM), BOOTLE_ERR_IO, "FIFO refused");
     ASSERT_INT_EQ(quarantine_close(q, zip, sizeof(zip)), 0, "nothing exported");
     TEST_PASS("test_fifo_refused");
 }

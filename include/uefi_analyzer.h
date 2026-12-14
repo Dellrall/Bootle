@@ -2,10 +2,10 @@
  * @file uefi_analyzer.h
  * @brief Offline forensic analyzer for UEFI binaries (PE/COFF) and EFI System Partitions (ESP).
  */
-#ifndef BOOTO_UEFI_ANALYZER_H
-#define BOOTO_UEFI_ANALYZER_H
+#ifndef BOOTLE_UEFI_ANALYZER_H
+#define BOOTLE_UEFI_ANALYZER_H
 
-#include "booto.h"
+#include "bootle.h"
 #include "yara_scan.h"
 
 #include <stdbool.h>
@@ -41,7 +41,7 @@ typedef struct {
     bool authenticode_microsoft; // VALID and the signer chains to a Microsoft root (expiry ignored)
     bool is_revoked_dbx;
     char matched_threat[96];
-    booto_severity_t matched_severity;
+    bootle_severity_t matched_severity;
     bool is_linux_kernel;     // EFI-stub kernel ("HdrS" at 0x202) or UKI (.linux section)
     uint32_t exec_ptr;        // largest executable section: file offset (0 = none)
     uint32_t exec_size;       // and raw size
@@ -60,7 +60,7 @@ typedef struct {
     char file_path[256];
     char sha256[65];
     char rule_id[64];
-    booto_severity_t severity;
+    bootle_severity_t severity;
     char description[256];
 } uefi_threat_finding_t;
 
@@ -75,18 +75,18 @@ typedef struct {
  * @brief Parse a UEFI PE32+ executable and extract security headers.
  * @param path Filepath to the .efi binary.
  * @param info Output structure to fill.
- * @return BOOTO_OK on success, negative error code on failure.
+ * @return BOOTLE_OK on success, negative error code on failure.
  */
-booto_error_t uefi_parse_pe_file(const char *path, pe_efi_info_t *info);
+bootle_error_t uefi_parse_pe_file(const char *path, pe_efi_info_t *info);
 
 /**
  * @brief Parse a UEFI PE32+ executable from memory buffer.
  * @param buf Pointer to file bytes.
  * @param len Buffer length.
  * @param info Output structure to fill.
- * @return BOOTO_OK on success, negative error code on failure.
+ * @return BOOTLE_OK on success, negative error code on failure.
  */
-booto_error_t uefi_parse_pe_buffer(const uint8_t *buf, size_t len, pe_efi_info_t *info);
+bootle_error_t uefi_parse_pe_buffer(const uint8_t *buf, size_t len, pe_efi_info_t *info);
 
 /**
  * @brief Verify the embedded Authenticode signature of an image uefi_parse_pe_buffer already parsed.
@@ -124,20 +124,20 @@ int authenticode_catalog_hashes(const uint8_t *buf, size_t len, const uint8_t *c
  * @brief Inspect a single .efi binary for bootkits, DBX revocations, or missing signatures.
  * @param efi_path Filepath to the .efi file.
  * @param result Output structure to record findings.
- * @return BOOTO_OK on success, negative error code on failure.
+ * @return BOOTLE_OK on success, negative error code on failure.
  */
-booto_error_t uefi_inspect_efi_file(const char *efi_path, uefi_scan_result_t *result);
+bootle_error_t uefi_inspect_efi_file(const char *efi_path, uefi_scan_result_t *result);
 
 /**
  * @brief Recursively scan an EFI System Partition directory (e.g. /boot/efi/EFI).
  * @param esp_dir Path to ESP root or EFI directory.
  * @param result Output structure to record findings.
- * @return BOOTO_OK on success, negative error code on failure.
+ * @return BOOTLE_OK on success, negative error code on failure.
  */
-booto_error_t uefi_inspect_esp_directory(const char *esp_dir, uefi_scan_result_t *result);
+bootle_error_t uefi_inspect_esp_directory(const char *esp_dir, uefi_scan_result_t *result);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* BOOTO_UEFI_ANALYZER_H */
+#endif /* BOOTLE_UEFI_ANALYZER_H */

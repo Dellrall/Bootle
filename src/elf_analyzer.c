@@ -63,9 +63,9 @@ void elf_parse_modinfo(const char *data, size_t size, elf_modinfo_t *out) {
     }
 }
 
-booto_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_t *info) {
-    if (!buf || !info) return BOOTO_ERR_INVALID_ARG;
-    if (len < sizeof(Elf64_Ehdr)) return BOOTO_ERR_CORRUPT_DATA;
+bootle_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_t *info) {
+    if (!buf || !info) return BOOTLE_ERR_INVALID_ARG;
+    if (len < sizeof(Elf64_Ehdr)) return BOOTLE_ERR_CORRUPT_DATA;
 
     memset(info, 0, sizeof(*info));
     sha256_buffer_hex(buf, len, info->sha256);
@@ -80,13 +80,13 @@ booto_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_t
         ehdr->e_ident[EI_MAG1] != ELFMAG1 ||
         ehdr->e_ident[EI_MAG2] != ELFMAG2 ||
         ehdr->e_ident[EI_MAG3] != ELFMAG3) {
-        return BOOTO_ERR_CORRUPT_DATA;
+        return BOOTLE_ERR_CORRUPT_DATA;
     }
 
     info->is_64bit = (ehdr->e_ident[EI_CLASS] == ELFCLASS64);
     if (!info->is_64bit) {
         LOG_WARN("32-bit ELF binary detected (only ELF64 deep parsing supported)");
-        return BOOTO_OK;
+        return BOOTLE_OK;
     }
 
     info->is_little_endian = (ehdr->e_ident[EI_DATA] == ELFDATA2LSB);
@@ -96,13 +96,13 @@ booto_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_t
 
     // 2. Validate Section Headers Bounds
     if (ehdr->e_shoff == 0 || ehdr->e_shnum == 0 || ehdr->e_shentsize != sizeof(Elf64_Shdr)) {
-        return BOOTO_OK; // No section headers (stripped)
+        return BOOTLE_OK; // No section headers (stripped)
     }
 
     uint64_t sh_total_size = (uint64_t)ehdr->e_shnum * (uint64_t)sizeof(Elf64_Shdr);
     if (!range_in_bounds(ehdr->e_shoff, sh_total_size, len)) {
         LOG_ERROR("ELF Section headers exceed file bounds");
-        return BOOTO_ERR_CORRUPT_DATA;
+        return BOOTLE_ERR_CORRUPT_DATA;
     }
 
     const uint8_t *shdr_base = buf + ehdr->e_shoff;
@@ -212,16 +212,16 @@ booto_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_t
         }
     }
 
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-booto_error_t elf_parse_file(const char *path, elf_binary_info_t *info) {
-    if (!path || !info) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t elf_parse_file(const char *path, elf_binary_info_t *info) {
+    if (!path || !info) return BOOTLE_ERR_INVALID_ARG;
 
     FILE *fp = fopen(path, "rb");
     if (!fp) {
         LOG_ERROR("Failed to open binary file '%s'", path);
-        return BOOTO_ERR_IO;
+        return BOOTLE_ERR_IO;
     }
 
     fseek(fp, 0, SEEK_END);
@@ -230,13 +230,13 @@ booto_error_t elf_parse_file(const char *path, elf_binary_info_t *info) {
 
     if (fsize <= 0 || fsize > 100 * 1024 * 1024) { // Max 100 MB per binary
         fclose(fp);
-        return BOOTO_ERR_CORRUPT_DATA;
+        return BOOTLE_ERR_CORRUPT_DATA;
     }
 
     uint8_t *buf = (uint8_t *)malloc((size_t)fsize);
     if (!buf) {
         fclose(fp);
-        return BOOTO_ERR_OUT_OF_MEMORY;
+        return BOOTLE_ERR_OUT_OF_MEMORY;
     }
 
     size_t read_bytes = fread(buf, 1, (size_t)fsize, fp);
@@ -244,10 +244,10 @@ booto_error_t elf_parse_file(const char *path, elf_binary_info_t *info) {
 
     if (read_bytes != (size_t)fsize) {
         free(buf);
-        return BOOTO_ERR_IO;
+        return BOOTLE_ERR_IO;
     }
 
-    booto_error_t ret = elf_parse_buffer(buf, (size_t)fsize, info);
+    bootle_error_t ret = elf_parse_buffer(buf, (size_t)fsize, info);
     snprintf(info->file_path, sizeof(info->file_path), "%s", path);
     free(buf);
 

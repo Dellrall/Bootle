@@ -41,7 +41,7 @@ static void add_mbr_threat(mbr_scan_result_t *result,
                            const char *sha256,
                            const char *rule_id,
                            uint64_t sector_lba,
-                           booto_severity_t severity,
+                           bootle_severity_t severity,
                            const char *description) {
     // Count past a full table so the verdict knows a finding, maybe a worse one, was dropped.
     if (!result || result->threats_detected++ >= MAX_MBR_THREATS) return;
@@ -84,7 +84,7 @@ static void apply_pattern_rules(const rules_mbr_set_t *rules, rules_mbr_target_t
         for (int p = 0; p < rule->pattern_count; p++) {
             if (!mem_search(buf, len, rule->patterns[p], rule->pattern_len[p])) continue;
             add_mbr_threat(result, rule->name, dev_path, sha256, rule->rule_id, sector_lba,
-                           (booto_severity_t)rules_severity_level(rule->severity), rule->description);
+                           (bootle_severity_t)rules_severity_level(rule->severity), rule->description);
             break;
         }
     }
@@ -151,12 +151,12 @@ static const char *whole_disk_fs(const uint8_t *buf, size_t len) {
     return NULL;
 }
 
-booto_error_t mbr_audit_buffer(const uint8_t *buffer, size_t len, const char *device_path, mbr_scan_result_t *result) {
-    if (!buffer || len < MBR_SECTOR_SIZE || !result) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t mbr_audit_buffer(const uint8_t *buffer, size_t len, const char *device_path, mbr_scan_result_t *result) {
+    if (!buffer || len < MBR_SECTOR_SIZE || !result) return BOOTLE_ERR_INVALID_ARG;
 
     const rules_mbr_set_t *rules;
-    booto_error_t err = rules_get_mbr(&rules);
-    if (err != BOOTO_OK) return err;
+    bootle_error_t err = rules_get_mbr(&rules);
+    if (err != BOOTLE_OK) return err;
 
     result->sectors_scanned++;
     result->mbr_inspected = true;
@@ -246,7 +246,7 @@ booto_error_t mbr_audit_buffer(const uint8_t *buffer, size_t len, const char *de
                         info->detected_bootloader != BOOTLOADER_UNKNOWN || info->whole_disk_fs,
                         info->device_path, info->bootstrap_sha256, 0, result);
 
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 // GRUB 2 diskboot.img (core.img sector 0): push dx; push si; mov si,imm16; call rel16; pop si;
@@ -309,8 +309,8 @@ static double gap_nonzero_entropy(const uint8_t *g, size_t len, size_t *region_l
 
 #define GAP_PACKED_ENTROPY_BITS 7.2
 
-booto_error_t mbr_audit_gap_buffer(const uint8_t *gap_data, size_t gap_len, uint64_t start_lba, const char *device_path, mbr_scan_result_t *result) {
-    if (!gap_data || gap_len == 0 || !result) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t mbr_audit_gap_buffer(const uint8_t *gap_data, size_t gap_len, uint64_t start_lba, const char *device_path, mbr_scan_result_t *result) {
+    if (!gap_data || gap_len == 0 || !result) return BOOTLE_ERR_INVALID_ARG;
 
     char dev_str[256];
     snprintf(dev_str, sizeof(dev_str), "%.255s", device_path ? device_path : "/dev/unknown");
@@ -320,17 +320,17 @@ booto_error_t mbr_audit_gap_buffer(const uint8_t *gap_data, size_t gap_len, uint
     if (region_len == 0) {
         LOG_INFO("MBR gap (LBA %llu..%llu) is clean (all zero bytes)",
                  (unsigned long long)start_lba, (unsigned long long)(start_lba + (gap_len + MBR_SECTOR_SIZE - 1) / MBR_SECTOR_SIZE - 1));
-        return BOOTO_OK;
+        return BOOTLE_OK;
     }
 
     // Allow-list only structurally recognised loaders at the gap start; strings elsewhere are attacker-controlled.
     if (gap_starts_with_grub_core(gap_data, gap_len)) {
         LOG_INFO("MBR gap starts with legitimate GRUB core.img (diskboot.img) payload");
-        return BOOTO_OK;
+        return BOOTLE_OK;
     }
     if (gap_starts_with_ldlinux(gap_data, gap_len)) {
         LOG_INFO("MBR gap starts with legitimate Syslinux ldlinux stage payload");
-        return BOOTO_OK;
+        return BOOTLE_OK;
     }
 
     bool code_like = gap_has_any(gap_data, gap_len, k_gap_hook_patterns,
@@ -355,15 +355,15 @@ booto_error_t mbr_audit_gap_buffer(const uint8_t *gap_data, size_t gap_len, uint
                            : "Unpartitioned Track 0 slack space contains unrecognized high-entropy (packed/encrypted) payload");
     }
 
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-booto_error_t mbr_audit_vbr_buffer(const uint8_t *buffer, size_t len, uint64_t vbr_lba, const char *device_path, mbr_scan_result_t *result) {
-    if (!buffer || len < MBR_SECTOR_SIZE || !result) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t mbr_audit_vbr_buffer(const uint8_t *buffer, size_t len, uint64_t vbr_lba, const char *device_path, mbr_scan_result_t *result) {
+    if (!buffer || len < MBR_SECTOR_SIZE || !result) return BOOTLE_ERR_INVALID_ARG;
 
     const rules_mbr_set_t *rules;
-    booto_error_t err = rules_get_mbr(&rules);
-    if (err != BOOTO_OK) return err;
+    bootle_error_t err = rules_get_mbr(&rules);
+    if (err != BOOTLE_OK) return err;
 
     result->sectors_scanned++;
     result->vbr_scanned++;
@@ -386,7 +386,7 @@ booto_error_t mbr_audit_vbr_buffer(const uint8_t *buffer, size_t len, uint64_t v
                            "VBR_INVALID_SIGNATURE", vbr_lba, SEVERITY_HIGH,
                            "Partition Volume Boot Record contains Microsoft OEM ID but lacks 0x55AA signature");
         }
-        return BOOTO_OK;
+        return BOOTLE_OK;
     }
 
     // 2. Validate BPB (BIOS Parameter Block)
@@ -402,11 +402,11 @@ booto_error_t mbr_audit_vbr_buffer(const uint8_t *buffer, size_t len, uint64_t v
     apply_pattern_rules(rules, RULES_MBR_TARGET_VBR, buffer, MBR_SECTOR_SIZE, false,
                         dev_str, vbr_sha256, vbr_lba, result);
 
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-booto_error_t mbr_audit_device(const char *block_dev, mbr_scan_result_t *result) {
-    if (!block_dev || !result) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t mbr_audit_device(const char *block_dev, mbr_scan_result_t *result) {
+    if (!block_dev || !result) return BOOTLE_ERR_INVALID_ARG;
     memset(result, 0, sizeof(*result));
 
     LOG_INFO("Initiating offline MBR/VBR boot sector inspection on: %s", block_dev);
@@ -415,35 +415,35 @@ booto_error_t mbr_audit_device(const char *block_dev, mbr_scan_result_t *result)
     if (fd < 0) {
         int e = errno;
         LOG_ERROR("Cannot open block device '%s': %s", block_dev, strerror(e));
-        if (e == EACCES || e == EPERM) return BOOTO_ERR_PERMISSION_DENIED;
-        return e == ENOENT ? BOOTO_ERR_NOT_FOUND : BOOTO_ERR_IO;
+        if (e == EACCES || e == EPERM) return BOOTLE_ERR_PERMISSION_DENIED;
+        return e == ENOENT ? BOOTLE_ERR_NOT_FOUND : BOOTLE_ERR_IO;
     }
 
     // 1. Read Master Boot Record (Sector 0), plus what lies up to the Btrfs magic on a disk large enough
     uint8_t *probe = malloc(MBR_PROBE_SIZE);
     if (!probe) {
         close(fd);
-        return BOOTO_ERR_OUT_OF_MEMORY;
+        return BOOTLE_ERR_OUT_OF_MEMORY;
     }
     ssize_t bytes_read = pread(fd, probe, MBR_PROBE_SIZE, 0);
     if (bytes_read < MBR_SECTOR_SIZE) {
         LOG_ERROR("Failed to read Sector 0 from '%s'", block_dev);
         free(probe);
         close(fd);
-        return BOOTO_ERR_IO;
+        return BOOTLE_ERR_IO;
     }
     uint8_t mbr_buf[MBR_SECTOR_SIZE];
     memcpy(mbr_buf, probe, sizeof(mbr_buf));
 
-    booto_error_t err = mbr_audit_buffer(probe, (size_t)bytes_read, block_dev, result);
+    bootle_error_t err = mbr_audit_buffer(probe, (size_t)bytes_read, block_dev, result);
     free(probe);
-    if (err != BOOTO_OK) {
+    if (err != BOOTLE_OK) {
         close(fd);
         return err;
     }
 
     // A sector we could not read is reported as an error: an unread region must never count as clean.
-    booto_error_t read_err = BOOTO_OK;
+    bootle_error_t read_err = BOOTLE_OK;
 
     // 2. Audit the gap before the first partition (2047 sectors when it starts at the usual LBA 2048)
     if (result->mbr_info.first_partition_lba > 1 && result->mbr_info.mbr_gap_sectors > 0) {
@@ -453,13 +453,13 @@ booto_error_t mbr_audit_device(const char *block_dev, mbr_scan_result_t *result)
         size_t gap_bytes = (size_t)gap_sectors_to_read * MBR_SECTOR_SIZE;
         uint8_t *gap_buf = malloc(gap_bytes);
         if (!gap_buf) {
-            read_err = BOOTO_ERR_OUT_OF_MEMORY;
+            read_err = BOOTLE_ERR_OUT_OF_MEMORY;
         } else {
             if (pread(fd, gap_buf, gap_bytes, MBR_SECTOR_SIZE) == (ssize_t)gap_bytes) {
                 mbr_audit_gap_buffer(gap_buf, gap_bytes, 1, block_dev, result);
             } else {
                 LOG_ERROR("Failed to read MBR gap (%u sectors) from '%s'", gap_sectors_to_read, block_dev);
-                read_err = BOOTO_ERR_IO;
+                read_err = BOOTLE_ERR_IO;
             }
             free(gap_buf);
         }
@@ -477,7 +477,7 @@ booto_error_t mbr_audit_device(const char *block_dev, mbr_scan_result_t *result)
                 mbr_audit_vbr_buffer(vbr_buf, sizeof(vbr_buf), ptable[i].lba_start, part_name, result);
             } else {
                 LOG_ERROR("Failed to read VBR of partition %d (LBA %u) on '%s'", i + 1, ptable[i].lba_start, block_dev);
-                read_err = BOOTO_ERR_IO;
+                read_err = BOOTLE_ERR_IO;
             }
         }
     }

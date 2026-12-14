@@ -3,9 +3,9 @@
 # ("clean", or the one engine that must fire). "benign <exit>" cases are stock systems with expected MEDIUM findings:
 # the exit code and the sorted "<severity> <rule>" list from the JSON report must equal the case's rules file.
 # Exits non-zero on any miss or false alarm.
-#   run.sh <booto> <zoo dir>
+#   run.sh <bootle> <zoo dir>
 set -uo pipefail
-BOOTO="$1"
+BOOTLE="$1"
 ZOO="$2"
 
 planted=0 caught=0 clean=0 alarms=0 bad=0
@@ -15,7 +15,7 @@ for dir in "${ZOO}"/*/; do
     name="$(basename "${dir}")"
     expect="$(cat "${dir}expect")"
     report="$(mktemp -d)"
-    out="$("${BOOTO}" -c -t "${dir}disk.img" -s "${dir}root" -p "${report}" --case-id zoo 2>/dev/null)"
+    out="$("${BOOTLE}" -c -t "${dir}disk.img" -s "${dir}root" -p "${report}" --case-id zoo 2>/dev/null)"
     rc=$?
     got="$(python3 -c 'import json, sys
 for f in json.load(open(sys.argv[1]))["findings"]: print(f["severity"], f["rule"].split()[0])' "${report}/case_zoo.json" | sort)"

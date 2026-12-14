@@ -14,7 +14,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static char g_dir[] = "/tmp/booto_hm_XXXXXX";
+static char g_dir[] = "/tmp/bootle_hm_XXXXXX";
 static health_disk_map_t g_disk;
 static health_ram_map_t g_ram;
 

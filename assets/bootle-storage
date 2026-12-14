@@ -1,13 +1,13 @@
 #!/bin/bash
-# booto-storage create|delete: add or remove the BOOTO_DATA report partition in the free space of the
-# Booto USB it runs from, like Tails' Persistent Storage. Never touches any other disk.
+# bootle-storage create|delete: add or remove the BOOTLE_DATA report partition in the free space of the
+# Bootle USB it runs from, like Tails' Persistent Storage. Never touches any other disk.
 set -euo pipefail
 
-die() { echo "booto-storage: $*" >&2; exit 1; }
-LABEL=BOOTO_DATA
+die() { echo "bootle-storage: $*" >&2; exit 1; }
+LABEL=BOOTLE_DATA
 
 [ "$(id -u)" -eq 0 ] || die "run as root."
-MEDIUM=$(findmnt -nvro SOURCE /run/live/medium 2>/dev/null) || die "not running from a Booto live USB."
+MEDIUM=$(findmnt -nvro SOURCE /run/live/medium 2>/dev/null) || die "not running from a Bootle live USB."
 DISK=$(lsblk -no PKNAME "${MEDIUM}" | head -n1)
 DISK=/dev/${DISK:-${MEDIUM#/dev/}}
 [ "$(lsblk -dno TYPE "${DISK}")" = disk ] || die "${DISK} is not a disk."
@@ -28,7 +28,7 @@ create() {
     local cur; cur=$(existing)
     [ -z "${cur}" ] || die "${cur} is already the report partition; delete it first to recreate it."
     [ "$(lsblk -dno PTTYPE "${DISK}")" = gpt ] ||
-        die "this USB has no GPT partition table (Booto 1.9.3 or older). Write it with booto-writer, or dd a newer ISO."
+        die "this USB has no GPT partition table (Bootle 1.9.3 or older). Write it with bootle-writer, or dd a newer ISO."
 
     # After dd the backup GPT sits where the ISO ended: move it to the real end of the stick.
     gpt -e
@@ -39,7 +39,7 @@ create() {
     # LUKS2 takes 16 MiB of it; below 64 MiB there is little left for reports.
     [ "${free_mib}" -ge 64 ] || die "only ${free_mib} MiB free on ${DISK}; at least 64 MiB is needed."
 
-    echo "Booto USB: ${DISK}  $(lsblk -dno SIZE,MODEL "${DISK}")"
+    echo "Bootle USB: ${DISK}  $(lsblk -dno SIZE,MODEL "${DISK}")"
     echo "Free space after the live system: ${free_mib} MiB"
     local size enc ans
     read -rp "Report partition size in MiB [${free_mib}]: " size
@@ -66,24 +66,24 @@ create() {
         echo "Choose the passphrase (asked twice):"
         cryptsetup luksFormat --type luks2 --pbkdf-memory 262144 --batch-mode --verify-passphrase "${part}"
         echo "Enter it once more to format the partition:"
-        cryptsetup open "${part}" booto_storage_init
-        data=/dev/mapper/booto_storage_init
+        cryptsetup open "${part}" bootle_storage_init
+        data=/dev/mapper/bootle_storage_init
     fi
-    # Same layout as booto-writer and setup_usb.sh: small blocks for KiB-sized reports, no root reserve.
+    # Same layout as bootle-writer and setup_usb.sh: small blocks for KiB-sized reports, no root reserve.
     mkfs.ext4 -q -L persistence -T small -O inline_data -m 0 "${data}"
     local mnt; mnt=$(mktemp -d)
     mount "${data}" "${mnt}"
     echo "/ union" > "${mnt}/persistence.conf"
     install -d -m 0700 "${mnt}/cases" "${mnt}/rules" "${mnt}/logs"
     umount "${mnt}"; rmdir "${mnt}"
-    [ "${enc}" -eq 0 ] || cryptsetup close booto_storage_init
+    [ "${enc}" -eq 0 ] || cryptsetup close bootle_storage_init
     echo "Done: ${part} is the report partition."
 }
 
 delete() {
     local part; part=$(existing)
     [ -n "${part}" ] || die "no ${LABEL} partition on ${DISK}."
-    lsblk -nro MOUNTPOINT "${part}" | grep -q . && die "${part} is in use; quit Booto (F10, then Q) so it is locked first."
+    lsblk -nro MOUNTPOINT "${part}" | grep -q . && die "${part} is in use; quit Bootle (F10, then Q) so it is locked first."
     echo "This erases every report on ${part}. They cannot be recovered."
     local ans; read -rp "Type DELETE to confirm: " ans
     [ "${ans}" = DELETE ] || die "cancelled; nothing changed."
@@ -97,5 +97,5 @@ delete() {
 case "${1:-}" in
     create) create ;;
     delete) delete ;;
-    *) echo "Usage: booto-storage create|delete" >&2; exit 2 ;;
+    *) echo "Usage: bootle-storage create|delete" >&2; exit 2 ;;
 esac

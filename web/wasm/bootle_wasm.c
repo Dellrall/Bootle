@@ -1,6 +1,6 @@
 /**
- * @file booto_wasm.c
- * @brief WebAssembly entry point exposing Booto's real C11 scan engines & Binary Inspector to the browser.
+ * @file bootle_wasm.c
+ * @brief WebAssembly entry point exposing Bootle's real C11 scan engines & Binary Inspector to the browser.
  *
  * Runs 100% client-side in Emscripten MEMFS. Hardware/OS features that cannot run in a browser
  * (block devices, mount, LUKS/BitLocker, SMART, flashrom/SPI/MSR, TPM) are intentionally omitted.
@@ -12,7 +12,7 @@
 #define _DEFAULT_SOURCE
 #endif
 
-#include "booto.h"
+#include "bootle.h"
 #include "crypto_utils.h"
 #include "elf_analyzer.h"
 #include "inspect.h"
@@ -340,7 +340,7 @@ static void build_mbr(uint8_t mbr[512], uint8_t gap[4096], bool infected_rovnix,
 #define WASM_MAX_FINDINGS 64
 typedef struct {
     char engine[40];
-    booto_severity_t severity;
+    bootle_severity_t severity;
     char name[128];
     char where[256];
     char rule[64];
@@ -360,13 +360,13 @@ typedef struct {
     int finding_count;
     wasm_mod_t mods[6];
     int mod_count;
-    booto_severity_t max_sev;
+    bootle_severity_t max_sev;
     bool incomplete;
     inspect_sample_t inspect;
     bool has_inspect;
 } wasm_report_t;
 
-static void add_finding(wasm_report_t *rep, const char *engine, booto_severity_t sev,
+static void add_finding(wasm_report_t *rep, const char *engine, bootle_severity_t sev,
                         const char *name, const char *where, const char *rule,
                         const char *hash, const char *detail) {
     if (sev > rep->max_sev) rep->max_sev = sev;
@@ -403,12 +403,12 @@ static char *serialize_report(const char *scenario_id, const char *target_label,
     FILE *fp = open_memstream(&buf, &sz);
     if (!fp) return NULL;
 
-    fputs("{\"version\":", fp); json_write_string(fp, BOOTO_VERSION_STRING);
+    fputs("{\"version\":", fp); json_write_string(fp, BOOTLE_VERSION_STRING);
     fputs(",\"scenario\":", fp); json_write_string(fp, scenario_id);
     fputs(",\"target\":", fp); json_write_string(fp, target_label);
     fputs(",\"verdict\":", fp); json_write_string(fp, report_verdict(rep));
     fprintf(fp, ",\"total_threats\":%d,\"highest_severity\":", rep->finding_count);
-    json_write_string(fp, rep->finding_count ? booto_severity_str(rep->max_sev) : "NONE");
+    json_write_string(fp, rep->finding_count ? bootle_severity_str(rep->max_sev) : "NONE");
 
     fputs(",\"modules\":[", fp);
     for (int i = 0; i < rep->mod_count; i++) {
@@ -426,7 +426,7 @@ static char *serialize_report(const char *scenario_id, const char *target_label,
         const wasm_finding_t *f = &rep->findings[i];
         if (i) fputc(',', fp);
         fputs("{\"engine\":", fp); json_write_string(fp, f->engine);
-        fputs(",\"severity\":", fp); json_write_string(fp, booto_severity_str(f->severity));
+        fputs(",\"severity\":", fp); json_write_string(fp, bootle_severity_str(f->severity));
         fputs(",\"name\":", fp); json_write_string(fp, f->name);
         fputs(",\"where\":", fp); json_write_string(fp, f->where);
         fputs(",\"rule\":", fp); json_write_string(fp, f->rule);
@@ -465,23 +465,23 @@ static const char *strip_root(const char *path, const char *root) {
     return path;
 }
 
-/* ---------- Scenario execution (runs real Booto C11 engines in MEMFS) ---------- */
+/* ---------- Scenario execution (runs real Bootle C11 engines in MEMFS) ---------- */
 
 static void ensure_init(void) {
     if (g_inited) return;
     g_inited = true;
-    setenv("BOOTO_RULES_DIR", "/rules", 1);
-    setenv("BOOTO_RULES_DIR_ONLY", "1", 1);
+    setenv("BOOTLE_RULES_DIR", "/rules", 1);
+    setenv("BOOTLE_RULES_DIR_ONLY", "1", 1);
     logger_init(LOG_LEVEL_INFO, NULL);
     logger_set_callback(on_log, NULL);
 }
 
-WASM_EXPORT const char *booto_wasm_version(void) {
+WASM_EXPORT const char *bootle_wasm_version(void) {
     ensure_init();
-    return BOOTO_VERSION_STRING;
+    return BOOTLE_VERSION_STRING;
 }
 
-WASM_EXPORT const char *booto_wasm_list_scenarios(void) {
+WASM_EXPORT const char *bootle_wasm_list_scenarios(void) {
     ensure_init();
     return "["
         "{\"id\":\"uefi-lkm-rootkit\",\"title\":\"UEFI Bootkit + LKM Rootkit\",\"os\":\"Linux (UEFI)\","
@@ -499,7 +499,7 @@ WASM_EXPORT const char *booto_wasm_list_scenarios(void) {
     "]";
 }
 
-WASM_EXPORT const char *booto_wasm_scan_scenario(const char *scenario_id) {
+WASM_EXPORT const char *bootle_wasm_scan_scenario(const char *scenario_id) {
     ensure_init();
     reset_logs();
     if (!scenario_id) scenario_id = "uefi-lkm-rootkit";
@@ -550,13 +550,13 @@ WASM_EXPORT const char *booto_wasm_scan_scenario(const char *scenario_id) {
     snprintf(esp_dir, sizeof(esp_dir), "%s/boot/efi", root);
     if (is_clean || is_uefi) {
         if (is_clean) {
-            size_t n = build_pe_efi(pe, sizeof(pe), false, false, true, "BOOTO_DEMO_MS_SIGNED");
+            size_t n = build_pe_efi(pe, sizeof(pe), false, false, true, "BOOTLE_DEMO_MS_SIGNED");
             snprintf(pbuf, sizeof(pbuf), "%s/EFI/BOOT/BOOTX64.EFI", esp_dir);
             write_bytes(pbuf, pe, n);
             snprintf(capture_buf, sizeof(capture_buf), "%s", pbuf);
             capture_path = capture_buf;
         } else {
-            size_t n = build_pe_efi(pe, sizeof(pe), true, false, true, "BOOTO_DEMO_TAMPERED");
+            size_t n = build_pe_efi(pe, sizeof(pe), true, false, true, "BOOTLE_DEMO_TAMPERED");
             snprintf(pbuf, sizeof(pbuf), "%s/EFI/BOOT/BOOTX64.EFI", esp_dir);
             write_bytes(pbuf, pe, n);
             snprintf(capture_buf, sizeof(capture_buf), "%s", pbuf);
@@ -647,11 +647,11 @@ WASM_EXPORT const char *booto_wasm_scan_scenario(const char *scenario_id) {
     /* 5. Windows Boot & Registry Triage */
     if (is_win) {
         /* Core PE files */
-        size_t n = build_pe_efi(pe, sizeof(pe), false, false, true, "BOOTO_DEMO_MS_SIGNED");
+        size_t n = build_pe_efi(pe, sizeof(pe), false, false, true, "BOOTLE_DEMO_MS_SIGNED");
         snprintf(pbuf, sizeof(pbuf), "%s/Windows/System32/ntoskrnl.exe", root);
         write_bytes(pbuf, pe, n);
 
-        n = build_pe_efi(pe, sizeof(pe), true, false, true, "BOOTO_DEMO_TAMPERED");
+        n = build_pe_efi(pe, sizeof(pe), true, false, true, "BOOTLE_DEMO_TAMPERED");
         snprintf(pbuf, sizeof(pbuf), "%s/Windows/System32/winload.efi", root);
         write_bytes(pbuf, pe, n);
         snprintf(capture_buf, sizeof(capture_buf), "%s", pbuf);
@@ -727,7 +727,7 @@ WASM_EXPORT const char *booto_wasm_scan_scenario(const char *scenario_id) {
     }
 
     /* 6. Capture primary binary for the live Binary Inspector */
-    if (capture_path && inspect_capture(NULL, capture_path, 4u * 1024 * 1024, &rep->inspect) == BOOTO_OK) {
+    if (capture_path && inspect_capture(NULL, capture_path, 4u * 1024 * 1024, &rep->inspect) == BOOTLE_OK) {
         char clean_name[256];
         snprintf(clean_name, sizeof(clean_name), "%s", strip_root(capture_path, root));
         snprintf(rep->inspect.path, sizeof(rep->inspect.path), "%s", clean_name);
@@ -740,7 +740,7 @@ WASM_EXPORT const char *booto_wasm_scan_scenario(const char *scenario_id) {
     return store_json(json);
 }
 
-WASM_EXPORT const char *booto_wasm_analyze_file(const char *filename, const uint8_t *data, size_t len) {
+WASM_EXPORT const char *bootle_wasm_analyze_file(const char *filename, const uint8_t *data, size_t len) {
     ensure_init();
     reset_logs();
     if (!data || len == 0) return store_json(strdup("{\"error\":\"empty file\"}"));
@@ -782,24 +782,24 @@ WASM_EXPORT const char *booto_wasm_analyze_file(const char *filename, const uint
     if (is_pe) {
         uefi_scan_result_t ures;
         memset(&ures, 0, sizeof(ures));
-        booto_error_t err = uefi_inspect_efi_file(path, &ures);
+        bootle_error_t err = uefi_inspect_efi_file(path, &ures);
         for (int i = 0; i < ures.bootkits_detected && i < MAX_UEFI_THREATS; i++) {
             const uefi_threat_finding_t *f = &ures.findings[i];
             add_finding(rep, "UEFI ESP", f->severity, f->threat_name, safe, f->rule_id, f->sha256, f->description);
         }
-        add_mod(rep, "UEFI / PE", err == BOOTO_OK ? "OK" : "ERROR", ures.bootkits_detected,
-                err == BOOTO_OK ? "PE/COFF headers, DBX, SBAT & entropy checked (PKCS#7 chain check requires native Booto)"
+        add_mod(rep, "UEFI / PE", err == BOOTLE_OK ? "OK" : "ERROR", ures.bootkits_detected,
+                err == BOOTLE_OK ? "PE/COFF headers, DBX, SBAT & entropy checked (PKCS#7 chain check requires native Bootle)"
                                 : "not a valid PE32/PE32+ image");
     } else if (is_elf) {
         kernel_scan_result_t kres;
         memset(&kres, 0, sizeof(kres));
-        booto_error_t err = kernel_inspect_lkm_file(path, &kres);
+        bootle_error_t err = kernel_inspect_lkm_file(path, &kres);
         for (int i = 0; i < kres.threats_detected && i < MAX_KERNEL_THREATS; i++) {
             const kernel_threat_finding_t *f = &kres.findings[i];
             add_finding(rep, "Kernel LKM", f->severity, f->threat_name, safe, f->detection_rule, f->sha256, f->description);
         }
-        add_mod(rep, "ELF / LKM", err == BOOTO_OK ? "OK" : "ERROR", kres.threats_detected,
-                err == BOOTO_OK ? "ELF64 sections, symbol table & .modinfo audited" : "ELF parser error");
+        add_mod(rep, "ELF / LKM", err == BOOTLE_OK ? "OK" : "ERROR", kres.threats_detected,
+                err == BOOTLE_OK ? "ELF64 sections, symbol table & .modinfo audited" : "ELF parser error");
     } else if (is_mbr) {
         mbr_scan_result_t mres;
         memset(&mres, 0, sizeof(mres));
@@ -816,7 +816,7 @@ WASM_EXPORT const char *booto_wasm_analyze_file(const char *filename, const uint
         add_mod(rep, "MBR/VBR", "OK", mres.threats_detected, note);
     } else if (is_hive) {
         reg_hive_t h;
-        if (reg_hive_open(data, len, &h) == BOOTO_OK) {
+        if (reg_hive_open(data, len, &h) == BOOTLE_OK) {
             uint32_t rootk = reg_hive_root(&h);
             int subkeys = 0;
             char nm[64];
@@ -832,7 +832,7 @@ WASM_EXPORT const char *booto_wasm_analyze_file(const char *filename, const uint
         add_mod(rep, "Binary Inspector", "OK", 0, "Generic binary captured for hashing, entropy & hex inspection");
     }
 
-    if (inspect_capture(NULL, path, len, &rep->inspect) == BOOTO_OK) {
+    if (inspect_capture(NULL, path, len, &rep->inspect) == BOOTLE_OK) {
         snprintf(rep->inspect.path, sizeof(rep->inspect.path), "%s", safe);
         rep->has_inspect = true;
     }

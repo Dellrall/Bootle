@@ -4,8 +4,8 @@
  *
  * Kept apart from terminal.h: <linux/input.h> defines KEY_* macros that clash with key_type_t.
  */
-#ifndef BOOTO_EVDEV_PTR_H
-#define BOOTO_EVDEV_PTR_H
+#ifndef BOOTLE_EVDEV_PTR_H
+#define BOOTLE_EVDEV_PTR_H
 
 typedef enum { PTR_NONE, PTR_CLICK_LEFT, PTR_CLICK_RIGHT, PTR_CLICK_MIDDLE, PTR_WHEEL_UP, PTR_WHEEL_DOWN, PTR_DRAG, PTR_RELEASE } ptr_action_t;
 

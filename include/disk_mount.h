@@ -1,11 +1,11 @@
 /**
  * @file disk_mount.h
- * @brief Block device discovery and forensic read-only mounting subsystem for Booto.
+ * @brief Block device discovery and forensic read-only mounting subsystem for Bootle.
  */
-#ifndef BOOTO_DISK_MOUNT_H
-#define BOOTO_DISK_MOUNT_H
+#ifndef BOOTLE_DISK_MOUNT_H
+#define BOOTLE_DISK_MOUNT_H
 
-#include "booto.h"
+#include "bootle.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 #define MAX_DISCOVERED_PARTITIONS 64
-#define DEFAULT_RO_MOUNT_POINT    "/tmp/booto_target_mnt"
+#define DEFAULT_RO_MOUNT_POINT    "/tmp/bootle_target_mnt"
 
 /**
  * @brief Represents an enumerated block device partition.
@@ -31,7 +31,7 @@ typedef struct {
     char mount_point[256];  /**< Current mountpoint if mounted */
     bool is_mounted_ro;     /**< True if safely mounted read-only */
     bool is_target;         /**< Selected as the forensic target */
-    bool is_boot_media;     /**< On the USB Booto booted from: never picked as the default target */
+    bool is_boot_media;     /**< On the USB Bootle booted from: never picked as the default target */
     bool is_removable;      /**< True if USB / removable media */
 } disk_partition_t;
 
@@ -47,9 +47,9 @@ typedef struct {
  * @brief Discover all block storage devices and partitions on the host.
  * @param result Pointer to output discovery result struct.
  * @param include_mock If true, appends the built-in mock partition set (for tests/demo); otherwise only real devices are returned (possibly none).
- * @return BOOTO_OK on success, negative error code on failure.
+ * @return BOOTLE_OK on success, negative error code on failure.
  */
-booto_error_t disk_discover_partitions(disk_discovery_result_t *result, bool include_mock);
+bootle_error_t disk_discover_partitions(disk_discovery_result_t *result, bool include_mock);
 
 /**
  * @brief Safely mount a partition strictly READ-ONLY. Sets BLKROSET on the device first and uses
@@ -57,18 +57,18 @@ booto_error_t disk_discover_partitions(disk_discovery_result_t *result, bool inc
  * @param dev_path Path to device (e.g., /dev/nvme0n1p2).
  * @param mount_point Target directory (created 0700 if missing; must be a private dir owned by euid).
  * @param fs_type Optional filesystem type string (or NULL for auto-detect).
- * @return BOOTO_OK on success, BOOTO_ERR_PERMISSION_DENIED if not root or unsafe mount dir,
- *         BOOTO_ERR_IO if the device cannot be set read-only, BOOTO_ERR_MOUNT_FAILED if no mount succeeded;
+ * @return BOOTLE_OK on success, BOOTLE_ERR_PERMISSION_DENIED if not root or unsafe mount dir,
+ *         BOOTLE_ERR_IO if the device cannot be set read-only, BOOTLE_ERR_MOUNT_FAILED if no mount succeeded;
  *         then errno holds the kernel error for the filesystem the superblock names, 0 if none was tried.
  */
-booto_error_t disk_mount_ro(const char *dev_path, const char *mount_point, const char *fs_type);
+bootle_error_t disk_mount_ro(const char *dev_path, const char *mount_point, const char *fs_type);
 
 /**
  * @brief Safely unmount a previously mounted target partition.
  * @param mount_point Target directory to unmount.
- * @return BOOTO_OK on success, BOOTO_ERR_PERMISSION_DENIED if not root, BOOTO_ERR_IO on failure.
+ * @return BOOTLE_OK on success, BOOTLE_ERR_PERMISSION_DENIED if not root, BOOTLE_ERR_IO on failure.
  */
-booto_error_t disk_unmount(const char *mount_point);
+bootle_error_t disk_unmount(const char *mount_point);
 
 /**
  * @brief Directly probe superblock magic bytes of a block device to identify filesystem.
@@ -77,9 +77,9 @@ booto_error_t disk_unmount(const char *mount_point);
  * @param fs_buf_size Size of output buffer.
  * @param label_buf Optional output buffer for volume label (may be NULL).
  * @param label_buf_size Size of label buffer.
- * @return BOOTO_OK on successful detection, BOOTO_ERR_* on failure.
+ * @return BOOTLE_OK on successful detection, BOOTLE_ERR_* on failure.
  */
-booto_error_t disk_probe_fs_magic(const char *dev_path, char *fs_buf, size_t fs_buf_size, char *label_buf, size_t label_buf_size);
+bootle_error_t disk_probe_fs_magic(const char *dev_path, char *fs_buf, size_t fs_buf_size, char *label_buf, size_t label_buf_size);
 
 /**
  * @brief Forensically unlock a LUKS1/LUKS2 encrypted target partition strictly READ-ONLY.
@@ -87,23 +87,23 @@ booto_error_t disk_probe_fs_magic(const char *dev_path, char *fs_buf, size_t fs_
  * @param dev_path Path to encrypted block device (e.g. /dev/nvme0n1p3).
  * @param mapper_name Mapper target name, must match [A-Za-z0-9_-]{1,63}.
  * @param passphrase Decryption passphrase (exact bytes, no trailing newline added).
- * @return BOOTO_OK on success, BOOTO_ERR_INVALID_ARG on bad mapper name,
- *         BOOTO_ERR_PERMISSION_DENIED on bad passphrase or non-root, BOOTO_ERR_IO on other failure.
+ * @return BOOTLE_OK on success, BOOTLE_ERR_INVALID_ARG on bad mapper name,
+ *         BOOTLE_ERR_PERMISSION_DENIED on bad passphrase or non-root, BOOTLE_ERR_IO on other failure.
  */
-booto_error_t disk_luks_open_ro(const char *dev_path, const char *mapper_name, const char *passphrase);
+bootle_error_t disk_luks_open_ro(const char *dev_path, const char *mapper_name, const char *passphrase);
 
 /**
  * @brief Safely close a decrypted LUKS mapper device (`cryptsetup close`, no shell).
  * @param mapper_name Mapper target name to close, must match [A-Za-z0-9_-]{1,63}.
- * @return BOOTO_OK on success, BOOTO_ERR_INVALID_ARG, BOOTO_ERR_PERMISSION_DENIED if not root, BOOTO_ERR_IO on failure.
+ * @return BOOTLE_OK on success, BOOTLE_ERR_INVALID_ARG, BOOTLE_ERR_PERMISSION_DENIED if not root, BOOTLE_ERR_IO on failure.
  */
-booto_error_t disk_luks_close(const char *mapper_name);
+bootle_error_t disk_luks_close(const char *mapper_name);
 
 /**
  * @brief Set a block device read-only at the kernel level (`ioctl(BLKROSET)`), opened O_RDONLY.
- * @return BOOTO_OK, BOOTO_ERR_INVALID_ARG for NULL, BOOTO_ERR_IO if it cannot be opened or is not a block device.
+ * @return BOOTLE_OK, BOOTLE_ERR_INVALID_ARG for NULL, BOOTLE_ERR_IO if it cannot be opened or is not a block device.
  */
-booto_error_t disk_set_block_ro(const char *dev);
+bootle_error_t disk_set_block_ro(const char *dev);
 
 /**
  * @brief Parse whitespace-separated device paths from an LVM report (`vgs -o pv_name`, `lvs -o lv_path`)
@@ -130,10 +130,10 @@ bool disk_is_md_device(const char *dev);
 
 /**
  * @brief Read the array UUID from `mdadm --examine --export` output (the MD_UUID= line).
- * @return BOOTO_OK, BOOTO_ERR_CORRUPT_DATA if absent or not 4 groups of 8 lowercase hex digits,
- *         BOOTO_ERR_INVALID_ARG if size < MDADM_UUID_LEN + 1.
+ * @return BOOTLE_OK, BOOTLE_ERR_CORRUPT_DATA if absent or not 4 groups of 8 lowercase hex digits,
+ *         BOOTLE_ERR_INVALID_ARG if size < MDADM_UUID_LEN + 1.
  */
-booto_error_t disk_mdadm_parse_uuid(const char *out, char *uuid, size_t size);
+bootle_error_t disk_mdadm_parse_uuid(const char *out, char *uuid, size_t size);
 
 /**
  * @brief Assemble the Linux software RAID array that member_dev belongs to, read-only. Every member
@@ -141,18 +141,18 @@ booto_error_t disk_mdadm_parse_uuid(const char *out, char *uuid, size_t size);
  *        --no-degraded`: no superblock writes, no resync); assembly is refused if any cannot be
  *        locked. The resulting /dev/mdN is locked with BLKROSET too.
  * @param md_path Receives the md device path; at least 128 bytes.
- * @return BOOTO_OK, BOOTO_ERR_PERMISSION_DENIED (not root), BOOTO_ERR_NOT_FOUND (no md superblock),
- *         BOOTO_ERR_IO (a lock or the assembly failed, e.g. a member is missing).
+ * @return BOOTLE_OK, BOOTLE_ERR_PERMISSION_DENIED (not root), BOOTLE_ERR_NOT_FOUND (no md superblock),
+ *         BOOTLE_ERR_IO (a lock or the assembly failed, e.g. a member is missing).
  */
-booto_error_t disk_mdadm_assemble_ro(const char *member_dev, char *md_path, size_t md_path_size);
+bootle_error_t disk_mdadm_assemble_ro(const char *member_dev, char *md_path, size_t md_path_size);
 
 /**
  * @brief Run argv[0] via fork+execvp (no shell). If stdin_data != NULL, its exact stdin_len bytes are
  *        written to the child's stdin, then closed. Child stdout/stderr go to /dev/null.
  * @param exit_status Optional; receives the child exit code, or -1 if killed by signal / fork failed.
- * @return BOOTO_OK on exit 0, BOOTO_ERR_NOT_FOUND if exec failed (exit 127), otherwise BOOTO_ERR_GENERIC.
+ * @return BOOTLE_OK on exit 0, BOOTLE_ERR_NOT_FOUND if exec failed (exit 127), otherwise BOOTLE_ERR_GENERIC.
  */
-booto_error_t disk_exec_argv(const char *const argv[], const char *stdin_data, size_t stdin_len, int *exit_status);
+bootle_error_t disk_exec_argv(const char *const argv[], const char *stdin_data, size_t stdin_len, int *exit_status);
 
 /**
  * @brief Run argv[0] via fork+execvp (no shell), feeding stdin_data (may be NULL) to its stdin while
@@ -161,32 +161,32 @@ booto_error_t disk_exec_argv(const char *const argv[], const char *stdin_data, s
  *        no_new_privs, and uid/gid nobody when run as root.
  * @param out Receives a malloc'd buffer with the child's stdout (caller frees); NULL on error.
  * @param max_out Output cap; exceeding it kills the child (decompression-bomb guard).
- * @return BOOTO_OK on exit 0, BOOTO_ERR_NOT_FOUND if exec failed (exit 127), BOOTO_ERR_CORRUPT_DATA on
- *         non-zero exit, signal death or output above max_out, BOOTO_ERR_IO/OUT_OF_MEMORY/GENERIC otherwise.
+ * @return BOOTLE_OK on exit 0, BOOTLE_ERR_NOT_FOUND if exec failed (exit 127), BOOTLE_ERR_CORRUPT_DATA on
+ *         non-zero exit, signal death or output above max_out, BOOTLE_ERR_IO/OUT_OF_MEMORY/GENERIC otherwise.
  */
-booto_error_t disk_exec_capture(const char *const argv[], const uint8_t *stdin_data, size_t stdin_len,
+bootle_error_t disk_exec_capture(const char *const argv[], const uint8_t *stdin_data, size_t stdin_len,
                                 uint8_t **out, size_t *out_len, size_t max_out);
 
 /**
  * @brief Create directory with mode 0700 if missing; if it exists it must be a real directory
  *        (not a symlink) owned by geteuid() without group/other write bits.
- * @return BOOTO_OK, BOOTO_ERR_PERMISSION_DENIED if unsafe, BOOTO_ERR_IO on other failure.
+ * @return BOOTLE_OK, BOOTLE_ERR_PERMISSION_DENIED if unsafe, BOOTLE_ERR_IO on other failure.
  */
-booto_error_t disk_ensure_private_dir(const char *path);
+bootle_error_t disk_ensure_private_dir(const char *path);
 
 /**
- * @brief disk_ensure_private_dir(), then mode 0755: report folders on the Booto stick stay readable
+ * @brief disk_ensure_private_dir(), then mode 0755: report folders on the Bootle stick stay readable
  *        by any user of a host it is plugged into; a passphrase, not the mode, guards an encrypted one.
  */
-booto_error_t disk_ensure_report_dir(const char *path);
+bootle_error_t disk_ensure_report_dir(const char *path);
 
 /**
  * @brief Resolves rel inside the mounted target root as the target's own kernel would: ".." and absolute
  *        symlinks stay in root instead of reaching the live system. Writes the real path to out.
  * @param type S_IFREG or S_IFDIR the result must be (a FIFO or device is refused), or 0 for any.
- * @return BOOTO_OK; BOOTO_ERR_NOT_FOUND when absent; BOOTO_ERR_CORRUPT_DATA for the wrong type; out is "" on error.
+ * @return BOOTLE_OK; BOOTLE_ERR_NOT_FOUND when absent; BOOTLE_ERR_CORRUPT_DATA for the wrong type; out is "" on error.
  */
-booto_error_t disk_resolve_in_root(const char *root, const char *rel, unsigned int type, char *out, size_t n);
+bootle_error_t disk_resolve_in_root(const char *root, const char *rel, unsigned int type, char *out, size_t n);
 
 /**
  * @brief Helper to format bytes into human-readable string (KB, MB, GB, TB).
@@ -198,19 +198,19 @@ const char *disk_format_size(uint64_t bytes, char *buf, size_t buf_size);
 /**
  * @brief Pure parser: find EFI System Partitions in a GPT (validated incl. CRC32s) or classic MBR.
  * @param buf Disk bytes from LBA 0. @param sector_size Logical sector size.
- * @return BOOTO_OK (*n may be 0 if no table), BOOTO_ERR_CORRUPT_DATA on bad GPT / protective MBR without GPT.
+ * @return BOOTLE_OK (*n may be 0 if no table), BOOTLE_ERR_CORRUPT_DATA on bad GPT / protective MBR without GPT.
  */
-booto_error_t disk_parse_esp_partitions(const uint8_t *buf, size_t len, uint32_t sector_size,
+bootle_error_t disk_parse_esp_partitions(const uint8_t *buf, size_t len, uint32_t sector_size,
                                         uint32_t *part_numbers, int max, int *n);
 
 /** @brief Read disk_path read-only (block device or image) and return ESP partition numbers. */
-booto_error_t disk_find_esp_partitions(const char *disk_path, uint32_t *part_numbers, int max, int *n);
+bootle_error_t disk_find_esp_partitions(const char *disk_path, uint32_t *part_numbers, int max, int *n);
 
-/** @brief "/dev/nvme0n1p2" (or a dm-crypt mapping on it) -> "/dev/nvme0n1" via sysfs. BOOTO_ERR_NOT_FOUND if a whole disk. */
-booto_error_t disk_partition_parent(const char *part_dev, char *parent, size_t parent_size);
+/** @brief "/dev/nvme0n1p2" (or a dm-crypt mapping on it) -> "/dev/nvme0n1" via sysfs. BOOTLE_ERR_NOT_FOUND if a whole disk. */
+bootle_error_t disk_partition_parent(const char *part_dev, char *parent, size_t parent_size);
 
-/** @brief "/dev/nvme0n1" + 1 -> "/dev/nvme0n1p1" via sysfs. BOOTO_ERR_NOT_FOUND if absent. */
-booto_error_t disk_partition_by_number(const char *disk_dev, uint32_t number, char *out, size_t out_size);
+/** @brief "/dev/nvme0n1" + 1 -> "/dev/nvme0n1p1" via sysfs. BOOTLE_ERR_NOT_FOUND if absent. */
+bootle_error_t disk_partition_by_number(const char *disk_dev, uint32_t number, char *out, size_t out_size);
 
 /**
  * @brief Check if the current process has effective root / CAP_SYS_ADMIN privileges.
@@ -221,4 +221,4 @@ bool disk_is_running_as_root(void);
 }
 #endif
 
-#endif /* BOOTO_DISK_MOUNT_H */
+#endif /* BOOTLE_DISK_MOUNT_H */

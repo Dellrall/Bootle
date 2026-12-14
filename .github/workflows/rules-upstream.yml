@@ -2,7 +2,7 @@ name: Upstream Rules Check
 
 # Weekly: refresh the vendored Microsoft dbx list and, when it changed, open a PR with the
 # regenerated rules. The PR is unsigned: the maintainer re-signs it (scripts/update_rules.sh with
-# BOOTO_RULES_SIGNING_KEY) before merging, since booto refuses rules whose .sig does not match.
+# BOOTLE_RULES_SIGNING_KEY) before merging, since bootle refuses rules whose .sig does not match.
 on:
   schedule:
     - cron: '0 3 * * 1' # Mondays 03:00 UTC
@@ -41,6 +41,6 @@ jobs:
           if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
             gh pr create --head "$branch" --title "chore(rules): update dbx list from microsoft/secureboot_objects" --body \
               "Microsoft's dbx list changed upstream. The rules are regenerated but **not signed**: before merging, run
-          \`BOOTO_RULES_SIGNING_KEY=<key.pem> scripts/update_rules.sh rules\`, commit the \`.sig\` files and push to this branch.
+          \`BOOTLE_RULES_SIGNING_KEY=<key.pem> scripts/update_rules.sh rules\`, commit the \`.sig\` files and push to this branch.
           Pushing also runs CI, which a bot-opened PR does not trigger."
           fi

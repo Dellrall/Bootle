@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Dark GTK theme and DejaVu fonts, matching booto-gui. -->
+<!-- Dark GTK theme and DejaVu fonts, matching bootle-gui. -->
 <channel name="xsettings" version="1.0">
   <property name="Net" type="empty">
     <property name="ThemeName" type="string" value="Adwaita-dark"/>

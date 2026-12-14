@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""booto-gui: GTK 3 desktop front end for the booto scanner.
+"""bootle-gui: GTK 3 desktop front end for the bootle scanner.
 
-It never mounts or reads a suspect disk itself: drives come from `booto --list-drives`,
-scans run `booto -c ... -p <dir>`, and results are read from the case report booto writes.
-Logic lives in booto_gui_core (tested headless); this file is widgets only.
+It never mounts or reads a suspect disk itself: drives come from `bootle --list-drives`,
+scans run `bootle -c ... -p <dir>`, and results are read from the case report bootle writes.
+Logic lives in bootle_gui_core (tested headless); this file is widgets only.
 """
 
 import argparse
@@ -25,10 +25,10 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango  # noqa: E402
 
 GUI_DIR = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, GUI_DIR)
-import booto_gui_core as core  # noqa: E402
+import bootle_gui_core as core  # noqa: E402
 
 LOGO_PATHS = (os.path.join(os.path.dirname(GUI_DIR), "assets", "plymouth", "logo.png"),
-              "/usr/share/plymouth/themes/booto/logo.png", "/usr/local/share/booto/logo.png")
+              "/usr/share/plymouth/themes/bootle/logo.png", "/usr/local/share/bootle/logo.png")
 SEV_COLOURS = {"CRITICAL": "#f85149", "HIGH": "#f85149", "MEDIUM": "#d29922", "LOW": "#58a6ff", "INFO": "#8b949e"}
 STATUS_COLOURS = {"OK": "#2ea043", "pass": "#2ea043", "ERROR": "#f85149", "fail": "#f85149",
                   "SKIPPED": "#d29922", "NOT_RUN": "#d29922", "unknown": "#d29922"}
@@ -49,9 +49,9 @@ TOOLS = (
 )
 
 HELP_PAGES = (
-    ("Steps", "<b>1. Pick drive.</b> Booto lists the disks it found and preselects the installed system "
+    ("Steps", "<b>1. Pick drive.</b> Bootle lists the disks it found and preselects the installed system "
               "(marked <i>Recommended</i>). Encrypted drives need <b>Unlock Read-Only</b> first.\n\n"
-              "<b>2. Scan.</b> Booto mounts the drive read-only and runs seven checks: boot sectors, UEFI boot "
+              "<b>2. Scan.</b> Bootle mounts the drive read-only and runs seven checks: boot sectors, UEFI boot "
               "files, kernel modules, initramfs, startup hooks and accounts, package files and the Windows boot "
               "chain. Nothing on the drive is changed; the fingerprint pill proves the first 1 MiB is unchanged.\n\n"
               "<b>3. Findings.</b> Filter by severity or search. Select a finding to see what it means and "
@@ -59,15 +59,15 @@ HELP_PAGES = (
               "<b>4. Save report.</b> Export the sealed JSON, Markdown and HTML report to USB storage "
               "or a folder you choose.\n\n"
               "<b>USB storage (F4).</b> The pill at the top shows where reports are kept. <i>USB Storage</i>: "
-              "on the Booto stick's BOOTO_DATA partition. <i>Unlock Storage</i>: that partition is encrypted; "
+              "on the Bootle stick's BOOTLE_DATA partition. <i>Unlock Storage</i>: that partition is encrypted; "
               "click to enter its passphrase. <i>RAM Only</i>: reports are lost at shutdown unless you export "
               "them; click to create USB storage when the stick has room.\n\n"
-              "<b>Inspect Captured Binary.</b> When a scan flags a file, Booto keeps its first 256 KiB. The button "
+              "<b>Inspect Captured Binary.</b> When a scan flags a file, Bootle keeps its first 256 KiB. The button "
               "under the finding opens it in the Binary Inspector: hashes, signer, sections, an entropy map, imports, "
-              "hex, disassembly and strings. The search button in the header (or <tt>booto-gui --inspect FILE</tt>) "
+              "hex, disassembly and strings. The search button in the header (or <tt>bootle-gui --inspect FILE</tt>) "
               "opens any local file or disk image the same way.\n\n"
               "<b>Hex viewer.</b> <i>Go to offset</i> takes decimal or <tt>0x</tt> hex and pages a large file 256 KiB "
-              "at a time through <tt>booto --inspect-file --inspect-offset</tt>. <i>Find</i> searches hex bytes "
+              "at a time through <tt>bootle --inspect-file --inspect-offset</tt>. <i>Find</i> searches hex bytes "
               "(<tt>55 aa</tt>) or ASCII text. The bar below the hex shows the byte under the cursor as u8, i8, "
               "u16/u32/u64 little-endian and ASCII. Double-click a section or a string to jump to it in Hex. "
               "<b>Disasm</b> decodes the captured bytes in memory with Capstone; nothing is run."),
@@ -76,7 +76,7 @@ HELP_PAGES = (
                  "setups (DKMS drivers, custom boot loaders) also cause these; check them with the owner.\n\n"
                  "<b><span foreground='#f85149'>THREATS DETECTED</span></b>: at least one HIGH or CRITICAL "
                  "finding, the kind of thing a rootkit or bootkit does.\n\n"
-                 "<b><span foreground='#58a6ff'>INCOMPLETE</span></b>: a check failed or could not run, so Booto "
+                 "<b><span foreground='#58a6ff'>INCOMPLETE</span></b>: a check failed or could not run, so Bootle "
                  "will not call the system clean. The Expert view shows which one and why."),
     ("Expert", "<b>Engines</b> and <b>Firmware</b>: the status of each of the seven checks and of the host "
                "firmware checks.\n\n"
@@ -93,15 +93,15 @@ HELP_PAGES = (
                "changes. <b>View Timeline</b> runs Sleuth Kit <tt>mactime</tt> on a bodyfile, with search, a MACB "
                "filter and Save CSV. <b>Disk Health (SMART)</b> reads the selected drive's health with "
                "<tt>smartctl -i -H -A</tt> (or <tt>nvme smart-log</tt>): read-only, no self-tests, no settings.\n\n"
-               "<b>Live Log</b>: booto's output while a scan or tool runs."),
+               "<b>Live Log</b>: bootle's output while a scan or tool runs."),
     ("Shortcuts", "<tt>F5</tt>        Scan\n<tt>F6</tt>        Export report\n<tt>F4</tt>        USB storage\n"
                   "<tt>Ctrl+F</tt>    Search findings\n"
                   "<tt>Ctrl+E</tt>    Toggle Expert view\n<tt>F1</tt>        Help\n<tt>Ctrl+Q</tt>    Quit"),
     ("Why offline?", "A rootkit runs with the same power as the system it hides in, so a program running "
                      "inside an infected system can be lied to: files, processes, network traffic and GPU use "
-                     "can all be hidden. Booto runs from its own USB stick instead and reads the installed "
+                     "can all be hidden. Bootle runs from its own USB stick instead and reads the installed "
                      "system as plain data while it is switched off, so nothing on it gets a chance to hide.\n\n"
-                     "That is also why Booto does not watch live internet or GPU usage: those numbers come "
+                     "That is also why Bootle does not watch live internet or GPU usage: those numbers come "
                      "from the system being checked, and an infected system can fake them."),
 )
 
@@ -342,8 +342,8 @@ class HealthMapPanel(Gtk.Box):
         full = self.kind == "disk" and self.opt.get_active() == 1
         mib = (64, 256, 512)[max(self.opt.get_active(), 0)] if self.kind == "ram" else 64
         try:
-            args = core.build_disk_map_args(self.win.booto, self.dev, cells, full) if self.kind == "disk" else \
-                core.build_ram_map_args(self.win.booto, mib, cells)
+            args = core.build_disk_map_args(self.win.bootle, self.dev, cells, full) if self.kind == "disk" else \
+                core.build_ram_map_args(self.win.bootle, mib, cells)
         except ValueError as e:
             self.status.set_text(str(e))
             return
@@ -358,14 +358,14 @@ class HealthMapPanel(Gtk.Box):
                 return core.parse_health_map_json(json.dumps(d))
         else:
             def work():
-                return self.run_booto(args)
+                return self.run_bootle(args)
         in_thread(work, self.on_done)
 
-    def run_booto(self, args):
-        """booto reads the device itself; the GUI only reads its capped JSON output (cancel kills it)."""
+    def run_bootle(self, args):
+        """bootle reads the device itself; the GUI only reads its capped JSON output (cancel kills it)."""
         with tempfile.TemporaryFile() as err:
             self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
-                                         cwd=self.win._booto_cwd)
+                                         cwd=self.win._bootle_cwd)
             out = self.proc.stdout.read(core.HEALTH_MAP_MAX_BYTES + 1)
             if len(out) > core.HEALTH_MAP_MAX_BYTES:
                 self.proc.kill()
@@ -373,10 +373,10 @@ class HealthMapPanel(Gtk.Box):
             self.proc.stdout.close()
             self.proc = None
             if self.cancelled:
-                raise core.BootoDataError("Cancelled.")
+                raise core.BootleDataError("Cancelled.")
             if rc != 0 and not out.strip():
                 err.seek(0)
-                raise core.BootoDataError("booto exited with status %d\n%s" % (
+                raise core.BootleDataError("bootle exited with status %d\n%s" % (
                     rc, err.read(2048).decode("utf-8", errors="replace").strip()))
         return core.parse_health_map_json(out)
 
@@ -403,12 +403,12 @@ class HealthMapPanel(Gtk.Box):
                                         core.format_health_map_report(self.data))
 
 
-class BootoWindow(Gtk.ApplicationWindow):
+class BootleWindow(Gtk.ApplicationWindow):
     def __init__(self, app, opts):
-        super().__init__(application=app, title="Booto")
+        super().__init__(application=app, title="Bootle")
         self.opts = opts
-        self.booto = opts.booto_bin
-        self._booto_cwd = core.booto_cwd(self.booto)
+        self.bootle = opts.bootle_bin
+        self._bootle_cwd = core.bootle_cwd(self.bootle)
         self.mock = opts.mock_drives
         self.drives = []
         self.scan_dir = opts.scan_dir
@@ -471,7 +471,7 @@ class BootoWindow(Gtk.ApplicationWindow):
     # ---------- header ----------
     def build_header(self):
         hb = Gtk.HeaderBar(show_close_button=True)
-        hb.set_title("Booto")
+        hb.set_title("Bootle")
         hb.set_subtitle("Offline rootkit & bootkit scanner" + ("  (demo: mock drives)" if self.mock else ""))
         self.header = hb
         logo = self.load_logo()
@@ -519,15 +519,15 @@ class BootoWindow(Gtk.ApplicationWindow):
         return None
 
     def read_version(self):
-        out = subprocess.run([self.booto, "-v"], capture_output=True, text=True, errors="replace",
-                             timeout=10, cwd=self._booto_cwd)
+        out = subprocess.run([self.bootle, "-v"], capture_output=True, text=True, errors="replace",
+                             timeout=10, cwd=self._bootle_cwd)
         return core.parse_version(out.stdout + out.stderr)
 
     def on_version(self, version):
         if isinstance(version, str) and version:
-            self.header.set_title("Booto " + version)
+            self.header.set_title("Bootle " + version)
         elif isinstance(version, Exception):
-            self.banner_text.set_text("booto was not found at %s. Start booto-gui with --booto-bin <path>." % self.booto)
+            self.banner_text.set_text("bootle was not found at %s. Start bootle-gui with --bootle-bin <path>." % self.bootle)
 
     # ---------- banner ----------
     def build_banner(self):
@@ -579,18 +579,18 @@ class BootoWindow(Gtk.ApplicationWindow):
         self.drive_list.set_placeholder(label("Looking for drives...", css="muted", wrap=True))
 
         def work():
-            out = subprocess.run(core.build_list_drives_args(self.booto, self.mock), capture_output=True,
-                                 timeout=60, cwd=self._booto_cwd)
+            out = subprocess.run(core.build_list_drives_args(self.bootle, self.mock), capture_output=True,
+                                 timeout=60, cwd=self._bootle_cwd)
             try:
                 return core.parse_drives(out.stdout)
-            except core.BootoDataError:
-                raise core.BootoDataError("this booto build cannot list drives (--list-drives); "
+            except core.BootleDataError:
+                raise core.BootleDataError("this bootle build cannot list drives (--list-drives); "
                                           "use Scan Folder... or the TUI") from None
         in_thread(work, self.on_drives)
 
     def on_drives(self, res):
         if isinstance(res, Exception):
-            msg = res if isinstance(res, core.BootoDataError) else "could not run booto: %s" % res
+            msg = res if isinstance(res, core.BootleDataError) else "could not run bootle: %s" % res
             ph = label("No drives: %s" % msg, css="muted", wrap=True)
             ph.show()
             self.drive_list.set_placeholder(ph)
@@ -619,7 +619,7 @@ class BootoWindow(Gtk.ApplicationWindow):
         if d["is_encrypted"]:
             top.pack_start(label("Locked", css="pill badge-encrypted"), False, False, 0)
         if d["is_boot_media"]:
-            top.pack_start(label("Booto USB", css="pill pill-unavailable"), False, False, 0)
+            top.pack_start(label("Bootle USB", css="pill pill-unavailable"), False, False, 0)
         top.pack_end(label(d["size"], css="muted"), False, False, 0)
         box.pack_start(top, False, False, 0)
         extra = "  ".join(x for x in (d["label"] and '"%s"' % d["label"], d["fs_type"],
@@ -668,7 +668,7 @@ class BootoWindow(Gtk.ApplicationWindow):
         if not d:
             return
         if self.mock:
-            self.message("Demo mode", "In mock-drive mode nothing is unlocked. On a real machine Booto would set "
+            self.message("Demo mode", "In mock-drive mode nothing is unlocked. On a real machine Bootle would set "
                          "%s read-only and open it with cryptsetup --readonly." % d["dev"])
             return
         secret = self.ask_passphrase("Unlock %s read-only" % d["dev"],
@@ -717,10 +717,10 @@ class BootoWindow(Gtk.ApplicationWindow):
         dlg.destroy()
         return secret if ok else ""
 
-    # ---------- USB report storage (BOOTO_DATA) ----------
+    # ---------- USB report storage (BOOTLE_DATA) ----------
     def run_storage(self, action, secret=None, auto=False):
-        """booto --storage-<action> off the GTK thread; the passphrase goes on stdin only."""
-        args = core.build_storage_args(self.booto, action)
+        """bootle --storage-<action> off the GTK thread; the passphrase goes on stdin only."""
+        args = core.build_storage_args(self.bootle, action)
         try:
             data = core.storage_passphrase_stdin(secret) if secret else b""
         except ValueError as e:
@@ -728,10 +728,10 @@ class BootoWindow(Gtk.ApplicationWindow):
             return
 
         def work():
-            r = subprocess.run(args, input=data, capture_output=True, timeout=120, cwd=self._booto_cwd)
+            r = subprocess.run(args, input=data, capture_output=True, timeout=120, cwd=self._bootle_cwd)
             if r.returncode != 0:
                 err = r.stderr.decode(errors="replace").strip()[-600:]
-                raise core.BootoDataError(err or "booto exited with status %d" % r.returncode)
+                raise core.BootleDataError(err or "bootle exited with status %d" % r.returncode)
             return core.parse_storage_status(r.stdout)
         self.storage_btn.set_sensitive(False)
 
@@ -758,9 +758,9 @@ class BootoWindow(Gtk.ApplicationWindow):
         """Re-read the USB storage state (TUI or a terminal may have locked or unlocked it since the last look)."""
         if self.mock:
             return
-        st = core.fetch_storage_status(self.booto, self._booto_cwd)
-        if st is not None and core.should_auto_unlock(st):  # plain BOOTO_DATA mounts without asking, as at start-up
-            st = core.fetch_storage_status(self.booto, self._booto_cwd, action="unlock") or st
+        st = core.fetch_storage_status(self.bootle, self._bootle_cwd)
+        if st is not None and core.should_auto_unlock(st):  # plain BOOTLE_DATA mounts without asking, as at start-up
+            st = core.fetch_storage_status(self.bootle, self._bootle_cwd, action="unlock") or st
         if st is not None:
             self.set_storage(st)
 
@@ -769,16 +769,16 @@ class BootoWindow(Gtk.ApplicationWindow):
 
     def on_storage(self):
         if self.mock:
-            self.message("Demo mode", "With mock drives Booto leaves USB storage alone. On the live USB this button "
-                         "unlocks the BOOTO_DATA partition where reports are kept.")
+            self.message("Demo mode", "With mock drives Bootle leaves USB storage alone. On the live USB this button "
+                         "unlocks the BOOTLE_DATA partition where reports are kept.")
             return
         st = self.storage
         if st["state"] == "locked":
             if not st["encrypted"]:
                 self.run_storage("unlock")
                 return
-            secret = self.ask_passphrase("Unlock USB storage", "Enter the passphrase of the encrypted Booto report "
-                                         "storage on %s." % (st["dev"] or "the Booto USB"))
+            secret = self.ask_passphrase("Unlock USB storage", "Enter the passphrase of the encrypted Bootle report "
+                                         "storage on %s." % (st["dev"] or "the Bootle USB"))
             if secret:
                 self.run_storage("unlock", secret)
             return
@@ -787,7 +787,7 @@ class BootoWindow(Gtk.ApplicationWindow):
         area.set_spacing(8)
         area.set_border_width(16)
         if st["state"] == "unlocked":
-            area.add(label("Reports are kept on the Booto USB stick.", css="heading", wrap=True))
+            area.add(label("Reports are kept on the Bootle USB stick.", css="heading", wrap=True))
             grid = Gtk.Grid(column_spacing=12, row_spacing=4)
             for r, (k, v) in enumerate((("Partition", st["dev"]), ("Mounted at", st["mount_point"]),
                                         ("Reports folder", st["cases_dir"]))):
@@ -803,7 +803,7 @@ class BootoWindow(Gtk.ApplicationWindow):
             area.add(label("RAM only", css="heading"))
             area.add(label("Reports are lost at shutdown unless you export them to a folder.", wrap=True))
             if st["can_create"]:
-                area.add(label("This USB stick has free space for a BOOTO_DATA report partition. Create it in the "
+                area.add(label("This USB stick has free space for a BOOTLE_DATA report partition. Create it in the "
                                "terminal that opens, then press Refresh.", css="muted", wrap=True))
                 dlg.add_button("Create USB Storage", 3)
             dlg.add_button("Refresh", 4)
@@ -826,8 +826,8 @@ class BootoWindow(Gtk.ApplicationWindow):
         """Default folder for tool output: USB storage when unlocked, else RAM."""
         if self.storage_unlocked() and self.storage["cases_dir"]:
             return self.storage["cases_dir"]
-        os.makedirs("/tmp/booto-reports", exist_ok=True)
-        return "/tmp/booto-reports"
+        os.makedirs("/tmp/bootle-reports", exist_ok=True)
+        return "/tmp/bootle-reports"
 
     # ---------- step 2: scan ----------
     def build_scan(self):
@@ -866,9 +866,9 @@ class BootoWindow(Gtk.ApplicationWindow):
             self.message("Cannot start the scan", "A case ID may only use letters, digits, _ and - (up to 50).")
             return
         self.refresh_storage()
-        work_dir = tempfile.mkdtemp(prefix="booto-gui-")
+        work_dir = tempfile.mkdtemp(prefix="bootle-gui-")
         try:
-            args = core.build_scan_args(self.booto, work_dir, case_id,
+            args = core.build_scan_args(self.bootle, work_dir, case_id,
                                         target=None if self.scan_dir else d["dev"], scan_dir=self.scan_dir,
                                         quarantine=self.quarantine.get_active(),
                                         expert_firmware=self.expert_btn.get_active() and self.expert_fw.get_active(),
@@ -882,26 +882,26 @@ class BootoWindow(Gtk.ApplicationWindow):
             self.message("Cannot start the scan", str(e))
             return
         self.case_id, self.work_dir, self.inspect = case_id, work_dir, None
-        err = self.start_booto(args, self.on_scan_done)
+        err = self.start_bootle(args, self.on_scan_done)
         if err:
-            self.report = core.incomplete_report("could not start booto: %s" % err.strerror)
+            self.report = core.incomplete_report("could not start bootle: %s" % err.strerror)
             self.refresh_report_view()
             return
         self.report = None
         self.refresh_report_view()
         self.banner_title.set_text("SCANNING...")
-        self.banner_text.set_text("Booto is reading the drive read-only. This can take a few minutes.")
+        self.banner_text.set_text("Bootle is reading the drive read-only. This can take a few minutes.")
 
-    def start_booto(self, args, done):
-        """One booto process at a time, its output streamed into the Live Log; done(rc) runs on the GTK thread.
-        Returns the OSError when booto could not start."""
+    def start_bootle(self, args, done):
+        """One bootle process at a time, its output streamed into the Live Log; done(rc) runs on the GTK thread.
+        Returns the OSError when bootle could not start."""
         with self._log_lock:
             self._log_queue.clear()
         self.log_buf.set_text("$ %s\n" % " ".join(args))
         try:
             self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                          stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1,
-                                         cwd=self._booto_cwd)
+                                         cwd=self._bootle_cwd)
         except OSError as e:
             self.proc = None
             return e
@@ -922,7 +922,7 @@ class BootoWindow(Gtk.ApplicationWindow):
                 if need:
                     GLib.timeout_add(50, self._flush_log)
             rc = proc.wait()
-            GLib.idle_add(self._finish_booto, done, rc)
+            GLib.idle_add(self._finish_bootle, done, rc)
         threading.Thread(target=reader, daemon=True).start()
         return None
 
@@ -945,7 +945,7 @@ class BootoWindow(Gtk.ApplicationWindow):
             self.progress_label.set_text(core.progress_text(step, total, engine))
         return False
 
-    def _finish_booto(self, done, rc):
+    def _finish_bootle(self, done, rc):
         self._flush_log()
         return done(rc)
 
@@ -958,15 +958,15 @@ class BootoWindow(Gtk.ApplicationWindow):
         else:
             try:
                 self.report = core.load_report(self.work_dir, self.case_id)
-            except core.BootoDataError as e:
-                self.report = core.incomplete_report("no report (booto exit %d: %s)" % (rc, e))
+            except core.BootleDataError as e:
+                self.report = core.incomplete_report("no report (bootle exit %d: %s)" % (rc, e))
             if self.report.get("inspect_file"):
                 try:
                     self.inspect = core.load_inspect(self.work_dir, self.report["inspect_file"])
-                except core.BootoDataError as e:
-                    self.append_log("[booto-gui] captured binary unreadable: %s\n" % e)
+                except core.BootleDataError as e:
+                    self.append_log("[bootle-gui] captured binary unreadable: %s\n" % e)
         self.progress_label.set_text("Finished: %s" % core.verdict_display(self.report)[1])
-        self.append_log("\n[booto-gui] booto exited with status %d\n" % rc)
+        self.append_log("\n[bootle-gui] bootle exited with status %d\n" % rc)
         self.refresh_report_view()
         self.update_target()
         return False
@@ -978,7 +978,7 @@ class BootoWindow(Gtk.ApplicationWindow):
         self.progress.set_fraction(1.0)
         state = "cancelled" if self.cancelled else "finished" if rc == 0 else "ended with status %d" % rc
         self.progress_label.set_text("%s %s" % (name, state))
-        self.append_log("\n[booto-gui] %s %s\n" % (name, state))
+        self.append_log("\n[bootle-gui] %s %s\n" % (name, state))
         self.update_target()
         return False
 
@@ -1035,7 +1035,7 @@ class BootoWindow(Gtk.ApplicationWindow):
         self.d_what = label(wrap=True, selectable=True)
         self.d_next = label(wrap=True, selectable=True)
         details.pack_start(self.d_title, False, False, 0)
-        details.pack_start(label("What Booto found", css="muted"), False, False, 0)
+        details.pack_start(label("What Bootle found", css="muted"), False, False, 0)
         details.pack_start(self.d_what, False, False, 0)
         details.pack_start(label("Suggested next step", css="muted"), False, False, 0)
         details.pack_start(self.d_next, False, False, 0)
@@ -1183,7 +1183,7 @@ class BootoWindow(Gtk.ApplicationWindow):
         path = os.path.join(self.work_dir, "case_%s.md" % self.case_id)
         try:
             text = core.read_capped(path, 4 * 1024 * 1024).decode("utf-8", errors="replace")
-        except core.BootoDataError as e:
+        except core.BootleDataError as e:
             self.message("Report unavailable", str(e))
             return
         dlg = Gtk.Dialog(title="case_%s.md" % self.case_id, transient_for=self, modal=True)
@@ -1266,9 +1266,9 @@ class BootoWindow(Gtk.ApplicationWindow):
             w.destroy()
         rows = core.evidence_rows(self.report)
         if not self.report:
-            self.ev_note.set_text("Run a scan to see what Booto read from the drive.")
+            self.ev_note.set_text("Run a scan to see what Bootle read from the drive.")
         elif not rows:
-            self.ev_note.set_text("This report has no evidence data (written by an older booto).")
+            self.ev_note.set_text("This report has no evidence data (written by an older bootle).")
         else:
             self.ev_note.set_text("What this scan read, and proof the drive was left unchanged.")
         for r, (key, value, tone) in enumerate(rows):
@@ -1327,7 +1327,7 @@ class BootoWindow(Gtk.ApplicationWindow):
 
         box.pack_start(Gtk.Separator(), False, False, 4)
         box.pack_start(label("Forensic tools", css="heading"), False, False, 0)
-        box.pack_start(label("Each tool runs booto -c on the drive or folder picked in step 1, which also runs a "
+        box.pack_start(label("Each tool runs bootle -c on the drive or folder picked in step 1, which also runs a "
                              "full read-only scan; follow it in Live Log. Output goes only where you choose, never "
                              "onto the drive being examined.", css="muted", wrap=True), False, False, 0)
         tools = Gtk.Grid(column_spacing=6, row_spacing=6, column_homogeneous=True)
@@ -1348,7 +1348,7 @@ class BootoWindow(Gtk.ApplicationWindow):
                 btns.append(self.health_btn)
                 b = Gtk.Button(label="Hardware Health Map...")
                 b.set_tooltip_text("Block health map of the selected drive's surface and of free RAM "
-                                   "(booto --disk-map / --ram-map, read-only)")
+                                   "(bootle --disk-map / --ram-map, read-only)")
                 b.connect("clicked", lambda *_: self.on_health_map())
                 self.tool_btns.append(b)
                 btns.append(b)
@@ -1393,25 +1393,25 @@ class BootoWindow(Gtk.ApplicationWindow):
         if not path:
             return
         try:
-            args = builder(self.booto, target, path) if needs_dev else \
-                builder(self.booto, path, target=target, scan_dir=None if target else self.scan_dir)
+            args = builder(self.bootle, target, path) if needs_dev else \
+                builder(self.bootle, path, target=target, scan_dir=None if target else self.scan_dir)
         except ValueError as e:
             self.message(title, str(e))
             return
         if key == "acquire" and not self.confirm(
-                "Image %s?" % target, "Booto copies the whole drive, read-only, into %s. This needs as much free "
+                "Image %s?" % target, "Bootle copies the whole drive, read-only, into %s. This needs as much free "
                 "space as the drive is large and can take a long time. A full scan runs afterwards." % args[-1]):
             return
         done = (lambda rc: self.on_bodyfile_done(rc, title, args[-1])) if key == "bodyfile" else \
             (lambda rc: self.on_tool_done(rc, title))
-        err = self.start_booto(args, done)
+        err = self.start_bootle(args, done)
         if err:
-            self.message(title, "Could not start booto: %s" % err.strerror)
+            self.message(title, "Could not start bootle: %s" % err.strerror)
             return
         self.expert_nb.set_current_page(self.log_page)
 
     def on_bodyfile_done(self, rc, title, path):
-        """booto exits non-zero when the scan finds threats, so offer the timeline whenever a bodyfile was written."""
+        """bootle exits non-zero when the scan finds threats, so offer the timeline whenever a bodyfile was written."""
         self.on_tool_done(rc, title)
         try:
             written = not self.cancelled and os.path.getsize(path) > 0
@@ -1457,12 +1457,12 @@ class BootoWindow(Gtk.ApplicationWindow):
 
     # ---------- binary inspector ----------
     def on_inspect_local(self, path=None):
-        """--inspect, the header button and Case & Tools: booto reads the file the user named, read-only."""
+        """--inspect, the header button and Case & Tools: bootle reads the file the user named, read-only."""
         path = path or self.pick_path("Choose a file or disk image to inspect")
         if not path:
             return
         try:
-            args = core.build_inspect_file_args(self.booto, path)
+            args = core.build_inspect_file_args(self.bootle, path)
         except ValueError as e:
             self.message("Cannot inspect file", str(e))
             return
@@ -1472,7 +1472,7 @@ class BootoWindow(Gtk.ApplicationWindow):
                 self.message("Cannot inspect file", str(res))
             else:
                 self.show_inspector(res, os.path.abspath(path))
-        in_thread(lambda: run_inspect(self.booto, args), done)
+        in_thread(lambda: run_inspect(self.bootle, args), done)
 
     def show_inspector(self, ins, local_path=None):
         Inspector(self, ins, local_path).run()
@@ -1581,7 +1581,7 @@ class BootoWindow(Gtk.ApplicationWindow):
                 if rc != 0 and not truncated and not rows:
                     err.seek(0)
                     msg = err.read(4096).decode(errors="replace").strip()[-600:]
-                    raise core.BootoDataError(msg or "mactime exited with status %d" % rc)
+                    raise core.BootleDataError(msg or "mactime exited with status %d" % rc)
             return rows, truncated
 
         def done(res):
@@ -1680,7 +1680,7 @@ class BootoWindow(Gtk.ApplicationWindow):
             err = core.disk_health_error(args, r.returncode, summary)
             if err:
                 tail = (text + r.stderr[:4096].decode(errors="replace")).strip()[-600:]
-                raise core.BootoDataError(err + ("\n\n" + tail if tail else ""))
+                raise core.BootleDataError(err + ("\n\n" + tail if tail else ""))
             return text, summary, r.returncode
 
         def done(res):
@@ -1826,7 +1826,7 @@ class BootoWindow(Gtk.ApplicationWindow):
             self.fp_pill.set_text(pill)
             self.fp_pill.show()
         else:
-            self.banner_counts.set_text("Booto never writes to the drive it scans.")
+            self.banner_counts.set_text("Bootle never writes to the drive it scans.")
             self.fp_pill.hide()
 
         findings = (self.report or {}).get("findings", [])
@@ -1851,7 +1851,7 @@ class BootoWindow(Gtk.ApplicationWindow):
         self.fw_store.clear()
         fw = (self.report or {}).get("firmware")
         if fw:
-            self.fw_label.set_text("Host firmware (the machine running Booto, %s boot)" %
+            self.fw_label.set_text("Host firmware (the machine running Bootle, %s boot)" %
                                    ("UEFI" if fw["uefi_boot"] else "legacy BIOS"))
             for c in fw["checks"]:
                 self.fw_store.append([c["name"], c["result"], STATUS_COLOURS.get(c["result"], "#8b949e"),
@@ -1861,18 +1861,18 @@ class BootoWindow(Gtk.ApplicationWindow):
         self.refresh_evidence()
         self.inspect_btn.set_visible(bool(self.inspect))
         if self.inspect:
-            self.inspect_btn.set_tooltip_text("The first flagged file Booto captured: %s" % self.inspect["path"])
+            self.inspect_btn.set_tooltip_text("The first flagged file Bootle captured: %s" % self.inspect["path"])
         self.refresh_export_buttons()
 
     # ---------- header actions ----------
     def on_tui(self):
-        argv = core.build_tui_args(self.booto, self.mock, expert=self.expert_btn.get_active())
+        argv = core.build_tui_args(self.bootle, self.mock, expert=self.expert_btn.get_active())
         if not argv or not spawn(argv):
             self.message("No terminal", "No terminal emulator is installed. Press Ctrl+Alt+F2 and run:\n\n"
-                         "    %s%s" % (self.booto, " -m" if self.mock else ""))
+                         "    %s%s" % (self.bootle, " -m" if self.mock else ""))
 
     def on_help(self):
-        dlg = Gtk.Dialog(title="Booto help", transient_for=self, modal=True)
+        dlg = Gtk.Dialog(title="Bootle help", transient_for=self, modal=True)
         dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
         dlg.set_default_size(620, 460)
         nb = Gtk.Notebook()
@@ -1889,7 +1889,7 @@ class BootoWindow(Gtk.ApplicationWindow):
         dlg.destroy()
 
     def on_power(self):
-        dlg = Gtk.Dialog(title="Exit Booto", transient_for=self, modal=True)
+        dlg = Gtk.Dialog(title="Exit Bootle", transient_for=self, modal=True)
         area = dlg.get_content_area()
         area.set_spacing(8)
         area.set_border_width(16)
@@ -1939,10 +1939,10 @@ class BootoWindow(Gtk.ApplicationWindow):
                 spawn(argv)
 
     def lock_storage_now(self):
-        """Lock BOOTO_DATA before leaving; waits, since a power-off right after must not race the unmount."""
+        """Lock BOOTLE_DATA before leaving; waits, since a power-off right after must not race the unmount."""
         try:
-            r = subprocess.run(core.build_storage_args(self.booto, "lock"), input=b"", capture_output=True,
-                               timeout=60, cwd=self._booto_cwd)
+            r = subprocess.run(core.build_storage_args(self.bootle, "lock"), input=b"", capture_output=True,
+                               timeout=60, cwd=self._bootle_cwd)
             err = r.stderr.decode(errors="replace").strip()[-600:] if r.returncode else ""
         except (OSError, subprocess.TimeoutExpired) as e:
             err = str(e)
@@ -1982,12 +1982,12 @@ class BootoWindow(Gtk.ApplicationWindow):
         return ok
 
 
-def run_inspect(booto, args):
-    """Run booto --inspect-file (off the GTK thread) and parse its JSON."""
-    r = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, cwd=core.booto_cwd(booto))
+def run_inspect(bootle, args):
+    """Run bootle --inspect-file (off the GTK thread) and parse its JSON."""
+    r = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, cwd=core.bootle_cwd(bootle))
     if r.returncode != 0:
         err = r.stderr.decode(errors="replace").strip()[-600:]
-        raise core.BootoDataError(err or "booto exited with status %d" % r.returncode)
+        raise core.BootleDataError(err or "bootle exited with status %d" % r.returncode)
     return core.parse_inspect(r.stdout)
 
 
@@ -1995,7 +1995,7 @@ class Inspector:
     """Binary Inspector: Map | Hex | Disasm | Strings over one 256 KiB sample, all decoded in memory.
 
     local_path is a file the user picked (--inspect, Inspect Local File). Only then do other pages load, through
-    `booto --inspect-file <local_path> --inspect-offset <n>`; it is never taken from ins["path"], so a sample a
+    `bootle --inspect-file <local_path> --inspect-offset <n>`; it is never taken from ins["path"], so a sample a
     scan captured never makes anything read the suspect disk again.
     """
     MAP, HEX, DISASM, STRINGS = range(4)
@@ -2044,9 +2044,9 @@ class Inspector:
         self.range_lab.set_text(text)
 
     def load_page(self, offset, then=None):
-        """Fetch the 256 KiB page at offset from booto; then() runs once it is shown."""
+        """Fetch the 256 KiB page at offset from bootle; then() runs once it is shown."""
         try:
-            args = core.build_inspect_file_args(self.win.booto, self.local_path, offset)
+            args = core.build_inspect_file_args(self.win.bootle, self.local_path, offset)
         except ValueError as e:
             self.win.message("Cannot load page", str(e))
             return
@@ -2061,7 +2061,7 @@ class Inspector:
             self.show_page()
             if then:
                 then()
-        in_thread(lambda: run_inspect(self.win.booto, args), done)
+        in_thread(lambda: run_inspect(self.win.bootle, args), done)
 
     def reach(self, abs_off, then):
         """then() once abs_off is in the shown page, loading its page first when it can."""
@@ -2070,7 +2070,7 @@ class Inspector:
         elif self.local_path and 0 <= abs_off < self.first["file_size"]:
             self.load_page(core.page_offset_for(abs_off), then)
         else:
-            self.win.message("Offset not captured", "0x%x is outside the %s Booto captured%s." % (
+            self.win.message("Offset not captured", "0x%x is outside the %s Bootle captured%s." % (
                 abs_off, core.human_size(len(self.ins["data"])),
                 "" if self.local_path else "; open the file with Inspect Local File to page through all of it"))
 
@@ -2460,10 +2460,10 @@ class Inspector:
 
 
 def parse_args(argv):
-    p = argparse.ArgumentParser(prog="booto-gui", description="GTK desktop front end for the booto scanner.")
-    p.add_argument("--booto-bin", default=core.default_booto_bin(GUI_DIR), help="booto binary to run")
+    p = argparse.ArgumentParser(prog="bootle-gui", description="GTK desktop front end for the bootle scanner.")
+    p.add_argument("--bootle-bin", default=core.default_bootle_bin(GUI_DIR), help="bootle binary to run")
     p.add_argument("-m", "--mock-drives", action="store_true", help="demo mode: mock drives, power actions disabled")
-    p.add_argument("--scan-dir", help="preselect a local folder to scan (booto -s)")
+    p.add_argument("--scan-dir", help="preselect a local folder to scan (bootle -s)")
     p.add_argument("--expert", action="store_true", help="start in the Expert view")
     p.add_argument("--report-dir", help="where Export saves reports (default /persistence/cases or ask)")
     p.add_argument("--inspect", metavar="FILE", help="open FILE (or a disk image) in the Binary Inspector at start")
@@ -2477,14 +2477,14 @@ def main(argv=None):
     if opts.inspect:
         opts.inspect = os.path.abspath(opts.inspect)
     css = Gtk.CssProvider()
-    css.load_from_path(os.path.join(GUI_DIR, "booto_gui.css"))
+    css.load_from_path(os.path.join(GUI_DIR, "bootle_gui.css"))
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css,
                                              Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     settings = Gtk.Settings.get_default()
     if settings:
         settings.set_property("gtk-application-prefer-dark-theme", True)
-    app = Gtk.Application(application_id="org.booto.Gui")
-    app.connect("activate", lambda a: BootoWindow(a, opts))
+    app = Gtk.Application(application_id="org.bootle.Gui")
+    app.connect("activate", lambda a: BootleWindow(a, opts))
     return app.run([sys.argv[0]])
 
 

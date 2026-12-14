@@ -81,8 +81,8 @@ void harness(void) {
     uint8_t *buf = malloc(ELF_LEN); /* contents are unconstrained */
     __CPROVER_assume(buf != NULL);
     elf_binary_info_t info;
-    booto_error_t err = elf_parse_buffer(buf, ELF_LEN, &info);
-    if (err == BOOTO_OK) {
+    bootle_error_t err = elf_parse_buffer(buf, ELF_LEN, &info);
+    if (err == BOOTLE_OK) {
         __CPROVER_assert(info.section_count >= 0 && info.section_count <= MAX_ELF_SECTIONS, "section count in range");
         __CPROVER_assert(info.symbol_count == 0 || info.symbols != NULL, "symbol count published only with its array");
         free(info.symbols);

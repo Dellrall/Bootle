@@ -94,13 +94,13 @@ int strcasecmp(const char *a, const char *b) {
 /* One arbitrary entry; the parser only reads entries[0..count). */
 static rules_dbx_set_t g_dbx;
 
-booto_error_t rules_get_dbx(const rules_dbx_set_t **out) {
+bootle_error_t rules_get_dbx(const rules_dbx_set_t **out) {
     g_dbx.count = 1;
     g_dbx.entries[0].threat[sizeof(g_dbx.entries[0].threat) - 1] = '\0';
     g_dbx.entries[0].severity[sizeof(g_dbx.entries[0].severity) - 1] = '\0';
     g_dbx.entries[0].sha256[64] = '\0';
     *out = &g_dbx;
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 int rules_severity_level(const char *severity) {
@@ -108,7 +108,7 @@ int rules_severity_level(const char *severity) {
     return 1;
 }
 
-const char *booto_severity_str(booto_severity_t severity) {
+const char *bootle_severity_str(bootle_severity_t severity) {
     (void)severity;
     return "LOW";
 }
@@ -120,8 +120,8 @@ void harness(void) {
     __CPROVER_assume(buf != NULL);
     size_t len = PE_LEN;
     pe_efi_info_t info;
-    booto_error_t err = uefi_parse_pe_buffer(buf, len, &info);
-    __CPROVER_assert(err != BOOTO_OK || info.authenticode_sha256[64] == '\0',
+    bootle_error_t err = uefi_parse_pe_buffer(buf, len, &info);
+    __CPROVER_assert(err != BOOTLE_OK || info.authenticode_sha256[64] == '\0',
                      "success leaves a terminated Authenticode hex digest");
     free(buf);
 }

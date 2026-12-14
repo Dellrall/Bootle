@@ -39,7 +39,7 @@ static void test_escaping(void) {
 static void test_mock_schema(void) {
     TEST_START("test_mock_schema");
     static disk_discovery_result_t res;
-    ASSERT_INT_EQ(disk_discover_partitions(&res, true), BOOTO_OK, "Mock discovery succeeds");
+    ASSERT_INT_EQ(disk_discover_partitions(&res, true), BOOTLE_OK, "Mock discovery succeeds");
     ASSERT_TRUE(res.count > 0, "Mock drives are listed");
     const char *j = to_json(&res);
     ASSERT_TRUE(strncmp(j, "{\"drives\":[\n{", 13) == 0 && strcmp(j + strlen(j) - 4, "\n]}\n") == 0,

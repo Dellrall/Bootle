@@ -1,4 +1,4 @@
-name: Booto CI - Multi-Compiler Matrix, Sanitizers & Coverage
+name: Bootle CI - Multi-Compiler Matrix, Sanitizers & Coverage
 
 on:
   push:
@@ -61,9 +61,9 @@ jobs:
 
       - name: Test CLI Flags
         run: |
-          ./bin/booto --version
-          ./bin/booto --help
-          ./bin/booto --dry-run -V
+          ./bin/bootle --version
+          ./bin/bootle --help
+          ./bin/bootle --dry-run -V
 
   sanitizers-and-fuzzing:
     name: AddressSanitizer & Mutation Fuzzing
@@ -173,4 +173,4 @@ jobs:
                    --show-leak-kinds=all \
                    --error-exitcode=1 \
                    --track-origins=yes \
-                   ./bin/booto --dry-run
+                   ./bin/bootle --dry-run

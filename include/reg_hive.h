@@ -2,10 +2,10 @@
  * @file reg_hive.h
  * @brief Read-only Windows registry hive (regf) reader: keys, subkeys and values, every offset bounds-checked.
  */
-#ifndef BOOTO_REG_HIVE_H
-#define BOOTO_REG_HIVE_H
+#ifndef BOOTLE_REG_HIVE_H
+#define BOOTLE_REG_HIVE_H
 
-#include "booto.h"
+#include "bootle.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -25,7 +25,7 @@ typedef struct {
 } reg_hive_t;
 
 /* Checks the "regf" base block. The buffer is borrowed; it must outlive h. */
-booto_error_t reg_hive_open(const uint8_t *buf, size_t len, reg_hive_t *h);
+bootle_error_t reg_hive_open(const uint8_t *buf, size_t len, reg_hive_t *h);
 /* Key handles are cell offsets; 0 means none. */
 uint32_t reg_hive_root(const reg_hive_t *h);
 /* Child key by name, case-insensitive (ASCII). */
@@ -49,4 +49,4 @@ bool reg_hive_string(const reg_hive_t *h, uint32_t key, const char *name, char *
 }
 #endif
 
-#endif /* BOOTO_REG_HIVE_H */
+#endif /* BOOTLE_REG_HIVE_H */

@@ -43,12 +43,12 @@ static const uint8_t *typed(const reg_hive_t *h, uint32_t off, const char sig[2]
     return (c && *n >= min && c[0] == sig[0] && c[1] == sig[1]) ? c : NULL;
 }
 
-booto_error_t reg_hive_open(const uint8_t *buf, size_t len, reg_hive_t *h) {
-    if (!buf || !h) return BOOTO_ERR_INVALID_ARG;
-    if (len < HBIN_START + 32 || memcmp(buf, "regf", 4) != 0) return BOOTO_ERR_CORRUPT_DATA;
+bootle_error_t reg_hive_open(const uint8_t *buf, size_t len, reg_hive_t *h) {
+    if (!buf || !h) return BOOTLE_ERR_INVALID_ARG;
+    if (len < HBIN_START + 32 || memcmp(buf, "regf", 4) != 0) return BOOTLE_ERR_CORRUPT_DATA;
     h->d = buf;
     h->len = len;
-    return reg_hive_root(h) ? BOOTO_OK : BOOTO_ERR_CORRUPT_DATA;
+    return reg_hive_root(h) ? BOOTLE_OK : BOOTLE_ERR_CORRUPT_DATA;
 }
 
 uint32_t reg_hive_root(const reg_hive_t *h) {

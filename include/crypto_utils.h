@@ -2,8 +2,8 @@
  * @file crypto_utils.h
  * @brief Self-contained, zero-dependency SHA-256 cryptographic hash implementation.
  */
-#ifndef BOOTO_CRYPTO_UTILS_H
-#define BOOTO_CRYPTO_UTILS_H
+#ifndef BOOTLE_CRYPTO_UTILS_H
+#define BOOTLE_CRYPTO_UTILS_H
 
 #include <stddef.h>
 #include <stdint.h>
@@ -97,4 +97,4 @@ void json_write_string(FILE *fp, const char *s);
 }
 #endif
 
-#endif /* BOOTO_CRYPTO_UTILS_H */
+#endif /* BOOTLE_CRYPTO_UTILS_H */

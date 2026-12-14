@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Reports
-Comment=Open the saved Booto case reports
-Exec=/usr/local/bin/booto-reports
+Comment=Open the saved Bootle case reports
+Exec=/usr/local/bin/bootle-reports
 Icon=folder-documents
 Terminal=false
 Categories=System;

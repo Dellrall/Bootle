@@ -1,6 +1,6 @@
-# Booto agent notes
+# Bootle agent notes
 
-Booto is a C11 offline rootkit/bootkit scanner that runs from a Debian 12 live USB. User docs: `README.md`, `docs/SETUP.md`; man pages in `man/`. Build and test targets are in the `Makefile`.
+Bootle is a C11 offline rootkit/bootkit scanner that runs from a Debian 12 live USB. User docs: `README.md`, `docs/SETUP.md`; man pages in `man/`. Build and test targets are in the `Makefile`.
 
 ## Invariants
 
@@ -17,7 +17,7 @@ Booto is a C11 offline rootkit/bootkit scanner that runs from a Debian 12 live U
 
 ## Findings
 
-- Each finding has a rule ID (`UEFI_*`, `LKM_*`, `MBR_*`, `WIN_*`, `ACCT_*`, ...) and a `SEVERITY_*` from `include/booto.h`. `make test` runs `scripts/check_man.sh`, which fails when a rule ID or CLI option has no entry in `man/booto-checks.7` / `man/booto.1`; a new or re-graded rule updates the man page in the same commit.
+- Each finding has a rule ID (`UEFI_*`, `LKM_*`, `MBR_*`, `WIN_*`, `ACCT_*`, ...) and a `SEVERITY_*` from `include/bootle.h`. `make test` runs `scripts/check_man.sh`, which fails when a rule ID or CLI option has no entry in `man/bootle-checks.7` / `man/bootle.1`; a new or re-graded rule updates the man page in the same commit.
 - False positives are fixed by narrowing the rule or lowering severity, keeping the finding visible: HIGH is for what a bootkit does, MEDIUM for what a legitimate setup also does (DKMS modules, unsigned later-stage EFI loaders, plain `curl` in dracut). Each fix gets a test asserting both the benign and the malicious case.
 
 ## Checks
@@ -25,16 +25,16 @@ Booto is a C11 offline rootkit/bootkit scanner that runs from a Debian 12 live U
 Run `make test` before every commit; `make asan` and `make zoo` before a PR that touches a scan engine. CI also runs fuzzing, gcov, cbmc and a multi-compiler build.
 
 - `CFLAGS` has `-Werror -Wextra -Wconversion`: a struct initializer table that adds a field needs it on every row (`-Wmissing-field-initializers`).
-- TUI smoke test: drive `bin/booto -m` (mock drives) through a Python `pty.fork()` with `TIOCSWINSZ`. In the F10 exit modal only `q` is safe: `p`/`1` powers off and `r`/`2` reboots the host running the test.
+- TUI smoke test: drive `bin/bootle -m` (mock drives) through a Python `pty.fork()` with `TIOCSWINSZ`. In the F10 exit modal only `q` is safe: `p`/`1` powers off and `r`/`2` reboots the host running the test.
 - Boot test: `scripts/run_qemu_vm.sh [iso]` boots the newest `dist/*.iso` with a mock infected disk. A splash or GPU fix still needs a real-hardware run; VMs pass where i915 machines fail.
 
 ## Rules
 
-`rules/*.json` and `rules/bootkits.yar` are Ed25519-signed (`*.sig`). After editing them, the maintainer re-signs with `BOOTO_RULES_SIGNING_KEY=<key.pem> scripts/update_rules.sh rules`; the key lives off-repo, so ask the maintainer to run it.
+`rules/*.json` and `rules/bootkits.yar` are Ed25519-signed (`*.sig`). After editing them, the maintainer re-signs with `BOOTLE_RULES_SIGNING_KEY=<key.pem> scripts/update_rules.sh rules`; the key lives off-repo, so ask the maintainer to run it.
 
 ## ISO
 
-`scripts/build_iso.sh` compiles `booto` inside the Debian 12 rootfs so it links only libraries the live system ships. A package added to the binary's link line also goes in the debootstrap `--include` list.
+`scripts/build_iso.sh` compiles `bootle` inside the Debian 12 rootfs so it links only libraries the live system ships. A package added to the binary's link line also goes in the debootstrap `--include` list.
 
 - Build-only packages are purged after compiling; the live system must not need them at runtime.
 - `update-initramfs` runs in the chroot, where `/dev` and `/dev/pts` are absent: a hook that probes devices (lvm2) fails the build, so such hooks are removed before regenerating the initrd.

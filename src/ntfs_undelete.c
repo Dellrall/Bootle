@@ -59,15 +59,15 @@ static void set_name(ntfs_record_t *out, const uint8_t *utf16, size_t n) {
     out->name[j] = '\0';
 }
 
-booto_error_t ntfs_parse_record(uint8_t *rec, size_t len, ntfs_record_t *out) {
-    if (!rec || !out || len < 512 || len > 4096 || len % 512) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t ntfs_parse_record(uint8_t *rec, size_t len, ntfs_record_t *out) {
+    if (!rec || !out || len < 512 || len > 4096 || len % 512) return BOOTLE_ERR_INVALID_ARG;
     memset(out, 0, sizeof(*out));
-    if (memcmp(rec, "FILE", 4) != 0) return BOOTO_ERR_CORRUPT_DATA;
+    if (memcmp(rec, "FILE", 4) != 0) return BOOTLE_ERR_CORRUPT_DATA;
     size_t usa = rd16(rec + 4), cnt = rd16(rec + 6);
-    if (cnt != len / 512 + 1 || usa + 2 * cnt > 510) return BOOTO_ERR_CORRUPT_DATA;
+    if (cnt != len / 512 + 1 || usa + 2 * cnt > 510) return BOOTLE_ERR_CORRUPT_DATA;
     for (size_t i = 1; i < cnt; i++) {  // each sector ends in the sequence number; the real bytes live in the array
         uint8_t *tail = rec + i * 512 - 2;
-        if (memcmp(tail, rec + usa, 2) != 0) return BOOTO_ERR_CORRUPT_DATA;
+        if (memcmp(tail, rec + usa, 2) != 0) return BOOTLE_ERR_CORRUPT_DATA;
         memcpy(tail, rec + usa + 2 * i, 2);
     }
     uint16_t flags = rd16(rec + 0x16);
@@ -80,12 +80,12 @@ booto_error_t ntfs_parse_record(uint8_t *rec, size_t len, ntfs_record_t *out) {
         const uint8_t *a = rec + off;
         uint32_t type = rd32(a), alen = rd32(a + 4);
         if (type == ATTR_END) break;
-        if (alen < 24 || alen > used - off) return BOOTO_ERR_CORRUPT_DATA;
+        if (alen < 24 || alen > used - off) return BOOTLE_ERR_CORRUPT_DATA;
         bool unnamed_data = type == ATTR_DATA && a[9] == 0 && !out->has_data;
         if (type == ATTR_LIST) out->has_attr_list = true;
         if (!a[8]) {  // resident
             uint32_t vlen = rd32(a + 0x10), voff = rd16(a + 0x14);
-            if (voff > alen || vlen > alen - voff) return BOOTO_ERR_CORRUPT_DATA;
+            if (voff > alen || vlen > alen - voff) return BOOTLE_ERR_CORRUPT_DATA;
             const uint8_t *v = a + voff;
             if (type == ATTR_FILE_NAME && vlen >= 0x42 && 0x42u + 2u * v[0x40] <= vlen && (!out->name[0] || dos_name)) {
                 set_name(out, v + 0x42, v[0x40]);
@@ -94,13 +94,13 @@ booto_error_t ntfs_parse_record(uint8_t *rec, size_t len, ntfs_record_t *out) {
             if (unnamed_data) out->has_data = out->resident = true, out->data = v, out->data_len = vlen;
         } else if (unnamed_data && alen >= 0x40 && rd64(a + 0x10) == 0) {  // first extent only
             size_t ro = rd16(a + 0x20);
-            if (ro >= alen || !decode_runs(a + ro, a + alen, out)) return BOOTO_ERR_CORRUPT_DATA;
+            if (ro >= alen || !decode_runs(a + ro, a + alen, out)) return BOOTLE_ERR_CORRUPT_DATA;
             out->has_data = true;
             out->size = rd64(a + 0x30);
         }
         off += alen;
     }
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 static bool write_all(int fd, const uint8_t *buf, size_t len) {
@@ -179,15 +179,15 @@ static int recover(const vol_t *v, int dfd, uint64_t idx, const ntfs_record_t *r
     return ok ? 1 : -1;
 }
 
-booto_error_t ntfs_undelete(const char *dev, const char *out_dir, ntfs_undelete_result_t *res) {
-    if (!dev || !out_dir || !res) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t ntfs_undelete(const char *dev, const char *out_dir, ntfs_undelete_result_t *res) {
+    if (!dev || !out_dir || !res) return BOOTLE_ERR_INVALID_ARG;
     memset(res, 0, sizeof(*res));
     uint8_t bs[512], rec[4096];
     vol_t v = {open(dev, O_RDONLY | O_CLOEXEC), 0, 0};
-    if (v.fd < 0) return BOOTO_ERR_IO;
+    if (v.fd < 0) return BOOTLE_ERR_IO;
     if (pread(v.fd, bs, sizeof(bs), 0) != (ssize_t)sizeof(bs) || memcmp(bs + 3, "NTFS    ", 8) != 0) {
         close(v.fd);
-        return BOOTO_ERR_NOT_FOUND;
+        return BOOTLE_ERR_NOT_FOUND;
     }
     unsigned bps = rd16(bs + 0x0B), spc = bs[0x0D];
     int cpr = (int8_t)bs[0x40];
@@ -196,7 +196,7 @@ booto_error_t ntfs_undelete(const char *dev, const char *out_dir, ntfs_undelete_
     uint64_t rs = cpr > 0 ? (uint64_t)cpr * v.cs : (cpr <= -9 && cpr >= -12 ? 1ull << -cpr : 0);
     uint64_t mft_lcn = rd64(bs + 0x30);
     ntfs_record_t mft, r;
-    booto_error_t err = BOOTO_ERR_CORRUPT_DATA;
+    bootle_error_t err = BOOTLE_ERR_CORRUPT_DATA;
     int dfd = -1;
     uint8_t *chunk = NULL;
     // The boot sector's size is hostile: never count clusters past the real end of the device.
@@ -206,22 +206,22 @@ booto_error_t ntfs_undelete(const char *dev, const char *out_dir, ntfs_undelete_
     if (bps < 512 || bps > 4096 || (bps & (bps - 1)) || !spc || spc > 128 || (spc & (spc - 1)) || rs < 512 ||
         rs > 4096 || mft_lcn >= v.clusters)
         goto out;
-    if (pread(v.fd, rec, rs, (off_t)(mft_lcn * v.cs)) != (ssize_t)rs || ntfs_parse_record(rec, rs, &mft) != BOOTO_OK ||
+    if (pread(v.fd, rec, rs, (off_t)(mft_lcn * v.cs)) != (ssize_t)rs || ntfs_parse_record(rec, rs, &mft) != BOOTLE_OK ||
         !mft.has_data || mft.resident || !mft_runs_ok(&v, &mft))
         goto out;
-    err = BOOTO_ERR_IO;
+    err = BOOTLE_ERR_IO;
     dfd = open(out_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     chunk = malloc(COPY_CHUNK);
     if (dfd < 0 || !chunk) goto out;
-    err = BOOTO_OK;
+    err = BOOTLE_OK;
     for (uint64_t i = 0; (i + 1) * rs <= mft.size && read_stream(&v, &mft, i * rs, rec, rs) == rs; i++) {
         res->records++;
-        if (ntfs_parse_record(rec, rs, &r) != BOOTO_OK || r.in_use || r.is_dir || !r.has_data) continue;
+        if (ntfs_parse_record(rec, rs, &r) != BOOTLE_OK || r.in_use || r.is_dir || !r.has_data) continue;
         res->deleted++;
         int w = r.has_attr_list ? 0 : recover(&v, dfd, i, &r, chunk);
         if (w < 0) {
             LOG_ERROR("Writing recovered file %llu to %s failed; stopping", (unsigned long long)i, out_dir);
-            err = BOOTO_ERR_IO;
+            err = BOOTLE_ERR_IO;
             break;
         }
         if (w) res->recovered++;

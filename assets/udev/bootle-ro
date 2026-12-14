@@ -1,5 +1,5 @@
 #!/bin/sh
-# booto-ro DEVNODE: set a disk or partition read-only unless it is on the Booto USB.
+# bootle-ro DEVNODE: set a disk or partition read-only unless it is on the Bootle USB.
 # A whole disk must be skipped too: BLKROSET on /dev/sdb also makes /dev/sdb2 read-only.
 dev=$1
 [ -b "$dev" ] || exit 0
@@ -12,6 +12,6 @@ disk=$(lsblk -no PKNAME "$dev" 2>/dev/null | head -n1)
 [ -n "$disk" ] || disk=${dev#/dev/}
 [ -n "$boot" ] && [ "$disk" = "$boot" ] && exit 0
 # Labels only when the boot disk is unknown (toram, early boot): a suspect disk can carry any label.
-# A stick written by booto-writer: its partitions are labelled BOOTO_LIVE / BOOTO_DATA.
-[ -z "$med" ] && lsblk -nro PARTLABEL,LABEL "/dev/$disk" 2>/dev/null | grep -Eq '(^| )(BOOTO_[A-Z]+|persistence)( |$)' && exit 0
+# A stick written by bootle-writer: its partitions are labelled BOOTLE_LIVE / BOOTLE_DATA.
+[ -z "$med" ] && lsblk -nro PARTLABEL,LABEL "/dev/$disk" 2>/dev/null | grep -Eq '(^| )(BOOTLE_[A-Z]+|persistence)( |$)' && exit 0
 exec blockdev --setro "$dev"

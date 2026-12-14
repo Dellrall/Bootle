@@ -2,10 +2,10 @@
  * @file mbr_auditor.h
  * @brief Offline forensic analyzer for Master Boot Record (MBR), MBR Slack Gap, and Volume Boot Records (VBR).
  */
-#ifndef BOOTO_MBR_AUDITOR_H
-#define BOOTO_MBR_AUDITOR_H
+#ifndef BOOTLE_MBR_AUDITOR_H
+#define BOOTLE_MBR_AUDITOR_H
 
-#include "booto.h"
+#include "bootle.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -72,7 +72,7 @@ typedef struct {
     char sha256[65];
     char rule_id[64];
     uint64_t sector_lba;
-    booto_severity_t severity;
+    bootle_severity_t severity;
     char description[256];
 } mbr_threat_finding_t;
 
@@ -91,17 +91,17 @@ typedef struct {
  * @param len Length of buffer (at least 512 bytes; 0x10048 lets a whole-disk ext/Btrfs be recognized).
  * @param device_path Path or identifier of the source device.
  * @param result Output structure to record findings and analysis metadata.
- * @return BOOTO_OK on success, negative error code on failure.
+ * @return BOOTLE_OK on success, negative error code on failure.
  */
-booto_error_t mbr_audit_buffer(const uint8_t *buffer, size_t len, const char *device_path, mbr_scan_result_t *result);
+bootle_error_t mbr_audit_buffer(const uint8_t *buffer, size_t len, const char *device_path, mbr_scan_result_t *result);
 
 /**
  * @brief Audit the Master Boot Record, MBR slack/gap, and VBR sectors of a block device.
  * @param block_dev Path to raw disk device (e.g. /dev/sda).
  * @param result Output structure to record findings.
- * @return BOOTO_OK on success, negative error code on failure.
+ * @return BOOTLE_OK on success, negative error code on failure.
  */
-booto_error_t mbr_audit_device(const char *block_dev, mbr_scan_result_t *result);
+bootle_error_t mbr_audit_device(const char *block_dev, mbr_scan_result_t *result);
 
 /**
  * @brief Parse and audit a 512-byte Volume Boot Record (VBR) / Partition Boot Sector.
@@ -110,9 +110,9 @@ booto_error_t mbr_audit_device(const char *block_dev, mbr_scan_result_t *result)
  * @param vbr_lba LBA sector location of the VBR.
  * @param device_path Path of source device or partition.
  * @param result Output structure to record findings.
- * @return BOOTO_OK on success, negative error code on failure.
+ * @return BOOTLE_OK on success, negative error code on failure.
  */
-booto_error_t mbr_audit_vbr_buffer(const uint8_t *buffer, size_t len, uint64_t vbr_lba, const char *device_path, mbr_scan_result_t *result);
+bootle_error_t mbr_audit_vbr_buffer(const uint8_t *buffer, size_t len, uint64_t vbr_lba, const char *device_path, mbr_scan_result_t *result);
 
 /**
  * @brief Audit the unpartitioned MBR gap (Track 0 slack space) between sector 1 and first partition.
@@ -121,9 +121,9 @@ booto_error_t mbr_audit_vbr_buffer(const uint8_t *buffer, size_t len, uint64_t v
  * @param start_lba First LBA of the gap (normally 1).
  * @param device_path Source device path.
  * @param result Output structure to record findings.
- * @return BOOTO_OK on success, negative error code on failure.
+ * @return BOOTLE_OK on success, negative error code on failure.
  */
-booto_error_t mbr_audit_gap_buffer(const uint8_t *gap_data, size_t gap_len, uint64_t start_lba, const char *device_path, mbr_scan_result_t *result);
+bootle_error_t mbr_audit_gap_buffer(const uint8_t *gap_data, size_t gap_len, uint64_t start_lba, const char *device_path, mbr_scan_result_t *result);
 
 /**
  * @brief Convert bootloader type enum to string.
@@ -136,4 +136,4 @@ const char *mbr_bootloader_to_string(bootloader_type_t type);
 }
 #endif
 
-#endif /* BOOTO_MBR_AUDITOR_H */
+#endif /* BOOTLE_MBR_AUDITOR_H */

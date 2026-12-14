@@ -46,8 +46,8 @@ void harness(void) {
     uint32_t parts[DISK_MAX_ESP];
     int n = -1;
 
-    booto_error_t err = disk_parse_esp_partitions(buf, GPT_LEN, sector_size, parts, max, &n);
-    if (err == BOOTO_OK) {
+    bootle_error_t err = disk_parse_esp_partitions(buf, GPT_LEN, sector_size, parts, max, &n);
+    if (err == BOOTLE_OK) {
         __CPROVER_assert(n >= 0 && n <= max, "result count within max");
         for (int i = 0; i < n; i++)
             __CPROVER_assert(parts[i] >= 1 && parts[i] <= 1024, "partition number in range");

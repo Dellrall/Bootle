@@ -1,0 +1,7 @@
+# Write blocker: every disk and partition is read-only from the moment it appears,
+# except the Bootle USB. Undo for one device: blockdev --setrw /dev/sdX
+ACTION!="add|change", GOTO="bootle_ro_end"
+SUBSYSTEM!="block", GOTO="bootle_ro_end"
+KERNEL!="sd*|nvme*|mmcblk*|vd*|xvd*|hd*|md*", GOTO="bootle_ro_end"
+RUN+="/usr/local/sbin/bootle-ro $devnode"
+LABEL="bootle_ro_end"

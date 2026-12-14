@@ -1,11 +1,11 @@
 ---
-name: booto-dev
-description: Specialized instructions and workflows for developing, building, testing, versioning, and packaging the Booto C rootkit/bootkit detection engine, Zellij-style movable raw termios/ANSI TUI, and Debian-based Tails-like Live USB ISO with optional encrypted persistence.
+name: bootle-dev
+description: Specialized instructions and workflows for developing, building, testing, versioning, and packaging the Bootle C rootkit/bootkit detection engine, Zellij-style movable raw termios/ANSI TUI, and Debian-based Tails-like Live USB ISO with optional encrypted persistence.
 ---
 
-# Booto Development & Forensic Verification Skill
+# Bootle Development & Forensic Verification Skill
 
-This skill serves as the **authoritative architectural specification, coding protocol, and operational manual** for developing, testing, debugging, versioning, and deploying the Booto forensic live operating system and detection engines.
+This skill serves as the **authoritative architectural specification, coding protocol, and operational manual** for developing, testing, debugging, versioning, and deploying the Bootle forensic live operating system and detection engines.
 
 ---
 
@@ -53,13 +53,13 @@ graph LR
 
 2. **Core Implementation (`src/<module>.c`)**:
    - Implement low-level buffer parsing and invariant heuristics (e.g. byte patterns, opcode validation, symbol references).
-   - On failure (missing input, unreadable device, missing tool), return a `booto_error_t`; `src/forensic_scan.c` then marks the module ERROR and the verdict INCOMPLETE. Never fake a clean result.
+   - On failure (missing input, unreadable device, missing tool), return a `bootle_error_t`; `src/forensic_scan.c` then marks the module ERROR and the verdict INCOMPLETE. Never fake a clean result.
    - Log critical alerts using `LOG_CRITICAL("[MODULE ALERT] ...")` and audit info using `LOG_INFO(...)`.
 
 3. **Threat Signatures (`rules/<module>_*.json`, loaded by `src/rules_loader.c`)**:
-   - Signatures live in signed runtime rule files searched in `$BOOTO_RULES_DIR`, `/persistence/rules`, `/usr/share/booto/rules`, `./rules`; a bad or missing `.sig` makes the loader refuse the file.
+   - Signatures live in signed runtime rule files searched in `$BOOTLE_RULES_DIR`, `/persistence/rules`, `/usr/share/bootle/rules`, `./rules`; a bad or missing `.sig` makes the loader refuse the file.
    - Follow the schema of the existing rules files and add a parser for the new file in `src/rules_loader.c`.
-   - Generate the file and its Ed25519 signature (`.json.sig`) from `scripts/update_rules.sh` with `BOOTO_RULES_SIGNING_KEY` set; never hand-edit a signed file.
+   - Generate the file and its Ed25519 signature (`.json.sig`) from `scripts/update_rules.sh` with `BOOTLE_RULES_SIGNING_KEY` set; never hand-edit a signed file.
 
 4. **Standalone Unit Test Suite (`tests/test_<module>.c`)**:
    - Test clean baseline scenarios (e.g., standard GRUB, clean kernel modules).
@@ -90,7 +90,7 @@ graph LR
 | **UEFI & ISO Boot (VirtualBox)** | `No bootable medium found!` in UEFI mode. | `xorriso -e` requires a formatted FAT filesystem image (`efiboot.img`), not raw PE binaries. Include `i386-pc/bios.img` for universal dual BIOS+UEFI boot. |
 | **GRUB Kernel Discovery** | `error: file '/live/vmlinuz' not found`. | GRUB `$root` defaults to the EFI partition. Must embed `iso9660`, `part_gpt`, `fat`, `search` modules and run `search --no-floppy --set=root --file /live/vmlinuz`. |
 | **Target Disk Mounter** | `Failed to mount /dev/sda: Invalid argument` on fresh VM disks. | New virtual disks contain raw zeroes without partition tables. Probe candidate filesystems (`ext4`, `vfat`, `ntfs`, `iso9660`, `btrfs`, `xfs`) and gracefully fall back to direct raw block/sector analysis. |
-| **Systemd Getty Loop** | TUI restart loop when pressing F10/Q. | Live OS `getty@tty1.service.d/override.conf` must use `Restart=no` and `ExecStart=-/bin/bash -c "/usr/local/bin/booto; exec /bin/bash"`. |
+| **Systemd Getty Loop** | TUI restart loop when pressing F10/Q. | Live OS `getty@tty1.service.d/override.conf` must use `Restart=no` and `ExecStart=-/bin/bash -c "/usr/local/bin/bootle; exec /bin/bash"`. |
 | **Terminal Alignment** | Table headers and data rows shifted by 2–3 characters. | Ensure printf format string widths match character-by-character (e.g. `%-20.20s %-8.8s %-9.9s %-16.16s` in both header and row). |
 | **GCC Format Truncation** | `-Werror=format-truncation` build failure. | Always use bounded precision specifiers (`snprintf(dest, sizeof(dest), "%.60s", src)`). |
 
@@ -125,7 +125,7 @@ GitHub Actions automatically ignores runs when commits only modify:
 2. Commit changes: `git commit -m "chore(release): prepare vX.Y.Z"`
 3. Create annotated tag: `git tag -a vX.Y.Z -m "Release vX.Y.Z: Summary"`
 4. Push tag to GitHub: `git push origin main --tags`
-5. The ISO builder will automatically compile `booto-vX.Y.Z-amd64.iso`, extract the changelog section, and publish the GitHub Release.
+5. The ISO builder will automatically compile `bootle-vX.Y.Z-amd64.iso`, extract the changelog section, and publish the GitHub Release.
 
 ---
 
@@ -154,17 +154,17 @@ make coverage
 
 ### Build Live Debian ISO Locally:
 ```bash
-sudo ./scripts/build_iso.sh booto-live-amd64.iso
+sudo ./scripts/build_iso.sh bootle-live-amd64.iso
 ```
 
 ### Run QEMU Virtual Machine Testbed:
 ```bash
-./scripts/run_qemu_vm.sh ~/Downloads/booto-v1.1.0-amd64.iso
+./scripts/run_qemu_vm.sh ~/Downloads/bootle-v1.1.0-amd64.iso
 ```
 
 ## 6. Architectural Improvement Priorities & Low-Level Design Specs
 
-The following improvements are architectural priorities for Booto. Items marked **(Done)** are already implemented and kept for reference:
+The following improvements are architectural priorities for Bootle. Items marked **(Done)** are already implemented and kept for reference:
 
 ### 1. Direct Superblock Magic Probing (`src/disk_mount.c`) — **(Done)**
 - **Problem**: Partition names (e.g. `sda1`, `sda2`) are unreliable indicators of filesystem types.
@@ -176,12 +176,12 @@ The following improvements are architectural priorities for Booto. Items marked 
   - **`xfs`**: Magic header `"XFSB"` at offset 0 (4 bytes).
   - **`iso9660`**: Volume descriptor identifier `"CD001"` at offset 32,768 (32 KB).
 
-### 2. Multi-Partition ESP Auto-Discovery (`src/forensic_scan.c`, `src/disk_mount.c`) — **(Done)**: GPT/MBR ESP lookup via `disk_find_esp_partitions()`, sysfs mapping, read-only mount at `/tmp/booto_esp_target`.
+### 2. Multi-Partition ESP Auto-Discovery (`src/forensic_scan.c`, `src/disk_mount.c`) — **(Done)**: GPT/MBR ESP lookup via `disk_find_esp_partitions()`, sysfs mapping, read-only mount at `/tmp/bootle_esp_target`.
 - **Problem**: When mounting a Linux rootfs offline (e.g. `/dev/sda2`), `/boot/efi` is an unmounted empty directory because the EFI partition resides on `/dev/sda1`.
 - **Specification**:
   - Detect if `$scan_root/boot/efi` is empty or missing `.efi` binaries.
   - Query discovered partitions on the same parent disk device for `vfat` / ESP partitions (or GPT type GUID `C12A7328-F81F-11D2-BA4B-00A0C93EC93B`).
-  - Automatically mount the neighbor ESP partition read-only to `/tmp/booto_esp_target`.
+  - Automatically mount the neighbor ESP partition read-only to `/tmp/bootle_esp_target`.
   - Redirect `uefi_inspect_esp_directory()` to audit the true EFI System Partition.
 
 ### 3. Transparent Initramfs Decompression (`src/initramfs_auditor.c`) — **(Done)**: implemented by piping gzip/xz/zstd/lz4/bzip2 streams through the system tools.
@@ -209,12 +209,12 @@ The following improvements are architectural priorities for Booto. Items marked 
   - Inodes with allocated data blocks but `i_links_count == 0` that do not appear in a VFS `nftw()` directory walk are flagged as hidden zero-day rootkit binaries.
 
 ### 6. Native C11 "Mini-CHIPSEC" Firmware Auditor (`src/firmware_auditor.c`)
-- **Problem**: Full Intel CHIPSEC requires Python 3 and heavy dependencies (~50 MB+), contradicting Booto's zero-dependency C11 architecture. CHIPSEC is GPLv2: build from Intel/AMD datasheets and the SDM, never copy its code or register definitions.
-- **Scope**: these checks describe the machine Booto booted on, not the scanned disk. They run only in device mode, appear in a separate "Firmware" section, and never change the disk verdict. Every check is PASS / FAIL / UNKNOWN (unreadable) / N/A; UNKNOWN never counts as a pass.
+- **Problem**: Full Intel CHIPSEC requires Python 3 and heavy dependencies (~50 MB+), contradicting Bootle's zero-dependency C11 architecture. CHIPSEC is GPLv2: build from Intel/AMD datasheets and the SDM, never copy its code or register definitions.
+- **Scope**: these checks describe the machine Bootle booted on, not the scanned disk. They run only in device mode, appear in a separate "Firmware" section, and never change the disk verdict. Every check is PASS / FAIL / UNKNOWN (unreadable) / N/A; UNKNOWN never counts as a pass.
 - **Pass 1 — (Done)**: efivars `SecureBoot`, `SetupMode`, `PK`, test keys in `PK`/`KEK`/`db` ("DO NOT TRUST", PKfail CVE-2024-8105), `dbx` SHA-256 count; ACPI `DMAR`/`IVRS` presence (+ DMAR opt-in flag); Thunderbolt `iommu_dma_protection`. efivars files cannot be read at an offset: read the whole file and skip the 4-byte attribute header.
 - **Pass 2 — silicon locks (Done, unvalidated on real hardware)**, read-only, vendor-switched via `/proc/cpuinfo`. A `hypervisor` CPU flag makes all three UNKNOWN (registers are emulated).
   - SMM locked: Intel `D_LCK` (bit 4) in the host bridge `00:00.0` SMRAM control register; AMD `HWCR` C001_0015 bit 0 `SmmLock`. `IA32_FEATURE_CONTROL` 0x3A bit 0 locks VMX settings, **not** SMM — do not use it as an SMM check. `MSR_SMM_FEATURE_CONTROL` 0x4E0 is SMM-only per the SDM, so the OS cannot read it; not used.
-  - SMRAM range protected: Intel SMRR (`IA32_MTRRCAP` 0xFE bit 11 = supported, `IA32_SMRR_PHYSMASK` 0x1F3 bit 11 = valid); AMD `SMM_MASK` C001_0113 bit 1 `TValid` (TSEG). MSRs are checked on every CPU (`/dev/cpu/N/msr`; the ISO loads the `msr` module via `/etc/modules-load.d/booto.conf`); one unprotected CPU fails the check.
+  - SMRAM range protected: Intel SMRR (`IA32_MTRRCAP` 0xFE bit 11 = supported, `IA32_SMRR_PHYSMASK` 0x1F3 bit 11 = valid); AMD `SMM_MASK` C001_0113 bit 1 `TValid` (TSEG). MSRs are checked on every CPU (`/dev/cpu/N/msr`; the ISO loads the `msr` module via `/etc/modules-load.d/bootle.conf`); one unprotected CPU fails the check.
   - BIOS write protection (Intel only): `BIOS_CNTL` offset 0xDC; pass needs BLE (bit 1) and SMM_BWP (bit 5). UNKNOWN when the device is hidden — unhiding it is a write. AMD reports N/A (its flash protection needs MMIO).
   - **Chipset generations** (tables in `firmware_auditor.c`; device IDs from `pci.ids`, offsets from Intel datasheets). Anything not in a table is UNKNOWN, never a guessed offset.
 
@@ -235,10 +235,10 @@ The following improvements are architectural priorities for Booto. Items marked 
 
 ## 7. Strategic Future Roadmap
 
-- **Stage 10: Companion Rust-Based USB Flasher (`booto-flasher`)**:
+- **Stage 10: Companion Rust-Based USB Flasher (`bootle-flasher`)**:
   - Memory-safe USB drive discovery, streaming block writer with `indicatif` progress bar, and dual-partition provisioning.
-- **Stage 11: Tails/CAINE-Style XFCE4 Desktop Forensic Workstation (`booto-desktop`)**:
-  - Debian Live XFCE desktop session with graphical `booto-gui` dashboard and pre-packaged offline DFIR tools (GHex, GParted).
+- **Stage 11: Tails/CAINE-Style XFCE4 Desktop Forensic Workstation (`bootle-desktop`)**:
+  - Debian Live XFCE desktop session with graphical `bootle-gui` dashboard and pre-packaged offline DFIR tools (GHex, GParted).
 - **Stage 12: Offline Machine-Learning Anomaly Classifier**:
   - Pure C mathematical Shannon entropy ($H = -\sum p_i \log_2 p_i$) and section heuristic classifier for zero-day polymorphic rootkits.
 - **Stage 13: Self-Hosted Runner Infrastructure & Zero-Quota Local Builds**:

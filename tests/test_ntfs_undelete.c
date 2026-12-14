@@ -17,7 +17,7 @@
 #define DATA_LCN 10u
 
 static uint8_t g_vol[64 * CS];
-static char g_dir[] = "/tmp/test_booto_undel_XXXXXX";
+static char g_dir[] = "/tmp/test_bootle_undel_XXXXXX";
 
 static void put16(uint8_t *p, uint16_t v) { memcpy(p, &v, 2); }
 static void put32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
@@ -136,7 +136,7 @@ static void test_undelete(void) {
     build_volume(vol);
     mkdir(out, 0700);
     ntfs_undelete_result_t r;
-    ASSERT_INT_EQ(ntfs_undelete(vol, out, &r), BOOTO_OK, "undelete runs");
+    ASSERT_INT_EQ(ntfs_undelete(vol, out, &r), BOOTLE_OK, "undelete runs");
     ASSERT_TRUE(r.records == 12 && r.deleted == 7 && r.recovered == 5 && r.skipped == 2,
                 "counts: 12 read, 7 deleted, 5 recovered, attribute list and wrapping runs skipped");
 
@@ -161,7 +161,7 @@ static void test_undelete(void) {
     ASSERT_TRUE(stat(vol, &st) == 0 && (st.st_mode & 0777) == 0400, "recovered files are read-only");
 
     snprintf(vol, sizeof(vol), "%s/ntfs.img", g_dir);
-    ASSERT_INT_EQ(ntfs_undelete(vol, out, &r), BOOTO_OK, "second run");
+    ASSERT_INT_EQ(ntfs_undelete(vol, out, &r), BOOTLE_OK, "second run");
     ASSERT_TRUE(r.recovered == 0, "existing recovered files are never overwritten");
     TEST_PASS("Deleted NTFS files are recovered, live and torn records are not");
 }
@@ -174,10 +174,10 @@ static void test_not_ntfs(void) {
     for (int i = 0; i < 4096; i++) fputc(0, fp);
     fclose(fp);
     ntfs_undelete_result_t r;
-    ASSERT_INT_EQ(ntfs_undelete(p, g_dir, &r), BOOTO_ERR_NOT_FOUND, "zeros are not NTFS");
+    ASSERT_INT_EQ(ntfs_undelete(p, g_dir, &r), BOOTLE_ERR_NOT_FOUND, "zeros are not NTFS");
     uint8_t one[RS] = "FILE";
     ntfs_record_t nr;
-    ASSERT_INT_EQ(ntfs_parse_record(one, sizeof(one), &nr), BOOTO_ERR_CORRUPT_DATA, "record without fixups is corrupt");
+    ASSERT_INT_EQ(ntfs_parse_record(one, sizeof(one), &nr), BOOTLE_ERR_CORRUPT_DATA, "record without fixups is corrupt");
     TEST_PASS("A non-NTFS device is refused");
 }
 
@@ -201,7 +201,7 @@ static void test_hostile_mft_runs(void) {
         FILE *fp = fopen(vol, "wb");
         fwrite(g_vol, 1, sizeof(g_vol), fp);
         fclose(fp);
-        ASSERT_INT_EQ(ntfs_undelete(vol, out, &r), BOOTO_ERR_CORRUPT_DATA, k ? "oversized run refused" : "sparse run refused");
+        ASSERT_INT_EQ(ntfs_undelete(vol, out, &r), BOOTLE_ERR_CORRUPT_DATA, k ? "oversized run refused" : "sparse run refused");
         ASSERT_TRUE(r.records == 0, "no records walked");
     }
     TEST_PASS("A sparse or oversized $MFT run list is refused");

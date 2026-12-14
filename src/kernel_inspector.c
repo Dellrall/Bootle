@@ -30,7 +30,7 @@ static void add_threat_finding(kernel_scan_result_t *result,
                                const char *rule_id,
                                const char *matched_sym,
                                uint64_t offset,
-                               booto_severity_t severity,
+                               bootle_severity_t severity,
                                const char *description) {
     // Count past a full table so the verdict knows a finding, maybe a worse one, was dropped.
     if (!result || result->threats_detected++ >= MAX_KERNEL_THREATS) return;
@@ -47,7 +47,7 @@ static void add_threat_finding(kernel_scan_result_t *result,
 
     LOG_CRITICAL("[ALERT] %s in %s (Rule: %s, Symbol: %s, Severity: %s)",
                  f->threat_name, f->file_path, f->detection_rule, f->matched_symbol,
-                 booto_severity_str(f->severity));
+                 bootle_severity_str(f->severity));
 }
 
 #define LKM_DECOMP_CAP ((size_t)256 * 1024 * 1024)
@@ -75,7 +75,7 @@ static const lkm_codec_t G_LKM_CODECS[] = {
 /* The marker alone proves nothing: anyone can append it. Before it must sit a module_signature struct
  * (algo, hash, id_type, signer_len, key_id_len, pad[3], be32 sig_len) and a DER blob of exactly sig_len bytes.
  * shortcut: the signature is not verified against the kernel's keys (they live inside vmlinuz); add when
- * Booto extracts the builtin keyring. */
+ * Bootle extracts the builtin keyring. */
 #define LKM_SIG_INFO_LEN 12
 static bool lkm_tail_signed(const uint8_t *buf, size_t len) {
     static const uint8_t pkcs7_info[8] = { 0, 0, 2 /* PKEY_ID_PKCS7 */, 0, 0, 0, 0, 0 };
@@ -95,14 +95,14 @@ static bool lkm_tail_signed(const uint8_t *buf, size_t len) {
 }
 
 /* Read a regular file once into a buffer sized from fstat() (growing if needed), bounded by cap. */
-static booto_error_t read_regular_capped(const char *path, size_t cap, booto_error_t over_cap_err,
+static bootle_error_t read_regular_capped(const char *path, size_t cap, bootle_error_t over_cap_err,
                                          uint8_t **out_buf, size_t *out_len) {
     FILE *fp = fopen_regular(path);
-    if (!fp) return BOOTO_ERR_IO;
+    if (!fp) return BOOTLE_ERR_IO;
     struct stat st;
     if (fstat(fileno(fp), &st) != 0) {
         fclose(fp);
-        return BOOTO_ERR_IO;
+        return BOOTLE_ERR_IO;
     }
     if (st.st_size > 0 && (uint64_t)st.st_size > cap) {
         fclose(fp);
@@ -113,7 +113,7 @@ static booto_error_t read_regular_capped(const char *path, size_t cap, booto_err
     uint8_t *buf = malloc(alloc);
     if (!buf) {
         fclose(fp);
-        return BOOTO_ERR_OUT_OF_MEMORY;
+        return BOOTLE_ERR_OUT_OF_MEMORY;
     }
     size_t n = 0;
     while (true) {
@@ -124,7 +124,7 @@ static booto_error_t read_regular_capped(const char *path, size_t cap, booto_err
             if (!grown) {
                 free(buf);
                 fclose(fp);
-                return BOOTO_ERR_OUT_OF_MEMORY;
+                return BOOTLE_ERR_OUT_OF_MEMORY;
             }
             buf = grown;
             alloc = next;
@@ -137,7 +137,7 @@ static booto_error_t read_regular_capped(const char *path, size_t cap, booto_err
     fclose(fp);
     if (failed) {
         free(buf);
-        return BOOTO_ERR_IO;
+        return BOOTLE_ERR_IO;
     }
     if (n > cap) {
         free(buf);
@@ -145,7 +145,7 @@ static booto_error_t read_regular_capped(const char *path, size_t cap, booto_err
     }
     *out_buf = buf;
     *out_len = n;
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 /* Directory walk state: unsigned modules are held back until we know whether their kernel signs modules at all.
@@ -228,7 +228,7 @@ static void analyze_lkm(const char *ko_path, const rules_lkm_set_t *rules, elf_b
                                    rule->rule_id,
                                    sym->name,
                                    sym->value,
-                                   (booto_severity_t)rules_severity_level(rule->severity),
+                                   (bootle_severity_t)rules_severity_level(rule->severity),
                                    rule->description);
                 break; // one finding per (symbol, rule)
             }
@@ -253,17 +253,17 @@ static void analyze_lkm(const char *ko_path, const rules_lkm_set_t *rules, elf_b
     elf_free_info(elf);
 }
 
-static booto_error_t inspect_lkm_file(const char *ko_path, kernel_scan_result_t *result, lkm_walk_t *w) {
+static bootle_error_t inspect_lkm_file(const char *ko_path, kernel_scan_result_t *result, lkm_walk_t *w) {
     const rules_lkm_set_t *rules;
-    booto_error_t err = rules_get_lkm(&rules);
-    if (err != BOOTO_OK) return err;
+    bootle_error_t err = rules_get_lkm(&rules);
+    if (err != BOOTLE_OK) return err;
 
     result->modules_scanned++;
 
     uint8_t *raw = NULL;
     size_t raw_len = 0;
-    err = read_regular_capped(ko_path, LKM_RAW_CAP, BOOTO_ERR_CORRUPT_DATA, &raw, &raw_len);
-    if (err != BOOTO_OK) {
+    err = read_regular_capped(ko_path, LKM_RAW_CAP, BOOTLE_ERR_CORRUPT_DATA, &raw, &raw_len);
+    if (err != BOOTLE_OK) {
         LOG_WARN("Could not read ELF binary '%s' (err: %d)", ko_path, err);
         return err;
     }
@@ -271,37 +271,37 @@ static booto_error_t inspect_lkm_file(const char *ko_path, kernel_scan_result_t 
     elf_binary_info_t elf;
     err = elf_parse_buffer(raw, raw_len, &elf);
     bool is_signed = lkm_tail_signed(raw, raw_len);
-    if (err == BOOTO_OK) yara_lkm(ko_path, elf.sha256, raw, raw_len, result);
+    if (err == BOOTLE_OK) yara_lkm(ko_path, elf.sha256, raw, raw_len, result);
     free(raw);
-    if (err != BOOTO_OK) {
+    if (err != BOOTLE_OK) {
         LOG_WARN("Could not parse ELF binary '%s' (err: %d)", ko_path, err);
         return err;
     }
     snprintf(elf.file_path, sizeof(elf.file_path), "%s", ko_path);
     note_signature(w, ko_path, elf.sha256, is_signed);
     analyze_lkm(ko_path, rules, &elf, result);
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-booto_error_t kernel_inspect_lkm_file(const char *ko_path, kernel_scan_result_t *result) {
-    if (!ko_path || !result) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t kernel_inspect_lkm_file(const char *ko_path, kernel_scan_result_t *result) {
+    if (!ko_path || !result) return BOOTLE_ERR_INVALID_ARG;
     return inspect_lkm_file(ko_path, result, NULL);
 }
 
 /* Decompress a .ko.{xz,zst,gz} via the external tool and run the same ELF checks on the buffer. */
-static booto_error_t inspect_compressed_lkm(const char *ko_path, const lkm_codec_t *codec, kernel_scan_result_t *result,
+static bootle_error_t inspect_compressed_lkm(const char *ko_path, const lkm_codec_t *codec, kernel_scan_result_t *result,
                                            lkm_walk_t *w) {
     const rules_lkm_set_t *rules;
-    booto_error_t err = rules_get_lkm(&rules);
-    if (err != BOOTO_OK) return err;
+    bootle_error_t err = rules_get_lkm(&rules);
+    if (err != BOOTLE_OK) return err;
 
     result->modules_scanned++;
 
     /* Read here and pipe it in: the sandboxed decompressor runs as nobody and could not open a 0600 module. */
     uint8_t *packed = NULL;
     size_t packed_len = 0;
-    err = read_regular_capped(ko_path, LKM_PACKED_CAP, BOOTO_ERR_IO, &packed, &packed_len);
-    if (err != BOOTO_OK) {
+    err = read_regular_capped(ko_path, LKM_PACKED_CAP, BOOTLE_ERR_IO, &packed, &packed_len);
+    if (err != BOOTLE_OK) {
         LOG_WARN("Could not read kernel module '%s' (missing, unreadable or over %zu bytes)", ko_path, LKM_PACKED_CAP);
         return err;
     }
@@ -311,8 +311,8 @@ static booto_error_t inspect_compressed_lkm(const char *ko_path, const lkm_codec
     size_t raw_len = 0;
     err = disk_exec_capture(argv, packed, packed_len, &raw, &raw_len, LKM_DECOMP_CAP);
     free(packed);
-    if (err != BOOTO_OK) {
-        if (err == BOOTO_ERR_NOT_FOUND) {
+    if (err != BOOTLE_OK) {
+        if (err == BOOTLE_ERR_NOT_FOUND) {
             LOG_ERROR("Decompressor '%s' not available; cannot inspect compressed module '%s'", codec->tool, ko_path);
         } else {
             LOG_WARN("Could not decompress kernel module '%s' (err: %d)", ko_path, err);
@@ -321,18 +321,18 @@ static booto_error_t inspect_compressed_lkm(const char *ko_path, const lkm_codec
     }
 
     elf_binary_info_t elf;
-    err = raw ? elf_parse_buffer(raw, raw_len, &elf) : BOOTO_ERR_CORRUPT_DATA;
+    err = raw ? elf_parse_buffer(raw, raw_len, &elf) : BOOTLE_ERR_CORRUPT_DATA;
     bool is_signed = raw && lkm_tail_signed(raw, raw_len);
-    if (err == BOOTO_OK) yara_lkm(ko_path, elf.sha256, raw, raw_len, result);
+    if (err == BOOTLE_OK) yara_lkm(ko_path, elf.sha256, raw, raw_len, result);
     free(raw);
-    if (err != BOOTO_OK) {
+    if (err != BOOTLE_OK) {
         LOG_WARN("Could not parse decompressed ELF binary '%s' (err: %d)", ko_path, err);
         return err;
     }
     snprintf(elf.file_path, sizeof(elf.file_path), "%s", ko_path);
     note_signature(w, ko_path, elf.sha256, is_signed);
     analyze_lkm(ko_path, rules, &elf, result);
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 /* Swap a symlink at @p path for the regular file it names inside @p root; stat() would follow it on the live system. */
@@ -340,7 +340,7 @@ static bool resolve_link(const char *root, char *path, size_t cap, struct stat *
     size_t rl = strcmp(root, "/") == 0 ? 0 : strlen(root);
     char real[PATH_MAX];
     if (strncmp(path, root, rl) != 0 || path[rl] != '/' ||
-        disk_resolve_in_root(root, path + rl, S_IFREG, real, sizeof(real)) != BOOTO_OK || stat(real, st) != 0)
+        disk_resolve_in_root(root, path + rl, S_IFREG, real, sizeof(real)) != BOOTLE_OK || stat(real, st) != 0)
         return false;  // dangling or not a file inside the target: its kernel could not load it either
     if ((size_t)snprintf(path, cap, "%s", real) >= cap) return false;
     return true;
@@ -395,7 +395,7 @@ static void scan_dir_recursive(const char *base_path, const char *rel, kernel_sc
                     size_t slen = strlen(G_LKM_CODECS[c].suffix);
                     if (nlen <= slen || strcmp(entry->d_name + nlen - slen, G_LKM_CODECS[c].suffix) != 0) continue;
                     if (!(w->missing_tools & (1U << c)) &&
-                        inspect_compressed_lkm(full_path, &G_LKM_CODECS[c], result, w) == BOOTO_ERR_NOT_FOUND) {
+                        inspect_compressed_lkm(full_path, &G_LKM_CODECS[c], result, w) == BOOTLE_ERR_NOT_FOUND) {
                         w->missing_tools |= 1U << c;
                     }
                     break;
@@ -406,18 +406,18 @@ static void scan_dir_recursive(const char *base_path, const char *rel, kernel_sc
     closedir(dir);
 }
 
-booto_error_t kernel_inspect_directory(const char *root, const char *lib_modules_dir, kernel_scan_result_t *result) {
-    if (!lib_modules_dir || !result) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t kernel_inspect_directory(const char *root, const char *lib_modules_dir, kernel_scan_result_t *result) {
+    if (!lib_modules_dir || !result) return BOOTLE_ERR_INVALID_ARG;
 
     // Per-file errors are tolerated during the walk; unusable rules or a missing decompressor fail the whole engine.
     const rules_lkm_set_t *rules;
-    booto_error_t err = rules_get_lkm(&rules);
-    if (err == BOOTO_OK) err = yara_rules_status();
-    if (err != BOOTO_OK) return err;
+    bootle_error_t err = rules_get_lkm(&rules);
+    if (err == BOOTLE_OK) err = yara_rules_status();
+    if (err != BOOTLE_OK) return err;
 
     LOG_INFO("Scanning kernel modules in directory: %s", lib_modules_dir);
     lkm_walk_t *w = calloc(1, sizeof(*w));
-    if (!w) return BOOTO_ERR_OUT_OF_MEMORY;
+    if (!w) return BOOTLE_ERR_OUT_OF_MEMORY;
     // Canonical paths on both sides, so each walked path starts with the root it resolves in.
     char dir[PATH_MAX];
     if (!realpath(lib_modules_dir, dir) || !realpath(root ? root : dir, w->root)) {
@@ -433,13 +433,13 @@ booto_error_t kernel_inspect_directory(const char *root, const char *lib_modules
              result->modules_scanned, result->threats_detected);
     if (missing_tools != 0) {
         LOG_ERROR("Compressed kernel modules were left uninspected because a decompressor is missing");
-        return BOOTO_ERR_NOT_FOUND;
+        return BOOTLE_ERR_NOT_FOUND;
     }
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-booto_error_t kernel_inspect_vmlinuz(const char *vmlinuz_path, kernel_scan_result_t *result) {
-    if (!vmlinuz_path || !result) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t kernel_inspect_vmlinuz(const char *vmlinuz_path, kernel_scan_result_t *result) {
+    if (!vmlinuz_path || !result) return BOOTLE_ERR_INVALID_ARG;
 
     (void)result;
     LOG_INFO("Inspecting kernel image: %s", vmlinuz_path);
@@ -451,5 +451,5 @@ booto_error_t kernel_inspect_vmlinuz(const char *vmlinuz_path, kernel_scan_resul
         LOG_WARN("Could not read kernel image '%s'", vmlinuz_path);
     }
 
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }

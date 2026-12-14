@@ -1,9 +1,9 @@
-.TH BOOTO-CHECKS 7 2026-11-09 "Booto" "Miscellaneous"
+.TH BOOTLE-CHECKS 7 2026-11-09 "Bootle" "Miscellaneous"
 .SH NAME
-booto-checks \- every finding Booto can report, what it means, and what to do
+bootle-checks \- every finding Bootle can report, what it means, and what to do
 .SH DESCRIPTION
 Each finding in a
-.BR booto (1)
+.BR bootle (1)
 scan carries a rule ID, a severity and the file or sector it was found in.
 This page lists every rule ID by engine.
 .PP
@@ -200,7 +200,7 @@ which x86-64 firmware never runs.
 .TP
 .BR UEFI_AUTHENTICODE_UNSUPPORTED " (HIGH for x86-64 BOOT*.EFI and shim; MEDIUM otherwise)"
 The file is signed only with a SHA-1 or SHA-384 Authenticode digest, which
-booto does not re-hash, so the signature is not known to cover the image. A
+bootle does not re-hash, so the signature is not known to cover the image. A
 dual-signed file (SHA-1 with a nested or second SHA-256 signature) is checked
 by its SHA-256 signature and is not reported. A PE on the ESP that cannot be
 read or parsed is not a finding: it makes the scan INCOMPLETE.
@@ -209,7 +209,7 @@ read or parsed is not a finding: it makes the scan INCOMPLETE.
 The signature table is malformed or its PKCS#7 signature does not verify.
 OEM firmware capsules
 .RI ( .cap ", " .rcv )
-wrap a signed layout booto does not parse, so they are MEDIUM.
+wrap a signed layout bootle does not parse, so they are MEDIUM.
 .TP
 .BR UEFI_FIRST_STAGE_NOT_MICROSOFT " (HIGH; MEDIUM for OEM boot tools)"
 A first-stage loader (a file named boot* or shim*) carries a valid signature
@@ -947,9 +947,9 @@ is looked up among the EFI applications in the newest boot log Windows saved und
 a Windows update does this, and so does a bootkit that swaps it.
 The line is printed as
 .B Measured boot
-and never changes the verdict. The live TPM log is not used: it describes Booto's own boot.
+and never changes the verdict. The live TPM log is not used: it describes Bootle's own boot.
 .SH FIRMWARE AUDIT
-Runs on the machine Booto booted on, in device mode. Each check is
+Runs on the machine Bootle booted on, in device mode. Each check is
 .BR ok ,
 .B issue
 or
@@ -1050,4 +1050,4 @@ read: a descriptor the host CPU may rewrite lets malware unlock the ME region
 (fwupd Spi.Descriptor). IFD v1 and v2 are recognised by their read clock;
 other layouts are not reported.
 .SH SEE ALSO
-.BR booto (1)
+.BR bootle (1)

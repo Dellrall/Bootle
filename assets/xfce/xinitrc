@@ -1,14 +1,14 @@
 #!/bin/sh
-# X session of the Booto live desktop, started by booto-desktop. booto-gui starts from ~/.config/autostart.
+# X session of the Bootle live desktop, started by bootle-desktop. bootle-gui starts from ~/.config/autostart.
 # Skip spawning at-spi-bus-launcher when no screen reader ships; remove if accessibility support is added.
 export NO_AT_BRIDGE=1
 xsetroot -solid '#0f1419'
-# booto-gui creates the ready file once its window is up; clear any left from an earlier session.
-rm -f /tmp/booto-gui.ready /tmp/booto-splash.pid
+# bootle-gui creates the ready file once its window is up; clear any left from an earlier session.
+rm -f /tmp/bootle-gui.ready /tmp/bootle-splash.pid
 eval "$(dbus-launch --sh-syntax --exit-with-x11)"
-# Splash over the slate until booto-gui is up (it quits by itself after 12 s at the latest).
-if [ -x /usr/local/bin/booto-splash ]; then
-    /usr/local/bin/booto-splash --timeout 12 > /dev/null 2>&1 &
+# Splash over the slate until bootle-gui is up (it quits by itself after 12 s at the latest).
+if [ -x /usr/local/bin/bootle-splash ]; then
+    /usr/local/bin/bootle-splash --timeout 12 > /dev/null 2>&1 &
 fi
 # xfdesktop keys its backdrop by connector name: paint every connected output solid slate, never a wallpaper.
 for out in $(xrandr 2>/dev/null | awk '$2 == "connected" {print $1}'); do

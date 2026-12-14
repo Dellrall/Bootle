@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Bootle Manual
+Comment=Read the bootle manual page
+Exec=xfce4-terminal --title=Bootle-manual -x man bootle
+Icon=help-browser
+Terminal=false
+Categories=System;Documentation;

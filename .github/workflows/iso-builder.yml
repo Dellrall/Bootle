@@ -1,4 +1,4 @@
-name: Booto Live ISO Build & Release
+name: Bootle Live ISO Build & Release
 
 on:
   workflow_dispatch:
@@ -44,9 +44,9 @@ jobs:
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
-            ISO_NAME="booto-${TAG}-amd64.iso"
+            ISO_NAME="bootle-${TAG}-amd64.iso"
           else
-            ISO_NAME="booto-live-amd64.iso"
+            ISO_NAME="bootle-live-amd64.iso"
           fi
           echo "Building ISO with filename: ${ISO_NAME}"
           sudo ./scripts/build_iso.sh "${ISO_NAME}"
@@ -60,7 +60,7 @@ jobs:
         if: "!startsWith(github.ref, 'refs/tags/v')"
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: booto-live-amd64-iso
+          name: bootle-live-amd64-iso
           path: |
             dist/*.iso
             dist/*.sha256
@@ -85,9 +85,9 @@ jobs:
                   notes = match.group(1).strip()
                   notes = re.sub(r'\n---\s*$', '', notes).strip()
               else:
-                  notes = '### Booto Release ' + ver + '\n\nStandalone Amnesic Live OS for Offline Forensic Rootkit & Bootkit Detection.'
+                  notes = '### Bootle Release ' + ver + '\n\nStandalone Amnesic Live OS for Offline Forensic Rootkit & Bootkit Detection.'
           except Exception as e:
-              notes = '### Booto Release ' + ver + '\n\nStandalone Amnesic Live OS for Offline Forensic Rootkit & Bootkit Detection.'
+              notes = '### Bootle Release ' + ver + '\n\nStandalone Amnesic Live OS for Offline Forensic Rootkit & Bootkit Detection.'
           with open('release_notes.md', 'w') as out:
               out.write(notes)
           "

@@ -17,7 +17,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static char g_root[] = "/tmp/test_booto_win_XXXXXX";
+static char g_root[] = "/tmp/test_bootle_win_XXXXXX";
 
 /* Minimal PE32+; with_cert adds a garbage certificate table, so its signature does not verify. */
 static size_t build_pe(uint8_t *b, size_t cap, bool with_cert) {
@@ -96,14 +96,14 @@ static void test_scan(void) {
     put("WINDOWS/system32/Drivers/notes.txt", b, len);
 
     winboot_scan_result_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
     ASSERT_INT_EQ(r->files_checked, 4, "ntoskrnl, hal and two drivers checked; .txt ignored");
     ASSERT_TRUE(has_finding(r, "NTOSKRNL.EXE", "no embedded signature"), "Unsigned kernel flagged");
     ASSERT_TRUE(has_finding(r, "hal.dll", "not a valid PE"), "Non-PE core file flagged");
     ASSERT_TRUE(has_finding(r, "broken.SYS", "does not verify"), "Broken driver signature flagged");
     ASSERT_INT_EQ(r->threats_detected, 3, "Unsigned driver is not a finding");
     ASSERT_INT_EQ(r->drivers_unsigned, 1, "Unsigned driver counted");
-    ASSERT_INT_EQ(winboot_scan_rootfs("/nonexistent", r), BOOTO_ERR_NOT_FOUND, "No Windows dir");
+    ASSERT_INT_EQ(winboot_scan_rootfs("/nonexistent", r), BOOTLE_ERR_NOT_FOUND, "No Windows dir");
     free(r);
     TEST_PASS("test_scan");
 }
@@ -118,7 +118,7 @@ static void test_oversized_driver(void) {
     put("WINDOWS/system32/Drivers/big.sys", b, len);
     ASSERT_INT_EQ(truncate(p, 65L * 1024 * 1024), 0, "Sparse 65 MiB driver");
     winboot_scan_result_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
     ASSERT_TRUE(!has_finding(r, "big.sys", "not a valid PE"), "Oversized driver is not called corrupt");
     ASSERT_TRUE(r->not_checked >= 1, "Oversized driver counted not_checked");
     ASSERT_TRUE(has_finding(r, "hal.dll", "not a valid PE"), "Non-PE core file still flagged");
@@ -127,7 +127,7 @@ static void test_oversized_driver(void) {
     TEST_PASS("test_oversized_driver");
 }
 
-/* A core file booto cannot verify (SHA-1 only) is no finding, but it is counted so the verdict cannot be CLEAN. */
+/* A core file bootle cannot verify (SHA-1 only) is no finding, but it is counted so the verdict cannot be CLEAN. */
 static void test_core_unverified(void) {
     TEST_START("test_core_unverified");
     static uint8_t b[0x2000];
@@ -136,7 +136,7 @@ static void test_core_unverified(void) {
     size_t len = sign_pe_ex(b, sizeof(b), key, cert, true, NULL, 0);
     put("WINDOWS/system32/winload.efi", b, len);
     winboot_scan_result_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
     ASSERT_INT_EQ(r->core_unverified, 1, "SHA-1-only winload is unverified");
     ASSERT_TRUE(!has_finding(r, "winload.efi", ""), "Unverified is not a finding");
     len = sign_pe_ex(b, sizeof(b), key, cert, true, NULL, 0);
@@ -144,7 +144,7 @@ static void test_core_unverified(void) {
     char p[512];
     snprintf(p, sizeof(p), "%s/WINDOWS/system32/winload.efi", g_root);
     unlink(p);
-    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
     ASSERT_INT_EQ(r->core_unverified, 0, "A SHA-1-only driver is not a core file");
     snprintf(p, sizeof(p), "%s/WINDOWS/system32/Drivers/sha1.sys", g_root);
     unlink(p);
@@ -175,7 +175,7 @@ static void test_measured_boot(void) {
     TEST_START("test_measured_boot");
     bool found = true;
     char name[64];
-    ASSERT_INT_EQ(winboot_measured_has(g_root, "ab", &found, name, sizeof(name)), BOOTO_ERR_NOT_FOUND, "No log dir");
+    ASSERT_INT_EQ(winboot_measured_has(g_root, "ab", &found, name, sizeof(name)), BOOTLE_ERR_NOT_FOUND, "No log dir");
     mk("WINDOWS/Logs");
     mk("WINDOWS/Logs/MeasuredBoot");
     uint8_t b[256];
@@ -186,35 +186,35 @@ static void test_measured_boot(void) {
 
     char hex[65];
     for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "ab");
-    ASSERT_INT_EQ(winboot_measured_has(g_root, hex, &found, name, sizeof(name)), BOOTO_OK, "Newest log parses");
+    ASSERT_INT_EQ(winboot_measured_has(g_root, hex, &found, name, sizeof(name)), BOOTLE_OK, "Newest log parses");
     ASSERT_TRUE(found, "Hash measured by the last boot is found");
     ASSERT_STR_EQ(name, "0000000002-0000000000.log", "Newest log is used");
     for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "11");
-    ASSERT_INT_EQ(winboot_measured_has(g_root, hex, &found, name, sizeof(name)), BOOTO_OK, "Newest log parses");
+    ASSERT_INT_EQ(winboot_measured_has(g_root, hex, &found, name, sizeof(name)), BOOTLE_OK, "Newest log parses");
     ASSERT_TRUE(!found, "Hash from an older boot only is not found");
 
     put("WINDOWS/Logs/MeasuredBoot/0000000003-0000000000.log", b, 40);
-    ASSERT_INT_EQ(winboot_measured_has(g_root, hex, &found, name, sizeof(name)), BOOTO_ERR_CORRUPT_DATA,
+    ASSERT_INT_EQ(winboot_measured_has(g_root, hex, &found, name, sizeof(name)), BOOTLE_ERR_CORRUPT_DATA,
                   "Truncated log is malformed");
 
     // A planted FIFO must not hang the read, nor a symlink lead outside the target.
     char p[600], q[600];
     snprintf(p, sizeof(p), "%s/WINDOWS/Logs/MeasuredBoot/0000000004-0000000000.log", g_root);
     ASSERT_TRUE(mkfifo(p, 0600) == 0, "FIFO created");
-    ASSERT_INT_EQ(winboot_measured_has(g_root, hex, &found, name, sizeof(name)), BOOTO_ERR_IO, "FIFO log refused");
+    ASSERT_INT_EQ(winboot_measured_has(g_root, hex, &found, name, sizeof(name)), BOOTLE_ERR_IO, "FIFO log refused");
     unlink(p);
     snprintf(q, sizeof(q), "%s/outside.log", g_root);
     len = build_log(b, 0x11);
     put("outside.log", b, len);
     ASSERT_TRUE(symlink(q, p) == 0, "Symlink created");
-    ASSERT_INT_EQ(winboot_measured_has(g_root, hex, &found, name, sizeof(name)), BOOTO_ERR_IO, "Symlinked log refused");
+    ASSERT_INT_EQ(winboot_measured_has(g_root, hex, &found, name, sizeof(name)), BOOTLE_ERR_IO, "Symlinked log refused");
     ASSERT_TRUE(!found, "Symlinked log not read");
     unlink(p);
     unlink(q);
     snprintf(p, sizeof(p), "%s/WINDOWS/Logs", g_root);
     snprintf(q, sizeof(q), "%s/Logs.real", g_root);
     ASSERT_TRUE(rename(p, q) == 0 && symlink(q, p) == 0, "Logs dir replaced by a symlink");
-    ASSERT_INT_EQ(winboot_measured_has(g_root, hex, &found, name, sizeof(name)), BOOTO_ERR_NOT_FOUND,
+    ASSERT_INT_EQ(winboot_measured_has(g_root, hex, &found, name, sizeof(name)), BOOTLE_ERR_NOT_FOUND,
                   "Symlinked Logs dir not followed");
     unlink(p);
     ASSERT_TRUE(rename(q, p) == 0, "Logs dir restored");
@@ -224,7 +224,7 @@ static void test_measured_boot(void) {
 static void test_orchestrator(void) {
     TEST_START("test_orchestrator");
     forensic_scan_report_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTLE_OK, "Scan runs");
     ASSERT_INT_EQ(r->status[SCAN_MOD_WINBOOT], SCAN_STATUS_OK, "Windows engine ran");
     ASSERT_INT_EQ(r->status[SCAN_MOD_KERNEL], SCAN_STATUS_NA, "Linux kernel engine skipped");
     ASSERT_INT_EQ(r->status[SCAN_MOD_PKG], SCAN_STATUS_NA, "Package engine skipped");
@@ -264,7 +264,7 @@ static void test_boot_start(void) {
     put("WINDOWS/system32/config/SYSTEM", g_hive, hv_root(&h, hv_key(&h, "ROOT", top, 2, NULL, 0)));
 
     winboot_scan_result_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
     ASSERT_INT_EQ(r->boot_start, 5, "Five boot-start services");
     ASSERT_TRUE(has_finding(r, "Evil/hidden.sys", "does not verify"), "Boot-start driver outside drivers checked");
     ASSERT_TRUE(has_finding(r, "Drivers/bootkit.dll", "does not verify"), "Non-.sys boot-start driver in drivers checked");
@@ -285,7 +285,7 @@ static void test_bcd(void) {
     char esp[512];
     snprintf(esp, sizeof(esp), "%s/esp", g_root);
     winboot_scan_result_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(winboot_check_bcd(esp, r), BOOTO_ERR_NOT_FOUND, "No BCD store");
+    ASSERT_INT_EQ(winboot_check_bcd(esp, r), BOOTLE_ERR_NOT_FOUND, "No BCD store");
 
     for (int bad = 0; bad < 2; bad++) {
         hv_t h;
@@ -300,7 +300,7 @@ static void test_bcd(void) {
         uint32_t objs = hv_key(&h, "Objects", &obj, 1, NULL, 0);
         put("esp/EFI/Microsoft/Boot/BCD", g_hive, hv_root(&h, hv_key(&h, "NewStoreRoot", &objs, 1, NULL, 0)));
         memset(r, 0, sizeof(*r));
-        ASSERT_INT_EQ(winboot_check_bcd(esp, r), BOOTO_OK, "BCD read");
+        ASSERT_INT_EQ(winboot_check_bcd(esp, r), BOOTLE_OK, "BCD read");
         ASSERT_INT_EQ(r->threats_detected, bad ? 2 : 0, "Findings only when tampered");
     }
     ASSERT_TRUE(has_finding(r, "BCD", "testsigning"), "testsigning flagged");
@@ -324,13 +324,13 @@ static void test_bcd(void) {
         uint32_t objs = hv_key(&h, "Objects", &obj, 1, NULL, 0);
         put("esp/EFI/Microsoft/Boot/BCD", g_hive, hv_root(&h, hv_key(&h, "NewStoreRoot", &objs, 1, NULL, 0)));
         memset(r, 0, sizeof(*r));
-        ASSERT_INT_EQ(winboot_check_bcd(esp, r), BOOTO_OK, "BCD read");
+        ASSERT_INT_EQ(winboot_check_bcd(esp, r), BOOTLE_OK, "BCD read");
         ASSERT_INT_EQ(r->threats_detected, loaders[i].bad ? 1 : 0, loaders[i].app);
         if (loaders[i].bad) ASSERT_INT_EQ(r->findings[0].severity, SEVERITY_CRITICAL, "Rogue loader is CRITICAL");
     }
     put("esp/EFI/Microsoft/Boot/BCD", (const uint8_t *)"junk", 4);
     memset(r, 0, sizeof(*r));
-    ASSERT_INT_EQ(winboot_check_bcd(esp, r), BOOTO_OK, "Junk BCD read");
+    ASSERT_INT_EQ(winboot_check_bcd(esp, r), BOOTLE_OK, "Junk BCD read");
     ASSERT_TRUE(has_finding(r, "BCD", "not a valid"), "Junk BCD flagged");
     free(r);
     TEST_PASS("test_bcd");
@@ -374,7 +374,7 @@ static void test_persistence(void) {
         put("WINDOWS/system32/config/SOFTWARE", g_hive, software_hive(bad));
         put("WINDOWS/system32/sethc.exe", (const uint8_t *)(bad ? "MZ cmd" : "MZ sethc"), bad ? 6 : 8);
         if (bad) put("ProgramData/Microsoft/Windows/Start Menu/Programs/StartUp/svc.vbs", (const uint8_t *)"x", 1);
-        ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+        ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
         for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); i++)
             ASSERT_TRUE(has_rule(r, rules[i], "") == (bad == 1), rules[i]);
     }
@@ -410,7 +410,7 @@ static void test_winlogon_entries(void) {
     winboot_scan_result_t *r = calloc(1, sizeof(*r));
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         put("WINDOWS/system32/config/SOFTWARE", g_hive, winlogon_hive(cases[i].shell, cases[i].userinit));
-        ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+        ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
         ASSERT_TRUE(has_rule(r, "WIN_WINLOGON_SHELL", "") == cases[i].bad, cases[i].shell);
         ASSERT_TRUE(has_rule(r, "WIN_WINLOGON_USERINIT", "") == cases[i].bad, cases[i].userinit);
     }
@@ -431,7 +431,7 @@ static size_t ifeo_hive(const char *exe, const char *debugger) {
     return hv_root(&h, hv_key(&h, "ROOT", &ms, 1, NULL, 0));
 }
 
-static booto_severity_t rule_severity(const winboot_scan_result_t *r, const char *rule) {
+static bootle_severity_t rule_severity(const winboot_scan_result_t *r, const char *rule) {
     for (int i = 0; i < r->threats_detected; i++)
         if (strcmp(r->findings[i].rule_id, rule) == 0) return r->findings[i].severity;
     return SEVERITY_INFO;
@@ -440,7 +440,7 @@ static booto_severity_t rule_severity(const winboot_scan_result_t *r, const char
 /* The stock IFEO sample key with ntsd -d is how Windows ships; any other debugger there, or on sethc.exe, is not. */
 static void test_ifeo_sample(void) {
     TEST_START("test_ifeo_sample");
-    static const struct { const char *exe, *dbg, *rule; booto_severity_t sev; } cases[] = {
+    static const struct { const char *exe, *dbg, *rule; bootle_severity_t sev; } cases[] = {
         { "Your Image File Name Here without a path", "ntsd -d", NULL, SEVERITY_INFO },
         { "YOUR IMAGE FILE NAME HERE WITHOUT A PATH", "NTSD -D", NULL, SEVERITY_INFO },
         { "Your Image File Name Here without a path", "C:\\Users\\Public\\evil.exe", "WIN_IFEO_DEBUGGER", SEVERITY_MEDIUM },
@@ -452,7 +452,7 @@ static void test_ifeo_sample(void) {
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         put("WINDOWS/system32/config/SOFTWARE", g_hive, ifeo_hive(cases[i].exe, cases[i].dbg));
         memset(r, 0, sizeof(*r));
-        ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+        ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
         bool any = has_rule(r, "WIN_IFEO_DEBUGGER", "") || has_rule(r, "WIN_IFEO_ACCESSIBILITY", "");
         ASSERT_TRUE(any == (cases[i].rule != NULL), cases[i].dbg);
         if (cases[i].rule) ASSERT_INT_EQ(rule_severity(r, cases[i].rule), cases[i].sev, cases[i].exe);
@@ -502,7 +502,7 @@ static void test_long_run_name(void) {
         uint32_t w = hv_key(&h, "Windows", &cv, 1, NULL, 0);
         uint32_t ms = hv_key(&h, "Microsoft", &w, 1, NULL, 0);
         put("WINDOWS/system32/config/SOFTWARE", g_hive, hv_root(&h, hv_key(&h, "ROOT", &ms, 1, NULL, 0)));
-        ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+        ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
         ASSERT_TRUE(has_rule(r, "WIN_RUN_KEY", "powershell") == (bad == 1), "Long-named Run value checked");
     }
     free(r);
@@ -514,7 +514,7 @@ static void test_no_drivers_dir(void) {
     TEST_START("test_no_drivers_dir");
     char saved[sizeof(g_root)];
     memcpy(saved, g_root, sizeof(g_root));
-    snprintf(g_root, sizeof(g_root), "%s", "/tmp/test_booto_wnd_XXXXXX");
+    snprintf(g_root, sizeof(g_root), "%s", "/tmp/test_bootle_wnd_XXXXXX");
     ASSERT_TRUE(mkdtemp(g_root) != NULL, "Second root created");
     mk("Windows");
     mk("Windows/System32");
@@ -524,7 +524,7 @@ static void test_no_drivers_dir(void) {
     put("Windows/System32/ntoskrnl.exe", b, len);
     put("Windows/System32/config/SOFTWARE", g_hive, software_hive(true));
     winboot_scan_result_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
     ASSERT_TRUE(has_rule(r, "WIN_WINLOGON_SHELL", ""), "SOFTWARE hive checked without a drivers dir");
     free(r);
     char cmd[128];
@@ -551,7 +551,7 @@ static void test_ransomware(void) {
                 snprintf(rel, sizeof(rel), "Users/alice/Documents/photo%d.jpg.bak", i);  // a backup tool's copies
                 put(rel, (const uint8_t *)"x", 1);
             }
-        ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+        ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
         ASSERT_TRUE(has_rule(r, "WIN_RANSOM_ENCRYPTED", "lockbit") == (n == 10), "Ten renamed documents, not nine");
     }
     ASSERT_TRUE(!has_rule(r, "WIN_RANSOM_ENCRYPTED", ".bak"), "Backup copies are not ransomware");
@@ -559,12 +559,12 @@ static void test_ransomware(void) {
     mk("Users/alice/Desktop");
     put("Users/alice/Desktop/HOW_TO_DECRYPT.txt", (const uint8_t *)note, sizeof(note));
     put("Users/alice/Desktop/readme.txt", (const uint8_t *)"Install notes", 13);
-    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
     ASSERT_TRUE(has_rule(r, "WIN_RANSOM_NOTE", "HOW_TO_DECRYPT"), "Note naming an .onion site flagged");
     ASSERT_TRUE(!has_rule(r, "WIN_RANSOM_NOTE", "readme"), "Plain readme not flagged");
     put("Users/alice/Desktop/RESTORE_FILES.txt", (const uint8_t *)"pay at abc.onion", 16);  // .onion is the last 6 bytes
     put("Users/alice/Desktop/recover_notes.txt", (const uint8_t *)"see abc.onio", 12);
-    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
     ASSERT_TRUE(has_rule(r, "WIN_RANSOM_NOTE", "RESTORE_FILES"), "Note ending in .onion flagged");
     ASSERT_TRUE(!has_rule(r, "WIN_RANSOM_NOTE", "recover_notes"), "Note without .onion not flagged");
     mk("Users/bob");
@@ -579,7 +579,7 @@ static void test_ransomware(void) {
             put(rel, (const uint8_t *)"x", 1);
         }
     memset(r, 0, sizeof(*r));
-    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
     for (size_t k = 0; k < sizeof(sets) / sizeof(sets[0]); k++) {
         char want[32];
         snprintf(want, sizeof(want), ".%s, as", sets[k].ext);
@@ -640,13 +640,13 @@ static void test_evtx(void) {
     mk("WINDOWS/system32/winevt/Logs");
     put("WINDOWS/system32/winevt/Logs/Security.evtx", b, len);
     put("WINDOWS/system32/winevt/Logs/System.evtx", b, len);
-    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
     ASSERT_TRUE(!has_rule(r, "WIN_EVTX_LOG_CLEARED", "") && !has_rule(r, "WIN_EVTX_LOG_MISSING", ""),
                 "Intact logs are not flagged");
 
     len = build_evtx(b, 1, true);
     put("WINDOWS/system32/winevt/Logs/Security.evtx", b, len);
-    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
     ASSERT_TRUE(has_rule(r, "WIN_EVTX_LOG_CLEARED", "1102"), "Security log clear flagged");
     ASSERT_TRUE(!has_rule(r, "WIN_EVTX_LOG_CLEARED", "104"), "System log left alone");
 
@@ -660,12 +660,12 @@ static void test_evtx(void) {
         off_t last = 4096 + (off_t)4097 * 65536;  // past the old 256 MiB read cap; the chunks before it are sparse zeros
         ASSERT_TRUE(pwrite(fd, b, 4096, 0) == 4096 && pwrite(fd, b + 4096, 65536, last) == 65536, "Large log written");
         close(fd);
-        ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+        ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
         ASSERT_TRUE(!has_rule(r, "WIN_EVTX_LOG_MISSING", ""), "Large healthy log is not reported missing");
         ASSERT_TRUE(has_rule(r, "WIN_EVTX_LOG_CLEARED", "1102") == (clear == 1), "Clear event past 256 MiB found");
     }
     unlink(p);
-    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
     ASSERT_TRUE(has_rule(r, "WIN_EVTX_LOG_MISSING", "missing"), "Deleted Security log flagged");
     snprintf(p, sizeof(p), "%s/WINDOWS/system32/winevt/Logs/System.evtx", g_root);
     unlink(p);
@@ -703,9 +703,9 @@ static void test_catalog(void) {
     size_t clen_core = build_pe(core, sizeof(core), false);
     core[0x260] ^= 0x33;
     pe_efi_info_t pe;
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(drv, dlen, &pe), BOOTO_OK, "Driver parses");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(drv, dlen, &pe), BOOTLE_OK, "Driver parses");
     hex32(pe.authenticode_sha256, hash);
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(core, clen_core, &pe), BOOTO_OK, "Core file parses");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(core, clen_core, &pe), BOOTLE_OK, "Core file parses");
     hex32(pe.authenticode_sha256, core_hash);
 
     EVP_PKEY *key = EVP_RSA_gen(2048), *other = EVP_RSA_gen(2048);
@@ -736,7 +736,7 @@ static void test_catalog(void) {
     put("WINDOWS/system32/Drivers/catdrv.sys", drv, dlen);
     put("WINDOWS/system32/winload.efi", core, clen_core);
     winboot_scan_result_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
     int unsigned0 = r->drivers_unsigned;
     ASSERT_INT_EQ(r->catalog_signed, 0, "No catalogs, nothing catalog-signed");
     ASSERT_TRUE(has_finding(r, "winload.efi", "no embedded signature"), "Uncataloged unsigned core file flagged");
@@ -747,12 +747,12 @@ static void test_catalog(void) {
     put(CATDIR "/core.cat", cat, fixture_catalog(cat, sizeof(cat), key, cert, core_hash));
     put(CATDIR "/broken.cat", bad, clen);
     put(CATDIR "/short.cat", bad, 40);
-    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
     ASSERT_INT_EQ(r->catalog_signed, 0, "Microsoft roots reject test-signed catalogs");
     ASSERT_INT_EQ(r->drivers_unsigned, unsigned0, "Driver still counted unsigned");
 
     winboot_set_catalog_ca(ca, (size_t)ca_len);
-    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
     ASSERT_INT_EQ(r->catalog_signed, 2, "Cataloged driver and core file are catalog-signed");
     ASSERT_INT_EQ(r->drivers_unsigned, unsigned0 - 1, "Cataloged driver is not counted unsigned");
     ASSERT_TRUE(!has_finding(r, "winload.efi", ""), "Cataloged core file is not a finding");
@@ -761,7 +761,7 @@ static void test_catalog(void) {
     core[0x261] ^= 1;
     put("WINDOWS/system32/Drivers/catdrv.sys", drv, dlen);
     put("WINDOWS/system32/winload.efi", core, clen_core);
-    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
     ASSERT_INT_EQ(r->catalog_signed, 0, "Changed files no longer match the catalog");
     ASSERT_INT_EQ(r->drivers_unsigned, unsigned0, "Changed driver counted unsigned");
     ASSERT_TRUE(has_finding(r, "winload.efi", "no embedded signature"), "Changed core file flagged");

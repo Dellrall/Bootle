@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Booto Debian-Based Live ISO Generator
+# Bootle Debian-Based Live ISO Generator
 # Creates a standalone, bootable hybrid ISO (BIOS + UEFI) with Amnesic Live Boot.
 # ==============================================================================
 set -euo pipefail
@@ -17,15 +17,15 @@ ISO_DATE="$(date -u -d "@${SOURCE_DATE_EPOCH}" +%Y%m%d%H%M%S)00"
 # ISO9660 UUID that xorriso derives from --modification-date; blkid shows it as /dev/disk/by-uuid/<this>.
 ISO_UUID="$(date -u -d "@${SOURCE_DATE_EPOCH}" +%Y-%m-%d-%H-%M-%S)-00"
 
-WORK_DIR="/tmp/booto_iso_workspace"
+WORK_DIR="/tmp/bootle_iso_workspace"
 ROOTFS_DIR="${WORK_DIR}/chroot"
 CD_DIR="${WORK_DIR}/iso_root"
 OUTPUT_DIR="${REPO_ROOT}/dist"
-ISO_NAME="${1:-booto-live-amd64.iso}"
+ISO_NAME="${1:-bootle-live-amd64.iso}"
 DEBIAN_VERSION="bookworm"
 DEBIAN_MIRROR="http://deb.debian.org/debian"
 
-echo "=== Booto Live ISO Build Automation ==="
+echo "=== Bootle Live ISO Build Automation ==="
 echo "Debian Base: ${DEBIAN_VERSION}"
 echo "Output ISO:  ${OUTPUT_DIR}/${ISO_NAME}"
 
@@ -63,19 +63,19 @@ in_chroot apt-get update
 # full-upgrade: a kernel security fix bumps the ABI (new linux-image-* package), which plain upgrade holds back.
 in_chroot apt-get -y full-upgrade
 
-echo "[+] Step 2/6: Compiling Booto inside the rootfs..."
+echo "[+] Step 2/6: Compiling Bootle inside the rootfs..."
 # Built against the rootfs's own libraries: a binary from the build host links sonames Debian 12 may not ship.
 BUILD_DEPS="gcc make libc6-dev libssl-dev libsqlite3-dev libyara-dev"
 in_chroot apt-get install -y --no-install-recommends ${BUILD_DEPS}
 # version.h needs git, which the rootfs lacks: generate it here and copy it along with the tracked sources.
 rm -f "${REPO_ROOT}/include/version.h"
 make -C "${REPO_ROOT}" version
-mkdir -p "${ROOTFS_DIR}/tmp/booto-src"
+mkdir -p "${ROOTFS_DIR}/tmp/bootle-src"
 { git -C "${REPO_ROOT}" ls-files -z; printf 'include/version.h\0'; } |
-    tar -C "${REPO_ROOT}" --null -T - -cf - | tar -C "${ROOTFS_DIR}/tmp/booto-src" -xf -
-in_chroot make -C /tmp/booto-src all
-install -m 755 "${ROOTFS_DIR}/tmp/booto-src/bin/booto" "${ROOTFS_DIR}/usr/local/bin/booto"
-rm -rf "${ROOTFS_DIR}/tmp/booto-src"
+    tar -C "${REPO_ROOT}" --null -T - -cf - | tar -C "${ROOTFS_DIR}/tmp/bootle-src" -xf -
+in_chroot make -C /tmp/bootle-src all
+install -m 755 "${ROOTFS_DIR}/tmp/bootle-src/bin/bootle" "${ROOTFS_DIR}/usr/local/bin/bootle"
+rm -rf "${ROOTFS_DIR}/tmp/bootle-src"
 in_chroot apt-get -y purge ${BUILD_DEPS}
 # Default autoremove keeps Suggests/Recommends (apt -> dpkg-dev -> gcc/binutils/sanitizers, ~200 MiB).
 in_chroot apt-get -y --purge -o APT::AutoRemove::SuggestsImportant=false -o APT::AutoRemove::RecommendsImportant=false autoremove
@@ -84,7 +84,7 @@ if in_chroot dpkg-query -W -f='${Status}' gcc 2>/dev/null | grep -q "install ok 
     echo "[-] Error: build toolchain (gcc/cc) leaked into the live ISO."
     exit 1
 fi
-# Default boot mode: a minimal XFCE desktop running booto-gui, plus the inspector's disassembler and the
+# Default boot mode: a minimal XFCE desktop running bootle-gui, plus the inspector's disassembler and the
 # examiner's disk tools (Sleuth Kit, SMART, NVMe, mdadm, ddrescue, btrfs, efibootmgr). No recommends: they pull in automounters.
 DESKTOP_PKGS="xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-video-vesa xserver-xorg-input-libinput xinit x11-xserver-utils dbus-x11 xfwm4 xfce4-panel xfce4-session xfce4-settings xfdesktop4 xfce4-terminal thunar mousepad adwaita-icon-theme gnome-themes-extra fonts-dejavu-core python3-gi gir1.2-gtk-3.0 python3-capstone sleuthkit smartmontools nvme-cli mdadm gddrescue btrfs-progs efibootmgr"
 in_chroot apt-get install -y --no-install-recommends ${DESKTOP_PKGS}
@@ -96,21 +96,21 @@ for bad in udisks2 gvfs gvfs-daemons gvfs-backends thunar-volman; do
     fi
 done
 in_chroot apt-get clean
-# booto-gui and the desktop launchers; the X session and XFCE settings go in with the data files below.
-install -d -m 755 "${ROOTFS_DIR}/usr/local/share/booto/gui"
-install -m 755 "${REPO_ROOT}/gui/booto_gui.py" "${REPO_ROOT}/gui/booto_splash.py" "${ROOTFS_DIR}/usr/local/share/booto/gui/"
-install -m 644 "${REPO_ROOT}/gui/booto_gui_core.py" "${REPO_ROOT}/gui/booto_gui.css" "${ROOTFS_DIR}/usr/local/share/booto/gui/"
-ln -sf /usr/local/share/booto/gui/booto_gui.py "${ROOTFS_DIR}/usr/local/bin/booto-gui"
-ln -sf /usr/local/share/booto/gui/booto_splash.py "${ROOTFS_DIR}/usr/local/bin/booto-splash"
-install -m 644 "${REPO_ROOT}/assets/plymouth/logo.png" "${ROOTFS_DIR}/usr/local/share/booto/logo.png"
-install -m 755 "${REPO_ROOT}/assets/xfce/booto-desktop" "${REPO_ROOT}/assets/xfce/booto-reports" "${ROOTFS_DIR}/usr/local/bin/"
+# bootle-gui and the desktop launchers; the X session and XFCE settings go in with the data files below.
+install -d -m 755 "${ROOTFS_DIR}/usr/local/share/bootle/gui"
+install -m 755 "${REPO_ROOT}/gui/bootle_gui.py" "${REPO_ROOT}/gui/bootle_splash.py" "${ROOTFS_DIR}/usr/local/share/bootle/gui/"
+install -m 644 "${REPO_ROOT}/gui/bootle_gui_core.py" "${REPO_ROOT}/gui/bootle_gui.css" "${ROOTFS_DIR}/usr/local/share/bootle/gui/"
+ln -sf /usr/local/share/bootle/gui/bootle_gui.py "${ROOTFS_DIR}/usr/local/bin/bootle-gui"
+ln -sf /usr/local/share/bootle/gui/bootle_splash.py "${ROOTFS_DIR}/usr/local/bin/bootle-splash"
+install -m 644 "${REPO_ROOT}/assets/plymouth/logo.png" "${ROOTFS_DIR}/usr/local/share/bootle/logo.png"
+install -m 755 "${REPO_ROOT}/assets/xfce/bootle-desktop" "${REPO_ROOT}/assets/xfce/bootle-reports" "${ROOTFS_DIR}/usr/local/bin/"
 in_chroot python3 -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' ||
     { echo "[-] Error: GTK 3 for Python does not load in the live system."; exit 1; }
 in_chroot python3 -c 'import capstone' || { echo "[-] Error: capstone for Python does not load in the live system."; exit 1; }
-in_chroot /usr/local/bin/booto-gui --help > /dev/null || { echo "[-] Error: booto-gui does not start."; exit 1; }
-in_chroot /usr/local/bin/booto-splash --help > /dev/null || { echo "[-] Error: booto-splash does not start."; exit 1; }
+in_chroot /usr/local/bin/bootle-gui --help > /dev/null || { echo "[-] Error: bootle-gui does not start."; exit 1; }
+in_chroot /usr/local/bin/bootle-splash --help > /dev/null || { echo "[-] Error: bootle-splash does not start."; exit 1; }
 # Precompile GUI bytecode with checked-hash so SOURCE_DATE_EPOCH mtime clamping never invalidates .pyc files.
-in_chroot python3 -m compileall -q --invalidation-mode checked-hash /usr/local/share/booto/gui
+in_chroot python3 -m compileall -q --invalidation-mode checked-hash /usr/local/share/bootle/gui
 # Secure Boot: Debian's shim (signed by Microsoft) loads Debian's signed GRUB, which checks Debian's signed kernel.
 # With Secure Boot off shim runs the same GRUB unchecked, so one chain boots both ways.
 SIGNED_DIR="${WORK_DIR}/signed"
@@ -119,15 +119,15 @@ mv "${ROOTFS_DIR}/tmp/signed" "${SIGNED_DIR}"
 # Remove apt lists and binary caches after the last apt-get call (~169 MB uncompressed).
 rm -rf "${ROOTFS_DIR}/var/lib/apt/lists"/* "${ROOTFS_DIR}/var/cache/apt"/*.bin \
        "${ROOTFS_DIR}/var/cache/debconf"/*-old "${ROOTFS_DIR}/var/log"/*.log "${ROOTFS_DIR}/var/log/apt"/*
-if in_chroot ldd /usr/local/bin/booto | grep -q "not found"; then
-    in_chroot ldd /usr/local/bin/booto
-    echo "[-] Error: booto needs a library the live system does not ship."
+if in_chroot ldd /usr/local/bin/bootle | grep -q "not found"; then
+    in_chroot ldd /usr/local/bin/bootle
+    echo "[-] Error: bootle needs a library the live system does not ship."
     exit 1
 fi
-# Every program booto runs at scan time (grep execlp/execvp in src/ when adding one).
+# Every program bootle runs at scan time (grep execlp/execvp in src/ when adding one).
 # Then everything the desktop session runs (assets/xfce).
 for tool in bash cryptsetup vgchange lvs pvs xz gzip zstd lz4 bzip2 flashrom systemctl man vi nano sgdisk partx wipefs mkfs.ext4 udevadm \
-            booto-gui booto-splash booto-desktop booto-reports startx Xorg xsetroot xrandr xfconf-query dbus-launch startxfce4 thunar xfce4-terminal \
+            bootle-gui bootle-splash bootle-desktop bootle-reports startx Xorg xsetroot xrandr xfconf-query dbus-launch startxfce4 thunar xfce4-terminal \
             mactime smartctl nvme; do
     in_chroot sh -c "command -v ${tool}" > /dev/null || { echo "[-] Error: live system lacks ${tool}."; exit 1; }
 done
@@ -135,9 +135,9 @@ done
 for fs in dev sys proc; do umount "${ROOTFS_DIR}/${fs}"; done
 trap - EXIT
 
-echo "[+] Step 3/6: Installing Booto data files into rootfs..."
+echo "[+] Step 3/6: Installing Bootle data files into rootfs..."
 # Prune third-party man pages, non-English locales, docs (keep copyright), extra console fonts and giant bitmap icons
-# BEFORE installing Booto's own man pages. Never prune hwdb.d (SOURCE_DATE_EPOCH can trigger systemd-hwdb-update).
+# BEFORE installing Bootle's own man pages. Never prune hwdb.d (SOURCE_DATE_EPOCH can trigger systemd-hwdb-update).
 rm -rf "${ROOTFS_DIR}/usr/share/man"/* "${ROOTFS_DIR}/var/cache/man"/*
 find "${ROOTFS_DIR}/usr/share/locale" -mindepth 1 -maxdepth 1 -type d ! -name 'en*' -exec rm -rf {} + 2>/dev/null || true
 find "${ROOTFS_DIR}/usr/share/doc" -mindepth 2 ! -name 'copyright' -delete 2>/dev/null || true
@@ -145,24 +145,24 @@ find "${ROOTFS_DIR}/usr/share/consolefonts" -mindepth 1 ! -name 'Uni2-Terminus*'
 rm -rf "${ROOTFS_DIR}/usr/share/icons/Adwaita/64x64" "${ROOTFS_DIR}/usr/share/icons/Adwaita/96x96" \
        "${ROOTFS_DIR}/usr/share/icons/Adwaita/256x256" "${ROOTFS_DIR}/usr/share/icons/Adwaita/512x512"
 chroot "${ROOTFS_DIR}" gtk-update-icon-cache -f /usr/share/icons/Adwaita 2>/dev/null || true
-install -d -m 755 "${ROOTFS_DIR}/usr/share/booto/rules"
+install -d -m 755 "${ROOTFS_DIR}/usr/share/bootle/rules"
 install -m 644 "${REPO_ROOT}"/rules/*.json "${REPO_ROOT}"/rules/*.json.sig \
-    "${REPO_ROOT}"/rules/*.yar "${REPO_ROOT}"/rules/*.yar.sig "${ROOTFS_DIR}/usr/share/booto/rules/"
-install -m 644 "${REPO_ROOT}/LICENSE" "${ROOTFS_DIR}/usr/share/booto/LICENSE"
-install -D -m 644 "${REPO_ROOT}/man/booto.1" "${ROOTFS_DIR}/usr/share/man/man1/booto.1"
-install -D -m 644 "${REPO_ROOT}/man/booto-checks.7" "${ROOTFS_DIR}/usr/share/man/man7/booto-checks.7"
+    "${REPO_ROOT}"/rules/*.yar "${REPO_ROOT}"/rules/*.yar.sig "${ROOTFS_DIR}/usr/share/bootle/rules/"
+install -m 644 "${REPO_ROOT}/LICENSE" "${ROOTFS_DIR}/usr/share/bootle/LICENSE"
+install -D -m 644 "${REPO_ROOT}/man/bootle.1" "${ROOTFS_DIR}/usr/share/man/man1/bootle.1"
+install -D -m 644 "${REPO_ROOT}/man/bootle-checks.7" "${ROOTFS_DIR}/usr/share/man/man7/bootle-checks.7"
 # man pages and logs page through less: arrows, j/k, PgUp/PgDn and the mouse wheel scroll; q quits.
 printf 'PAGER=less\nMANPAGER=less\nLESS="-R --mouse --wheel-lines=3"\n' >> "${ROOTFS_DIR}/etc/environment"
 # The dbx rules derive from Microsoft's secureboot_objects (BSD-2-Clause-Patent): ship its notice.
-install -m 644 "${REPO_ROOT}/rules/sources/secureboot_objects-License.txt" "${ROOTFS_DIR}/usr/share/booto/rules/"
+install -m 644 "${REPO_ROOT}/rules/sources/secureboot_objects-License.txt" "${ROOTFS_DIR}/usr/share/bootle/rules/"
 # The firmware audit reads SMM/SMRR lock bits through /dev/cpu/N/msr (read-only).
 install -d -m 755 "${ROOTFS_DIR}/etc/modules-load.d"
-echo "msr" > "${ROOTFS_DIR}/etc/modules-load.d/booto.conf"
-# Write blocker: every disk except the Booto USB is read-only from the moment udev sees it.
-install -D -m 644 "${REPO_ROOT}/assets/udev/90-booto-readonly.rules" "${ROOTFS_DIR}/etc/udev/rules.d/90-booto-readonly.rules"
-install -D -m 755 "${REPO_ROOT}/assets/udev/booto-ro" "${ROOTFS_DIR}/usr/local/sbin/booto-ro"
-install -m 755 "${REPO_ROOT}/assets/booto-storage" "${ROOTFS_DIR}/usr/local/sbin/booto-storage"
-# Never auto-activate LVM on the suspect disks; Booto activates a volume group read-only on request.
+echo "msr" > "${ROOTFS_DIR}/etc/modules-load.d/bootle.conf"
+# Write blocker: every disk except the Bootle USB is read-only from the moment udev sees it.
+install -D -m 644 "${REPO_ROOT}/assets/udev/90-bootle-readonly.rules" "${ROOTFS_DIR}/etc/udev/rules.d/90-bootle-readonly.rules"
+install -D -m 755 "${REPO_ROOT}/assets/udev/bootle-ro" "${ROOTFS_DIR}/usr/local/sbin/bootle-ro"
+install -m 755 "${REPO_ROOT}/assets/bootle-storage" "${ROOTFS_DIR}/usr/local/sbin/bootle-storage"
+# Never auto-activate LVM on the suspect disks; Bootle activates a volume group read-only on request.
 rm -f "${ROOTFS_DIR}"/lib/udev/rules.d/69-lvm*.rules
 # Its initramfs hook copies those rules and fails without them; the live initramfs needs no LVM.
 rm -f "${ROOTFS_DIR}"/usr/share/initramfs-tools/hooks/lvm2 "${ROOTFS_DIR}"/usr/share/initramfs-tools/scripts/*/lvm2
@@ -173,13 +173,13 @@ chroot "${ROOTFS_DIR}" systemctl mask lvm2-monitor.service lvm2-lvmpolld.socket
 chroot "${ROOTFS_DIR}" systemctl mask e2scrub_all.timer e2scrub_reap.service fstrim.timer apt-daily.timer apt-daily-upgrade.timer man-db.timer \
                                       console-setup.service systemd-pstore.service dpkg-db-backup.timer systemd-journal-flush.service
 install -d -m 755 "${ROOTFS_DIR}/etc/systemd/journald.conf.d"
-printf '[Journal]\nStorage=volatile\n' > "${ROOTFS_DIR}/etc/systemd/journald.conf.d/booto.conf"
+printf '[Journal]\nStorage=volatile\n' > "${ROOTFS_DIR}/etc/systemd/journald.conf.d/bootle.conf"
 # smartd polls every disk on boot and nvmefc-boot-connections attaches NVMe-over-FC disks: no daemon touches a
 # suspect disk. Disable first: the enabled smartd.service alias symlink makes masking that name fail.
 chroot "${ROOTFS_DIR}" systemctl disable smartmontools.service
 chroot "${ROOTFS_DIR}" systemctl mask smartmontools.service smartd.service nvmefc-boot-connections.service
 # mdadm must never assemble or check an array by itself: its udev rules incrementally assemble every member that
-# appears, mdmonitor/mdcheck write to arrays, and its initramfs hook copies those rules. Booto assembles read-only on request.
+# appears, mdmonitor/mdcheck write to arrays, and its initramfs hook copies those rules. Bootle assembles read-only on request.
 rm -f "${ROOTFS_DIR}"/lib/udev/rules.d/*md-raid*.rules "${ROOTFS_DIR}"/lib/udev/rules.d/*md-clustered*.rules
 rm -f "${ROOTFS_DIR}"/usr/share/initramfs-tools/hooks/mdadm "${ROOTFS_DIR}"/usr/share/initramfs-tools/scripts/*/mdadm
 # Disable first (mdmonitor/timers are enabled by the package): an enabled alias symlink makes masking fail.
@@ -190,17 +190,17 @@ chroot "${ROOTFS_DIR}" systemctl mask mdmonitor.service mdmonitor-oneshot.servic
                                       mdadm-last-resort@.service mdadm-last-resort@.timer
 # gpm passes the mouse to the text console, which forwards it to the TUI as X10 reports
 chroot "${ROOTFS_DIR}" systemctl enable gpm.service
-# Boot splash between GRUB and the TUI; getty@tty1 waits for plymouth to quit, so Booto starts on a clean screen.
-install -d -m 755 "${ROOTFS_DIR}/usr/share/plymouth/themes/booto"
-install -m 644 "${REPO_ROOT}"/assets/plymouth/* "${ROOTFS_DIR}/usr/share/plymouth/themes/booto/"
+# Boot splash between GRUB and the TUI; getty@tty1 waits for plymouth to quit, so Bootle starts on a clean screen.
+install -d -m 755 "${ROOTFS_DIR}/usr/share/plymouth/themes/bootle"
+install -m 644 "${REPO_ROOT}"/assets/plymouth/* "${ROOTFS_DIR}/usr/share/plymouth/themes/bootle/"
 # Real GPUs: without a KMS driver in the initrd, plymouth waits 8 s for one, then the driver loading from the rootfs wipes the boot framebuffer.
 # i915 runs without firmware; amdgpu/nouveau need non-free firmware the ISO does not ship, so they keep the framebuffer fallback.
 echo "i915" >> "${ROOTFS_DIR}/etc/initramfs-tools/modules"
 install -d -m 755 "${ROOTFS_DIR}/etc/initramfs-tools/conf.d"
-printf 'COMPRESSLEVEL=19\n' > "${ROOTFS_DIR}/etc/initramfs-tools/conf.d/booto.conf"
-printf '[Daemon]\nTheme=booto\nDeviceTimeout=2\n' > "${ROOTFS_DIR}/etc/plymouth/plymouthd.conf"
+printf 'COMPRESSLEVEL=19\n' > "${ROOTFS_DIR}/etc/initramfs-tools/conf.d/bootle.conf"
+printf '[Daemon]\nTheme=bootle\nDeviceTimeout=2\n' > "${ROOTFS_DIR}/etc/plymouth/plymouthd.conf"
 chroot "${ROOTFS_DIR}" update-initramfs -u
-# XFCE desktop for root (the live user): settings, panel launchers, desktop icons and booto-gui autostart.
+# XFCE desktop for root (the live user): settings, panel launchers, desktop icons and bootle-gui autostart.
 XFCONF_DIR="${ROOTFS_DIR}/root/.config/xfce4/xfconf/xfce-perchannel-xml"
 install -d -m 755 "${XFCONF_DIR}" "${ROOTFS_DIR}/root/Desktop" "${ROOTFS_DIR}/root/.config/autostart" "${ROOTFS_DIR}/root/.config/gtk-3.0"
 cat << 'GTKCFG' > "${ROOTFS_DIR}/root/.config/gtk-3.0/settings.ini"
@@ -213,27 +213,27 @@ GTKCFG
 install -m 644 "${REPO_ROOT}"/assets/xfce/*.xml "${XFCONF_DIR}/"
 install -m 755 "${REPO_ROOT}/assets/xfce/xinitrc" "${ROOTFS_DIR}/root/.xinitrc"
 install -D -m 644 "${REPO_ROOT}/assets/xfce/terminalrc" "${ROOTFS_DIR}/root/.config/xfce4/terminal/terminalrc"
-for app in booto-gui booto-tui booto-reports booto-manual; do
+for app in bootle-gui bootle-tui bootle-reports bootle-manual; do
     install -m 755 "${REPO_ROOT}/assets/xfce/${app}.desktop" "${ROOTFS_DIR}/usr/share/applications/"
     install -m 755 "${REPO_ROOT}/assets/xfce/${app}.desktop" "${ROOTFS_DIR}/root/Desktop/"
 done
-install -m 644 "${REPO_ROOT}/assets/xfce/booto-gui.desktop" "${ROOTFS_DIR}/root/.config/autostart/"
+install -m 644 "${REPO_ROOT}/assets/xfce/bootle-gui.desktop" "${ROOTFS_DIR}/root/.config/autostart/"
 # Panel launcher N reads its item from launcher-N (plugin ids in xfce4-panel.xml).
 n=1
-for item in booto-gui.desktop booto-tui.desktop booto-reports.desktop xfce4-terminal.desktop; do
+for item in bootle-gui.desktop bootle-tui.desktop bootle-reports.desktop xfce4-terminal.desktop; do
     install -D -m 644 "${ROOTFS_DIR}/usr/share/applications/${item}" "${ROOTFS_DIR}/root/.config/xfce4/panel/launcher-${n}/${item}"
     n=$((n + 1))
 done
 
 # Configure Hostname and Network
-echo "booto-live" > "${ROOTFS_DIR}/etc/hostname"
+echo "bootle-live" > "${ROOTFS_DIR}/etc/hostname"
 cat << 'SYSCONFIG' > "${ROOTFS_DIR}/etc/hosts"
 127.0.0.1   localhost
-127.0.1.1   booto-live
+127.0.1.1   bootle-live
 SYSCONFIG
 
-# Autologin on TTY1: the XFCE desktop with booto-gui (booto-desktop falls back to the TUI when X fails),
-# or only the console TUI when booted with booto.mode=tui; bash once either exits.
+# Autologin on TTY1: the XFCE desktop with bootle-gui (bootle-desktop falls back to the TUI when X fails),
+# or only the console TUI when booted with bootle.mode=tui; bash once either exits.
 # No $ in ExecStart: systemd would expand it.
 mkdir -p "${ROOTFS_DIR}/etc/systemd/system/getty@tty1.service.d"
 cat << 'SYSCONFIG' > "${ROOTFS_DIR}/etc/systemd/system/getty@tty1.service.d/override.conf"
@@ -243,7 +243,7 @@ Environment=USER=root
 # Terminus: crisper than the VGA font, same 8x16 cell, and has every glyph the TUI draws
 ExecStartPre=-/usr/bin/setfont /usr/share/consolefonts/Uni2-Terminus16.psf.gz
 ExecStart=
-ExecStart=-/bin/bash -c "if grep -qw booto.mode=tui /proc/cmdline; then /usr/local/bin/booto; else /usr/local/bin/booto-desktop; fi; exec /bin/bash 2>&1"
+ExecStart=-/bin/bash -c "if grep -qw bootle.mode=tui /proc/cmdline; then /usr/local/bin/bootle; else /usr/local/bin/bootle-desktop; fi; exec /bin/bash 2>&1"
 StandardInput=tty
 StandardOutput=tty
 StandardError=journal
@@ -263,7 +263,7 @@ rm -f "${ROOTFS_DIR}/boot"/vmlinuz-* "${ROOTFS_DIR}/boot"/initrd.img-* \
 # GRUB must boot this medium, never a /live tree planted on the suspect disk: search for a
 # per-build marker instead of /live/vmlinuz. setup_usb.sh copies it along with the ISO files.
 BOOT_ID="$(git -C "${REPO_ROOT}" rev-parse --short=12 HEAD 2>/dev/null || echo nogit)-${SOURCE_DATE_EPOCH}"
-BOOT_MARKER="/live/booto-${BOOT_ID}.id"
+BOOT_MARKER="/live/bootle-${BOOT_ID}.id"
 # Kernel hardening that costs the scan nothing; no lockdown, which would block flashrom and /dev/cpu/N/msr.
 KERNEL_HARDEN="slab_nomerge init_on_alloc=1 page_alloc.shuffle=1 randomize_kstack_offset=on vsyscall=none debugfs=off systemd.gpt_auto=0"
 echo "${BOOT_ID}" > "${CD_DIR}${BOOT_MARKER}"
@@ -296,33 +296,33 @@ insmod gfxterm
 
 search --no-floppy --set=root --file ${BOOT_MARKER}
 
-menuentry "Booto - Graphical Desktop (XFCE + GUI/TUI, Amnesic RAM Mode)" {
+menuentry "Bootle - Graphical Desktop (XFCE + GUI/TUI, Amnesic RAM Mode)" {
     search --no-floppy --set=root --file ${BOOT_MARKER}
     linux  /live/vmlinuz boot=live components live-media=removable systemd.swap=no iomem=relaxed ${KERNEL_HARDEN} quiet splash systemd.show_status=0 loglevel=3
     initrd /live/initrd.img
 }
 
-# booto.mode=tui: the getty on tty1 runs the console TUI and never starts X.
-menuentry "Booto - Console TUI Only (Fast / Low RAM / Safe Graphics)" {
+# bootle.mode=tui: the getty on tty1 runs the console TUI and never starts X.
+menuentry "Bootle - Console TUI Only (Fast / Low RAM / Safe Graphics)" {
     search --no-floppy --set=root --file ${BOOT_MARKER}
-    linux  /live/vmlinuz boot=live components live-media=removable systemd.swap=no iomem=relaxed ${KERNEL_HARDEN} quiet splash systemd.show_status=0 loglevel=3 booto.mode=tui
+    linux  /live/vmlinuz boot=live components live-media=removable systemd.swap=no iomem=relaxed ${KERNEL_HARDEN} quiet splash systemd.show_status=0 loglevel=3 bootle.mode=tui
     initrd /live/initrd.img
 }
 
 # Fallback for USB SSDs/enclosures that do not report removable: find this build's ISO by UUID (same trust as the GRUB search above).
-menuentry "Booto - USB not detected (non-removable USB drive)" {
+menuentry "Bootle - USB not detected (non-removable USB drive)" {
     search --no-floppy --set=root --file ${BOOT_MARKER}
     linux  /live/vmlinuz boot=live components live-media=/dev/disk/by-uuid/${ISO_UUID} systemd.swap=no iomem=relaxed ${KERNEL_HARDEN} quiet splash systemd.show_status=0 loglevel=3
     initrd /live/initrd.img
 }
 
-menuentry "Booto - Live Rootkit & Bootkit Forensic System (Debug Verbose)" {
+menuentry "Bootle - Live Rootkit & Bootkit Forensic System (Debug Verbose)" {
     search --no-floppy --set=root --file ${BOOT_MARKER}
-    linux  /live/vmlinuz boot=live components live-media=removable systemd.swap=no iomem=relaxed ${KERNEL_HARDEN} verbose booto.mode=tui
+    linux  /live/vmlinuz boot=live components live-media=removable systemd.swap=no iomem=relaxed ${KERNEL_HARDEN} verbose bootle.mode=tui
     initrd /live/initrd.img
 }
 
-menuentry "Booto - Check the USB for corruption (reboots when done)" {
+menuentry "Bootle - Check the USB for corruption (reboots when done)" {
     search --no-floppy --set=root --file ${BOOT_MARKER}
     linux  /live/vmlinuz boot=live components live-media=removable verify-checksums ${KERNEL_HARDEN}
     initrd /live/initrd.img
@@ -365,8 +365,8 @@ fi
 (cd "${CD_DIR}" && find live -type f -print0 | sort -z | xargs -0 sha256sum > sha256sum.txt)
 
 # Hybrid ISO with a real GPT: partition 1 is the ISO9660 data, partition 2 the FAT ESP (Ubuntu's layout).
-# A raw-written USB then boots on firmware that ignores El Torito on disks, and booto-storage can add
-# BOOTO_DATA in the free space after it. -isohybrid-gpt-basdat wrote no table with --grub2-mbr.
+# A raw-written USB then boots on firmware that ignores El Torito on disks, and bootle-storage can add
+# BOOTLE_DATA in the free space after it. -isohybrid-gpt-basdat wrote no table with --grub2-mbr.
 BIOS_ARGS=()
 if [ -f "${CD_DIR}/boot/grub/bios.img" ]; then
     echo "[+] Building Dual BIOS + UEFI Hybrid ISO..."
@@ -380,7 +380,7 @@ fi
 xorriso -as mkisofs \
     -iso-level 3 \
     -full-iso9660-filenames \
-    -volid "BOOTO_LIVE" \
+    -volid "BOOTLE_LIVE" \
     --modification-date="${ISO_DATE}" \
     -output "${OUTPUT_DIR}/${ISO_NAME}" \
     -partition_offset 16 \

@@ -1,6 +1,6 @@
 /**
  * @file health_map.c
- * @brief Block health maps for booto-gui: a read-only disk surface scan and a userspace RAM pattern test.
+ * @brief Block health maps for bootle-gui: a read-only disk surface scan and a userspace RAM pattern test.
  */
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L

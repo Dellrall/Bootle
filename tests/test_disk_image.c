@@ -12,7 +12,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static char g_dir[] = "/tmp/test_booto_image_XXXXXX";
+static char g_dir[] = "/tmp/test_bootle_image_XXXXXX";
 
 static void test_image_matches_source(void) {
     TEST_START("Image is a byte copy with a matching SHA-256 and seal file");
@@ -25,7 +25,7 @@ static void test_image_matches_source(void) {
     fclose(fp);
 
     disk_image_result_t r;
-    ASSERT_INT_EQ(disk_image_acquire(src, dst, &r), BOOTO_OK, "acquire succeeds");
+    ASSERT_INT_EQ(disk_image_acquire(src, dst, &r), BOOTLE_OK, "acquire succeeds");
     ASSERT_TRUE(r.bytes == 3u * 1024 * 1024 + 123 && r.bad_bytes == 0, "all bytes copied, none bad");
     ASSERT_TRUE(sha256_file_hex(src, want), "hash source");
     ASSERT_STR_EQ(r.sha256, want, "image hash equals source hash");
@@ -37,8 +37,8 @@ static void test_image_matches_source(void) {
     fclose(fp);
     ASSERT_TRUE(strncmp(line, r.sha256, 64) == 0 && strstr(line, "  disk.img"), "seal in sha256sum format");
 
-    ASSERT_TRUE(disk_image_acquire(src, dst, &r) != BOOTO_OK, "an existing image is never overwritten");
-    ASSERT_TRUE(disk_image_acquire("/nonexistent/booto", "/tmp/x", &r) != BOOTO_OK, "missing source fails");
+    ASSERT_TRUE(disk_image_acquire(src, dst, &r) != BOOTLE_OK, "an existing image is never overwritten");
+    ASSERT_TRUE(disk_image_acquire("/nonexistent/bootle", "/tmp/x", &r) != BOOTLE_OK, "missing source fails");
     TEST_PASS("Image is a byte copy with a matching SHA-256 and seal file");
 }
 
@@ -49,8 +49,8 @@ static void test_not_a_disk(void) {
     snprintf(dst, sizeof(dst), "%s/bad.img", g_dir);
     ASSERT_TRUE(mkfifo(fifo, 0600) == 0, "plant FIFO");
     disk_image_result_t r;
-    ASSERT_INT_EQ(disk_image_acquire(fifo, dst, &r), BOOTO_ERR_INVALID_ARG, "FIFO refused, not blocked on");
-    ASSERT_INT_EQ(disk_image_acquire(g_dir, dst, &r), BOOTO_ERR_INVALID_ARG, "directory refused");
+    ASSERT_INT_EQ(disk_image_acquire(fifo, dst, &r), BOOTLE_ERR_INVALID_ARG, "FIFO refused, not blocked on");
+    ASSERT_INT_EQ(disk_image_acquire(g_dir, dst, &r), BOOTLE_ERR_INVALID_ARG, "directory refused");
     ASSERT_TRUE(access(dst, F_OK) != 0, "no image created");
     TEST_PASS("A directory or FIFO source is refused without imaging");
 }
@@ -70,7 +70,7 @@ static void test_long_dst(void) {
     snprintf(dst, sizeof(dst), "%s/disk.img", dir);  // over 500 characters
     snprintf(seal, sizeof(seal), "%s.sha256", dst);
     disk_image_result_t r;
-    ASSERT_INT_EQ(disk_image_acquire(src, dst, &r), BOOTO_OK, "acquire succeeds");
+    ASSERT_INT_EQ(disk_image_acquire(src, dst, &r), BOOTLE_OK, "acquire succeeds");
     ASSERT_TRUE(strlen(dst) > 500 && access(seal, F_OK) == 0, "seal written next to the image");
     TEST_PASS("Sidecar files keep long destination names");
 }

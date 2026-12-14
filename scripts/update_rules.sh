@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Booto Detection Rules Generator
+# Bootle Detection Rules Generator
 # Generates the JSON rules files. Nothing is fetched from the network.
-# With BOOTO_RULES_SIGNING_KEY=<Ed25519 PEM file> it writes each "<file>.sig" (raw 64-byte
-# signature that booto checks against its built-in public key); without it the existing .sig
-# files are kept, and booto refuses any file whose bytes changed.
+# With BOOTLE_RULES_SIGNING_KEY=<Ed25519 PEM file> it writes each "<file>.sig" (raw 64-byte
+# signature that bootle checks against its built-in public key); without it the existing .sig
+# files are kept, and bootle refuses any file whose bytes changed.
 # - UEFI DBX revocations: from the vendored Microsoft dbx list (rules/sources/) via
 #   scripts/gen_dbx_rules.py, which also writes src/dbx_builtin.inc when run from the repo.
 # - LKM rootkit, MBR/VBR bootkit and rootkit file IOC rules: kept in sync by hand with the built-in
@@ -24,7 +24,7 @@ if [ -z "${1:-}" ] && [ ! -d "${RULES_DIR}" ]; then
 fi
 mkdir -p "${RULES_DIR}"
 
-echo "=== Booto Forensic Threat Rule Generator ==="
+echo "=== Bootle Forensic Threat Rule Generator ==="
 echo "Target Rules Directory: ${RULES_DIR}"
 
 # 1. UEFI DBX revocations (sha256 = Authenticode PE image hash), generated from the vendored
@@ -35,7 +35,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 DBX_INC=()
 [ -d "${REPO_ROOT}/src" ] && DBX_INC=("${REPO_ROOT}/src/dbx_builtin.inc")
-DBX_COUNT="$(BOOTO_RULES_VERSION="${RULES_VERSION}" python3 "${SCRIPT_DIR}/gen_dbx_rules.py" "${REPO_ROOT}/rules/sources/dbx_info_msft_latest.json" \
+DBX_COUNT="$(BOOTLE_RULES_VERSION="${RULES_VERSION}" python3 "${SCRIPT_DIR}/gen_dbx_rules.py" "${REPO_ROOT}/rules/sources/dbx_info_msft_latest.json" \
     "${RULES_DIR}/uefi_dbx_revocations.json" "${DBX_INC[@]}")"
 
 # 2. Linux LKM / Ring-0 rootkit symbol signatures
@@ -301,23 +301,26 @@ echo "[+] Writing known rootkit file indicators..."
 }
 EOF_IOC
 
-if [ -n "${BOOTO_RULES_SIGNING_KEY:-}" ]; then
+SIGN_KEY="${BOOTLE_RULES_SIGNING_KEY:-${BOOTO_RULES_SIGNING_KEY:-}}"
+if [ -n "${SIGN_KEY}" ]; then
     echo "[+] Signing rules files (Ed25519)..."
     for f in uefi_dbx_revocations lkm_rootkit_signatures mbr_bootkit_signatures rootkit_file_iocs; do
-        openssl pkeyutl -sign -rawin -inkey "${BOOTO_RULES_SIGNING_KEY}" \
+        openssl pkeyutl -sign -rawin -inkey "${SIGN_KEY}" \
             -in "${RULES_DIR}/${f}.json" -out "${RULES_DIR}/${f}.json.sig"
     done
     # bootkits.yar is written by hand, not generated; re-sign it with the pack once its version line matches.
     if [ -f "${RULES_DIR}/bootkits.yar" ]; then
-        if [ "$(head -n 1 "${RULES_DIR}/bootkits.yar")" != "// booto_rules_version: ${RULES_VERSION}" ]; then
-            echo "[-] ${RULES_DIR}/bootkits.yar must start with '// booto_rules_version: ${RULES_VERSION}'" >&2
+        yar_head="$(head -n 1 "${RULES_DIR}/bootkits.yar")"
+        if [ "${yar_head}" != "// bootle_rules_version: ${RULES_VERSION}" ] && \
+           [ "${yar_head}" != "// booto_rules_version: ${RULES_VERSION}" ]; then
+            echo "[-] ${RULES_DIR}/bootkits.yar must start with '// bootle_rules_version: ${RULES_VERSION}' (or '// booto_rules_version: ${RULES_VERSION}')" >&2
             exit 1
         fi
-        openssl pkeyutl -sign -rawin -inkey "${BOOTO_RULES_SIGNING_KEY}" \
+        openssl pkeyutl -sign -rawin -inkey "${SIGN_KEY}" \
             -in "${RULES_DIR}/bootkits.yar" -out "${RULES_DIR}/bootkits.yar.sig"
     fi
 else
-    echo "[!] BOOTO_RULES_SIGNING_KEY not set: existing .sig files kept; changed rules will be refused."
+    echo "[!] BOOTLE_RULES_SIGNING_KEY not set: existing .sig files kept; changed rules will be refused."
 fi
 
 echo "=== Rules Generated Successfully ==="

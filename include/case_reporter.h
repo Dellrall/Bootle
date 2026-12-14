@@ -2,10 +2,10 @@
  * @file case_reporter.h
  * @brief Structured cryptographic forensic case report generator (JSON, Markdown & HTML).
  */
-#ifndef BOOTO_CASE_REPORTER_H
-#define BOOTO_CASE_REPORTER_H
+#ifndef BOOTLE_CASE_REPORTER_H
+#define BOOTLE_CASE_REPORTER_H
 
-#include "booto.h"
+#include "bootle.h"
 #include "firmware_auditor.h"
 
 #include <stdbool.h>
@@ -39,7 +39,7 @@ typedef struct {
     int total_threats;
     char highest_severity[16];
     bool firmware_ran;                /**< Host firmware audit ran (device mode only) */
-    firmware_report_t firmware;       /**< Machine running Booto; not part of the verdict */
+    firmware_report_t firmware;       /**< Machine running Bootle; not part of the verdict */
     char head_before[65];             /**< SHA-256 of the target's first 1 MiB before the scan; "" if not hashed */
     char head_after[65];              /**< The same after the scan */
     char volatility_file[128];        /**< --volatility input; "" if none */
@@ -54,9 +54,9 @@ typedef struct {
  * @param output_dir Destination directory (e.g. /persistence/cases).
  * @param saved_path Output buffer to receive full filepath of generated report.
  * @param max_path Max buffer length.
- * @return BOOTO_OK on success.
+ * @return BOOTLE_OK on success.
  */
-booto_error_t case_report_generate_json(const forensic_case_summary_t *summary,
+bootle_error_t case_report_generate_json(const forensic_case_summary_t *summary,
                                         const char *output_dir,
                                         char *saved_path,
                                         size_t max_path);
@@ -67,9 +67,9 @@ booto_error_t case_report_generate_json(const forensic_case_summary_t *summary,
  * @param output_dir Destination directory (e.g. /persistence/cases).
  * @param saved_path Output buffer to receive full filepath of generated report.
  * @param max_path Max buffer length.
- * @return BOOTO_OK on success.
+ * @return BOOTLE_OK on success.
  */
-booto_error_t case_report_generate_markdown(const forensic_case_summary_t *summary,
+bootle_error_t case_report_generate_markdown(const forensic_case_summary_t *summary,
                                             const char *output_dir,
                                             char *saved_path,
                                             size_t max_path);
@@ -81,9 +81,9 @@ booto_error_t case_report_generate_markdown(const forensic_case_summary_t *summa
  * @param output_dir Destination directory (e.g. /persistence/cases).
  * @param saved_path Output buffer to receive full filepath of generated report.
  * @param max_path Max buffer length.
- * @return BOOTO_OK on success.
+ * @return BOOTLE_OK on success.
  */
-booto_error_t case_report_generate_html(const forensic_case_summary_t *summary,
+bootle_error_t case_report_generate_html(const forensic_case_summary_t *summary,
                                         const char *output_dir,
                                         char *saved_path,
                                         size_t max_path);
@@ -91,13 +91,13 @@ booto_error_t case_report_generate_html(const forensic_case_summary_t *summary,
 /**
  * @brief Compute SHA-256 integrity seal for an exported case report, written as <report>.sha256, and sign it:
  *        <report>.sig holds a raw Ed25519 signature by this USB's report key (made on first use in the key folder,
- *        /persistence/keys by default) and booto_report_key.pub beside the report holds its public key. With no
+ *        /persistence/keys by default) and bootle_report_key.pub beside the report holds its public key. With no
  *        key folder the report is sealed but not signed.
  * @param report_path Full path to exported report.
  * @param sha256_seal 65-byte buffer to receive hex digest.
- * @return BOOTO_OK on success.
+ * @return BOOTLE_OK on success.
  */
-booto_error_t case_report_sign_and_seal(const char *report_path, char sha256_seal[65]);
+bootle_error_t case_report_sign_and_seal(const char *report_path, char sha256_seal[65]);
 
 /** @brief Folder that holds the report signing key (NULL restores /persistence/keys); for tests. */
 void case_report_set_key_dir(const char *dir);
@@ -109,4 +109,4 @@ void case_report_set_mount_check(const char *mountinfo_path, const char *mountpo
 }
 #endif
 
-#endif /* BOOTO_CASE_REPORTER_H */
+#endif /* BOOTLE_CASE_REPORTER_H */
