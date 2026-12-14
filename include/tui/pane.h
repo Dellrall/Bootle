@@ -224,6 +224,8 @@ typedef struct {
     char exit_confirm;                  // 'p' or 'r': exit menu asks before powering off or rebooting
     bool show_luks_modal;
     bool show_encrypted_modal;          // F5 on a locked target: unlock first, or scan anyway
+    bool show_screenshot_modal;         // F8: capture now or in 5 seconds
+    long screenshot_due_ms;             // CLOCK_MONOTONIC ms of the delayed capture; 0 = none pending
     bool show_inspect;                  // Inspect view of last_scan->inspect (Enter on Findings)
     int inspect_tab;                    // 0 = Map, 1 = Hex
     int inspect_scroll;                 // first line shown in the current tab

@@ -2,11 +2,15 @@
  * @file test_terminal_input.c
  * @brief Terminal input and output: SGR mouse decoding and SGR attribute encoding.
  */
+#define _XOPEN_SOURCE 700 /* posix_openpt, grantpt, unlockpt, ptsname */
 #include "test_framework.h"
 #include "tui/terminal.h"
 
+#include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 static input_event_t parse(const char *seq) {
@@ -143,13 +147,88 @@ static void test_control_sanitizing(void) {
     TEST_PASS("test_control_sanitizing");
 }
 
+static void test_f8_key(void) {
+    TEST_START("test_f8_key");
+    ASSERT_INT_EQ((int)parse("\033[19~").type, (int)KEY_F8, "CSI 19~ is F8");
+    ASSERT_INT_EQ((int)parse("\033[18~").type, (int)KEY_F7, "CSI 18~ stays F7");
+    TEST_PASS("test_f8_key");
+}
+
+static size_t read_file(const char *path, char *buf, size_t n) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    size_t got = fread(buf, 1, n - 1, f);
+    fclose(f);
+    buf[got] = '\0';
+    return got;
+}
+
+/* Draws on a 3x12 pty (term_init needs a tty), then saves the screen as text. */
+static void test_text_snapshot(void) {
+    TEST_START("test_text_snapshot");
+    ASSERT_INT_EQ(term_save_text_snapshot("/nonexistent"), -1, "No screen buffer before term_init");
+    int master = posix_openpt(O_RDWR | O_NOCTTY);
+    ASSERT_TRUE(master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0, "pty opened");
+    int slave = open(ptsname(master), O_RDWR | O_NOCTTY);
+    ASSERT_TRUE(slave >= 0, "pty slave opened");
+    struct winsize ws = {.ws_row = 3, .ws_col = 12};
+    ioctl(slave, TIOCSWINSZ, &ws);
+    fflush(stdout); /* buffered test output must not land on the pty */
+    int saved_in = dup(STDIN_FILENO), saved_out = dup(STDOUT_FILENO);
+    dup2(slave, STDIN_FILENO);
+    dup2(slave, STDOUT_FILENO);
+
+    char dir[] = "/tmp/bootle_snapXXXXXX";
+    char path[64], link[64], target[64];
+    int rc_init = -1, rc_save = -1, rc_again = 0, rc_link = 0;
+    if (mkdtemp(dir)) {
+        snprintf(path, sizeof(path), "%s/shot.txt", dir);
+        snprintf(link, sizeof(link), "%s/link.txt", dir);
+        snprintf(target, sizeof(target), "%s/target.txt", dir);
+        term_set_mouse_enabled(false);
+        rc_init = term_init();
+        if (rc_init == 0) {
+            term_clear();
+            term_puts(0, 0, "Hi", 0);
+            term_puts(2, 1, "\xe2\x94\x80x", 0);
+            term_present();
+            rc_save = term_save_text_snapshot(path);
+            rc_again = term_save_text_snapshot(path);
+            rc_link = symlink(target, link) == 0 ? term_save_text_snapshot(link) : 0;
+            term_shutdown();
+        }
+        term_set_mouse_enabled(true); /* later tests decode mouse reports */
+    }
+    dup2(saved_in, STDIN_FILENO);
+    dup2(saved_out, STDOUT_FILENO);
+    close(saved_in);
+    close(saved_out);
+    close(slave);
+    close(master);
+
+    ASSERT_INT_EQ(rc_init, 0, "term_init on the pty");
+    ASSERT_INT_EQ(rc_save, 0, "Snapshot written");
+    char buf[256];
+    read_file(path, buf, sizeof(buf));
+    ASSERT_STR_EQ(buf, "Hi\n  \xe2\x94\x80x\n\n", "UTF-8 lines, trailing spaces trimmed");
+    ASSERT_INT_EQ(rc_again, -1, "An existing file is never overwritten (O_EXCL)");
+    ASSERT_INT_EQ(rc_link, -1, "A symlink is never followed (O_NOFOLLOW)");
+    ASSERT_INT_EQ(access(target, F_OK), -1, "The symlink target was not created");
+    unlink(path);
+    unlink(link);
+    rmdir(dir);
+    TEST_PASS("test_text_snapshot");
+}
+
 int main(void) {
+    test_f8_key();
     test_control_sanitizing();
     test_click_zones();
     test_sgr_mouse();
     test_sgr_attrs();
     test_x10_mouse();
     test_no_mouse();
+    test_text_snapshot(); /* last: leaves the screen size at the 3x12 pty */
     TEST_SUMMARY();
     return 0;
 }
