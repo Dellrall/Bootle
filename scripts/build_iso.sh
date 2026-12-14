@@ -154,6 +154,10 @@ install -D -m 644 "${REPO_ROOT}/man/bootle.1" "${ROOTFS_DIR}/usr/share/man/man1/
 install -D -m 644 "${REPO_ROOT}/man/bootle-checks.7" "${ROOTFS_DIR}/usr/share/man/man7/bootle-checks.7"
 # man pages and logs page through less: arrows, j/k, PgUp/PgDn and the mouse wheel scroll; q quits.
 printf 'PAGER=less\nMANPAGER=less\nLESS="-R --mouse --wheel-lines=3"\n' >> "${ROOTFS_DIR}/etc/environment"
+# minbase leaves LANG unset (POSIX), so VTE would draw the TUI's UTF-8 box glyphs as ???. C.UTF-8 ships in libc-bin.
+printf 'LANG=C.UTF-8\nLC_CTYPE=C.UTF-8\n' >> "${ROOTFS_DIR}/etc/environment"
+install -d -m 755 "${ROOTFS_DIR}/etc/default"
+printf 'LANG=C.UTF-8\nLC_CTYPE=C.UTF-8\n' > "${ROOTFS_DIR}/etc/default/locale"
 # The dbx rules derive from Microsoft's secureboot_objects (BSD-2-Clause-Patent): ship its notice.
 install -m 644 "${REPO_ROOT}/rules/sources/secureboot_objects-License.txt" "${ROOTFS_DIR}/usr/share/bootle/rules/"
 # The firmware audit reads SMM/SMRR lock bits through /dev/cpu/N/msr (read-only).

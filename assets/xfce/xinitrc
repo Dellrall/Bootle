@@ -2,6 +2,8 @@
 # X session of the Bootle live desktop, started by bootle-desktop. bootle-gui starts from ~/.config/autostart.
 # Skip spawning at-spi-bus-launcher when no screen reader ships; remove if accessibility support is added.
 export NO_AT_BRIDGE=1
+# UTF-8 for xfce4-terminal (the TUI draws box glyphs) even before PAM reads /etc/environment.
+export LANG="${LANG:-C.UTF-8}"
 xsetroot -solid '#0f1419'
 # bootle-gui creates the ready file once its window is up; clear any left from an earlier session.
 rm -f /tmp/bootle-gui.ready /tmp/bootle-splash.pid

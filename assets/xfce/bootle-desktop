@@ -5,6 +5,7 @@
 # read ~/.config/xfce4 and ~/.config/autostart.
 export HOME="${HOME:-/root}"
 export USER="${USER:-root}"
+export LANG="${LANG:-C.UTF-8}"
 if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
     runtime_dir="/run/user/$(id -u)"
     if mkdir -p "$runtime_dir" 2>/dev/null && chmod 700 "$runtime_dir" 2>/dev/null; then
