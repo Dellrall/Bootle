@@ -1,11 +1,16 @@
 /* bootle-gui: dark forensic slate. GTK 3 CSS. */
 
 window, .background {
-    background-color: #e86f2c; /* Yotsugi orange backdrop */
+    background-color: #161d26;
     color: #e6edf3;
 }
+/* Only the main window is orange: GtkDialog nodes also carry .background. */
+window.bootle-main, window.bootle-main.background {
+    background-color: #e86f2c; /* Yotsugi orange backdrop */
+}
 /* Modal dialogs stay dark so their labels keep contrast. */
-dialog, dialog .background, messagedialog, messagedialog .background {
+dialog, dialog.background, messagedialog, messagedialog.background,
+.dialog-vbox, popover, popover.background {
     background-color: #161d26;
     color: #e6edf3;
 }
