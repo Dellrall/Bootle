@@ -1434,7 +1434,7 @@ class SyntaxTests(unittest.TestCase):
     def test_css_present(self):
         with open(os.path.join(GUI, "bootle_gui.css")) as f:
             css = f.read()
-        for colour in ("#0f1419", "#161d26", "#253040", "#e6edf3", "#2ea043", "#d29922", "#f85149", "#58a6ff"):
+        for colour in ("#0f1419", "#161d26", "#253040", "#e6edf3", "#2ea043", "#d29922", "#f85149", "#58a6ff", "#e86f2c"):
             self.assertIn(colour, css)
 
 
