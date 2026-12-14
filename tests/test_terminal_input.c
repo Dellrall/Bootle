@@ -151,6 +151,7 @@ static void test_f8_key(void) {
     TEST_START("test_f8_key");
     ASSERT_INT_EQ((int)parse("\033[19~").type, (int)KEY_F8, "CSI 19~ is F8");
     ASSERT_INT_EQ((int)parse("\033[18~").type, (int)KEY_F7, "CSI 18~ stays F7");
+    ASSERT_INT_EQ((int)parse("\033[20~").type, (int)KEY_F9, "CSI 20~ is F9");
     TEST_PASS("test_f8_key");
 }
 

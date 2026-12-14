@@ -205,6 +205,9 @@ class DesktopAssets(unittest.TestCase):
         self.assertIn("bootle-display-autoresize", text)
         self.assertIn('install -m 755 "${ROOTFS_DIR}/tmp/bootle-src/bin/bootle-vbox-resize" "${ROOTFS_DIR}/usr/local/bin/bootle-vbox-resize"', text)
         self.assertIn("in_chroot /usr/local/bin/bootle-vbox-resize --help", text)
+        self.assertIn('install -m 755 "${ROOTFS_DIR}/tmp/bootle-src/bin/bootle-screensaver" "${ROOTFS_DIR}/usr/local/bin/bootle-screensaver"', text)
+        self.assertIn("in_chroot /usr/local/bin/bootle-screensaver --help", text)
+        self.assertIn(" bootle-screensaver ", text.split("for tool in", 1)[1].split("; do", 1)[0])
         for bad in ("udisks2", "gvfs", "thunar-volman"):
             self.assertNotIn(bad, pkgs)
 

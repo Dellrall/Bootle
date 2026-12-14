@@ -541,6 +541,25 @@ def build_terminal_args(command, which=shutil.which):
     return None
 
 
+def build_screensaver_args(screensaver_bin=None, which=shutil.which):
+    """Fullscreen terminal running bootle-screensaver (screensaver_bin if executable, else from PATH); None if
+    the screensaver or every terminal is missing."""
+    ss = screensaver_bin if screensaver_bin and os.access(screensaver_bin, os.X_OK) else which("bootle-screensaver")
+    if not ss:
+        return None
+    for term in TERMINALS:
+        path = which(term)
+        if not path:
+            continue
+        if term == "xfce4-terminal":
+            return [path, "--fullscreen", "--hide-menubar", "--hide-borders", "--hide-scrollbar",
+                    "--title=Bootle Screensaver", "-e", shlex.quote(ss)]
+        if term == "xterm":
+            return [path, "-fullscreen", "-e", ss]
+        return [path, "-e", ss]
+    return None
+
+
 def build_tui_args(bootle, mock=False, which=shutil.which, expert=False):
     cmd = [bootle] + (["-m"] if mock else []) + (["--expert"] if expert else [])
     return build_terminal_args(cmd, which)
