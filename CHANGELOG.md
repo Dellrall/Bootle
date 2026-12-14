@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.3] - 2026-12-15
+
 ### Added
 - **VirtualBox guest auto-resize daemon (`bootle-vbox-resize`)**: standalone C11 helper using the upstream Linux kernel `/dev/vboxguest` driver (`VMMDEV_GUEST_SUPPORTS_GRAPHICS` + `VMMDEV_EVENT_DISPLAY_CHANGE_REQUEST`) and a pure-C 60 Hz CVT reduced-blanking modeline generator applied via `xrandr`, enabling VirtualBox's **Auto-resize Guest Display** out of the box on Debian 12 without VirtualBox Guest Additions.
 
