@@ -84,9 +84,10 @@ if in_chroot dpkg-query -W -f='${Status}' gcc 2>/dev/null | grep -q "install ok 
     echo "[-] Error: build toolchain (gcc/cc) leaked into the live ISO."
     exit 1
 fi
-# Default boot mode: a minimal XFCE desktop running bootle-gui, plus the inspector's disassembler and the
+# Default boot mode: a minimal XFCE desktop running bootle-gui, VM guest display auto-resize agents/drivers
+# (QEMU SPICE/QXL, VMware, VirtualBox VMSVGA/VBoxVGA via KMS+xrandr), plus the inspector's disassembler and the
 # examiner's disk tools (Sleuth Kit, SMART, NVMe, mdadm, ddrescue, btrfs, efibootmgr). No recommends: they pull in automounters.
-DESKTOP_PKGS="xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-video-vesa xserver-xorg-input-libinput xinit x11-xserver-utils dbus-x11 xfwm4 xfce4-panel xfce4-session xfce4-settings xfdesktop4 xfce4-terminal thunar mousepad adwaita-icon-theme gnome-themes-extra fonts-dejavu-core python3-gi gir1.2-gtk-3.0 python3-capstone sleuthkit smartmontools nvme-cli mdadm gddrescue btrfs-progs efibootmgr"
+DESKTOP_PKGS="xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-video-vesa xserver-xorg-video-qxl xserver-xorg-video-vmware xserver-xorg-input-libinput xinit x11-xserver-utils dbus-x11 xfwm4 xfce4-panel xfce4-session xfce4-settings xfdesktop4 xfce4-terminal thunar mousepad adwaita-icon-theme gnome-themes-extra fonts-dejavu-core python3-gi gir1.2-gtk-3.0 python3-capstone spice-vdagent open-vm-tools-desktop sleuthkit smartmontools nvme-cli mdadm gddrescue btrfs-progs efibootmgr"
 in_chroot apt-get install -y --no-install-recommends ${DESKTOP_PKGS}
 # Forensic gate: an automounter would mount a suspect partition the moment the desktop sees it.
 for bad in udisks2 gvfs gvfs-daemons gvfs-backends thunar-volman; do
@@ -103,7 +104,7 @@ install -m 644 "${REPO_ROOT}/gui/bootle_gui_core.py" "${REPO_ROOT}/gui/bootle_gu
 ln -sf /usr/local/share/bootle/gui/bootle_gui.py "${ROOTFS_DIR}/usr/local/bin/bootle-gui"
 ln -sf /usr/local/share/bootle/gui/bootle_splash.py "${ROOTFS_DIR}/usr/local/bin/bootle-splash"
 install -m 644 "${REPO_ROOT}/assets/plymouth/logo.png" "${ROOTFS_DIR}/usr/local/share/bootle/logo.png"
-install -m 755 "${REPO_ROOT}/assets/xfce/bootle-desktop" "${REPO_ROOT}/assets/xfce/bootle-reports" "${ROOTFS_DIR}/usr/local/bin/"
+install -m 755 "${REPO_ROOT}/assets/xfce/bootle-desktop" "${REPO_ROOT}/assets/xfce/bootle-reports" "${REPO_ROOT}/assets/xfce/bootle-display-autoresize" "${ROOTFS_DIR}/usr/local/bin/"
 in_chroot python3 -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repository import Gtk' ||
     { echo "[-] Error: GTK 3 for Python does not load in the live system."; exit 1; }
 in_chroot python3 -c 'import capstone' || { echo "[-] Error: capstone for Python does not load in the live system."; exit 1; }
@@ -127,8 +128,8 @@ fi
 # Every program bootle runs at scan time (grep execlp/execvp in src/ when adding one).
 # Then everything the desktop session runs (assets/xfce).
 for tool in bash cryptsetup vgchange lvs pvs xz gzip zstd lz4 bzip2 flashrom systemctl man vi nano sgdisk partx wipefs mkfs.ext4 udevadm \
-            bootle-gui bootle-splash bootle-desktop bootle-reports startx Xorg xsetroot xrandr xfconf-query dbus-launch startxfce4 thunar xfce4-terminal \
-            mactime smartctl nvme; do
+            bootle-gui bootle-splash bootle-desktop bootle-reports bootle-display-autoresize startx Xorg xsetroot xrandr xfconf-query dbus-launch startxfce4 thunar xfce4-terminal \
+            spice-vdagent vmtoolsd mactime smartctl nvme; do
     in_chroot sh -c "command -v ${tool}" > /dev/null || { echo "[-] Error: live system lacks ${tool}."; exit 1; }
 done
 # Unmount before the rootfs is squashed, or the host's /proc, /sys and /dev end up in the image.

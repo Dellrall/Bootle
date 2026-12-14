@@ -67,7 +67,7 @@ static void render_top_bar(tui_app_state_t *app, int cols) {
     const char *ram = persistence_is_unlocked(&app->persist) ? "Reports on USB" : "RAM only";
 
     /* Right side: scan status, "RAM only", LUKS state, two spaces apart. Drop items until "Bootle" still fits. */
-    int min_left = 1 + 5 + 2;
+    int min_left = 1 + 6 + 2;
     int scan_w = scan[0] ? (int)strlen(scan) + 2 : 0;
     int ram_w = (int)strlen(ram) + 2;
     int luks_w = (int)strlen(luks);
@@ -188,12 +188,15 @@ static void render_tab_strip(const tui_app_state_t *app, int cols) {
 }
 
 /* Centres a w x h modal (clamped to the screen), clears it and draws its frame. */
-static void modal_frame(int rows, int cols, int w, int h, const char *title, int *mx, int *my, int *mw) {
+static void modal_frame(int rows, int cols, int w, int h, const char *title, int *mx, int *my, int *mw, int *mh) {
     if (w > cols) w = cols;
     if (h > rows) h = rows;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
     *mx = (cols - w) / 2;
     *my = (rows - h) / 2;
     *mw = w;
+    if (mh) *mh = h;
     term_fill(*mx, *my, w, h, A_TEXT);
     term_draw_box(*mx, *my, w, h, title, A_FRAME, A_STRONG);
 }
@@ -213,19 +216,21 @@ static int modal_key(int x, int y, int end, const char *key, const char *label, 
 static bool desktop_available(void) { return !getenv("DISPLAY") && access(BOOTLE_DESKTOP, X_OK) == 0; }
 
 static void render_exit_modal(tui_app_state_t *app, int rows, int cols) {
-    int mx, my, mw;
+    int mx, my, mw, mh;
     if (app->exit_confirm) {
         bool off = app->exit_confirm == 'p';
-        modal_frame(rows, cols, 40, 7, off ? "Power off" : "Reboot", &mx, &my, &mw);
-        int end = mx + mw - 2, x = mx + 3;
-        put_clip(&x, my + 2, end, off ? "Power off this computer?" : "Reboot this computer?", A_STRONG);
-        x = modal_key(mx + 3, my + 4, end, " Enter ", off ? " Power off" : " Reboot", KEY_ENTER);
-        modal_key(x + 3, my + 4, end, " Esc ", " Back", KEY_ESC);
+        modal_frame(rows, cols, 40, 7, off ? "Power off" : "Reboot", &mx, &my, &mw, &mh);
+        int end = mx + mw - 2, btn_y = my + mh - 2, x = mx + 3;
+        if (my + 2 < btn_y) put_clip(&x, my + 2, end, off ? "Power off this computer?" : "Reboot this computer?", A_STRONG);
+        if (btn_y > my) {
+            x = modal_key(mx + 3, btn_y, end, " Enter ", off ? " Power off" : " Reboot", KEY_ENTER);
+            modal_key(x + 3, btn_y, end, " Esc ", " Back", KEY_ESC);
+        }
         return;
     }
     bool desktop = desktop_available();
-    modal_frame(rows, cols, 40, desktop ? 10 : 9, "Exit", &mx, &my, &mw);
-    int end = mx + mw - 2;
+    modal_frame(rows, cols, 40, desktop ? 10 : 9, "Exit", &mx, &my, &mw, &mh);
+    int end = mx + mw - 2, max_y = my + mh - 1;
     static const struct {
         const char *key;
         const char *label;
@@ -242,6 +247,7 @@ static void render_exit_modal(tui_app_state_t *app, int rows, int cols) {
     for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
         if (items[i].ch == 'g' && !desktop) continue;
         int dy = items[i].dy + (desktop && items[i].type == KEY_ESC);
+        if (my + dy >= max_y) continue;
         int x = mx + 3;
         put_clip(&x, my + dy, end, items[i].key, A_KEYCAP);
         x = mx + 3 + 7; /* labels aligned after the widest keycap (" Esc ") */
@@ -287,13 +293,16 @@ static void render_menu(const menu_item_t *it, int n, int cur, int *mx, int *my,
         if ((int)strlen(it[i].key) > kw) kw = (int)strlen(it[i].key);
     }
     int w = lw + kw + 6, h = n + 2;
+    if (w > cols) w = cols;
+    if (h > rows - 2 && rows > 2) h = rows - 2;
+    if (h > rows) h = rows;
     if (*mx + w > cols) *mx = cols - w;
     if (*my + h > rows - 1) *my = rows - 1 - h; /* keep the bottom bar visible */
     if (*mx < 0) *mx = 0;
     if (*my < 1) *my = 1;
     term_fill(*mx, *my, w, h, A_TEXT);
     term_draw_box(*mx, *my, w, h, NULL, A_FRAME, A_STRONG);
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < n && i < h - 2; i++) {
         int y = *my + 1 + i, x = *mx + 2, end = *mx + w - 1;
         uint32_t a = i == cur ? A_CURSOR : A_TEXT;
         term_fill(*mx + 1, y, w - 2, 1, a);
@@ -314,9 +323,9 @@ static int inspect_lines(const inspect_sample_t *s, int tab, int width) {
 
 static void render_inspect_modal(tui_app_state_t *app, int rows, int cols) {
     const inspect_sample_t *s = &app->last_scan->inspect;
-    int mx, my, mw;
-    modal_frame(rows, cols, cols, rows - 2, "Inspect (read-only)", &mx, &my, &mw); /* covers every pane, keeps both bars */
-    int mh = rows - 2;
+    int mx, my, mw, mh;
+    int want_h = rows > 2 ? rows - 2 : rows;
+    modal_frame(rows, cols, cols, want_h, "Inspect (read-only)", &mx, &my, &mw, &mh); /* covers every pane, keeps both bars */
     int x0 = mx + 2, end = mx + mw - 2, iw = end - x0;
     int x = x0;
     x = modal_key(x, my + 1, end, " 1 ", " Map ", KEY_CHAR);
@@ -409,20 +418,22 @@ static void inspect_input(tui_app_state_t *app, const input_event_t *ev, int row
 static void render_encrypted_modal(tui_app_state_t *app, int rows, int cols) {
     const drive_item_t *t = target_drive(app);
     bool luks = t && strcmp(t->fs_type, "crypto_LUKS") == 0;
-    int mx, my, mw;
-    modal_frame(rows, cols, 60, 9, "Target is encrypted", &mx, &my, &mw);
-    int end = mx + mw - 2, x = mx + 3;
+    int mx, my, mw, mh;
+    modal_frame(rows, cols, 60, 9, "Target is encrypted", &mx, &my, &mw, &mh);
+    int end = mx + mw - 2, btn_y = my + mh - 2, x = mx + 3;
     char line[96];
     snprintf(line, sizeof(line), "%.40s is %s.", t ? t->name : "The target", luks ? "a locked LUKS volume" : "BitLocker-encrypted");
-    put_clip(&x, my + 2, end, line, A_WARN);
+    if (my + 2 < btn_y) put_clip(&x, my + 2, end, line, A_WARN);
     x = mx + 3;
-    put_clip(&x, my + 3, end, "Unlock it first. A scan of the locked volume sees only", A_TEXT);
+    if (my + 3 < btn_y) put_clip(&x, my + 3, end, "Unlock it first. A scan of the locked volume sees only", A_TEXT);
     x = mx + 3;
-    put_clip(&x, my + 4, end, "ciphertext and may not produce correct results.", A_TEXT);
-    x = mx + 3;
-    x = modal_key(x, my + 6, end, " F3 ", " Unlock", KEY_F3) + 3;
-    x = modal_key(x, my + 6, end, " Enter ", " Scan anyway", KEY_ENTER) + 3;
-    modal_key(x, my + 6, end, " Esc ", " Cancel", KEY_ESC);
+    if (my + 4 < btn_y) put_clip(&x, my + 4, end, "ciphertext and may not produce correct results.", A_TEXT);
+    if (btn_y > my) {
+        x = mx + 3;
+        x = modal_key(x, btn_y, end, " F3 ", " Unlock", KEY_F3) + 3;
+        x = modal_key(x, btn_y, end, " Enter ", " Scan anyway", KEY_ENTER) + 3;
+        modal_key(x, btn_y, end, " Esc ", " Cancel", KEY_ESC);
+    }
 }
 
 static void render_welcome_modal(int rows, int cols) {
@@ -435,23 +446,25 @@ static void render_welcome_modal(int rows, int cols) {
         "3  Read the findings: red is a threat, yellow is worth a look.",
         "4  Press F6 to save the report.",
     };
-    int mx, my, mw;
-    modal_frame(rows, cols, 68, 12, "Welcome to Bootle", &mx, &my, &mw);
-    int end = mx + mw - 2;
-    for (int i = 0; i < 7; i++) {
+    int mx, my, mw, mh;
+    modal_frame(rows, cols, 68, 12, "Welcome to Bootle", &mx, &my, &mw, &mh);
+    int end = mx + mw - 2, btn_y = my + mh - 2;
+    for (int i = 0; i < 7 && my + 2 + i < btn_y; i++) {
         int x = mx + 3;
         put_clip(&x, my + 2 + i, end, lines[i], i < 2 ? A_STRONG : A_TEXT);
     }
-    int x = modal_key(mx + 3, my + 10, end, " Enter ", " Start", KEY_ENTER) + 3;
-    int x0 = x;
-    put_clip(&x, my + 10, end, " ? ", A_KEYCAP);
-    put_clip(&x, my + 10, end, " Help", A_TEXT);
-    term_add_click_zone(x0, x, my + 10, KEY_CHAR, '?');
-    x += 3;
-    x0 = x;
-    put_clip(&x, my + 10, end, " E ", A_KEYCAP);
-    put_clip(&x, my + 10, end, " Expert view", A_TEXT);
-    term_add_click_zone(x0, x, my + 10, KEY_CHAR, 'e');
+    if (btn_y > my) {
+        int x = modal_key(mx + 3, btn_y, end, " Enter ", " Start", KEY_ENTER) + 3;
+        int x0 = x;
+        put_clip(&x, btn_y, end, " ? ", A_KEYCAP);
+        put_clip(&x, btn_y, end, " Help", A_TEXT);
+        term_add_click_zone(x0, x, btn_y, KEY_CHAR, '?');
+        x += 3;
+        x0 = x;
+        put_clip(&x, btn_y, end, " E ", A_KEYCAP);
+        put_clip(&x, btn_y, end, " Expert view", A_TEXT);
+        term_add_click_zone(x0, x, btn_y, KEY_CHAR, 'e');
+    }
 }
 
 static void render_help_modal(int rows, int cols) {
@@ -465,50 +478,60 @@ static void render_help_modal(int rows, int cols) {
         {"Root shell", "bootle --acquire / --undelete / --hashlist (page 4)"},
     };
     enum { N = (int)(sizeof(keys) / sizeof(keys[0])) };
-    int mx, my, mw;
-    modal_frame(rows, cols, 74, N + 6, "Help", &mx, &my, &mw);
-    int end = mx + mw - 2;
-    for (int i = 0; i < N; i++) {
+    int mx, my, mw, mh;
+    modal_frame(rows, cols, 74, N + 6, "Help", &mx, &my, &mw, &mh);
+    int end = mx + mw - 2, btn_y = my + mh - 2, note_y = btn_y - 1;
+    int body_limit = mh >= N + 6 ? note_y : btn_y;
+    for (int i = 0; i < N && my + 2 + i < body_limit; i++) {
         int x = mx + 3;
         put_clip(&x, my + 2 + i, end, keys[i][0], A_STRONG);
         x = mx + 17;
         put_clip(&x, my + 2 + i, end, keys[i][1], A_TEXT);
     }
-    int x = mx + 3;
-    put_clip(&x, my + N + 3, end, "man bootle in the root shell has every option and finding.", A_MUTED);
-    modal_key(mx + 3, my + N + 4, end, " Esc ", " Close", KEY_ESC);
+    if (mh >= N + 6 && note_y > my) {
+        int x = mx + 3;
+        put_clip(&x, note_y, end, "man bootle in the root shell has every option and finding.", A_MUTED);
+    }
+    if (btn_y > my) modal_key(mx + 3, btn_y, end, " Esc ", " Close", KEY_ESC);
 }
 
 static void render_luks_modal(tui_app_state_t *app, int rows, int cols) {
     bool persist = app->luks_modal_for_persist;
-    int mx, my, mw;
-    modal_frame(rows, cols, 60, 11, persist ? "Unlock report storage" : "Unlock encrypted volume (read-only)", &mx, &my, &mw);
-    int end = mx + mw - 2;
+    int mx, my, mw, mh;
+    modal_frame(rows, cols, 60, 11, persist ? "Unlock report storage" : "Unlock encrypted volume (read-only)", &mx, &my, &mw, &mh);
+    int end = mx + mw - 2, btn_y = my + mh - 2;
 
     int x = mx + 3;
-    put_clip(&x, my + 2, end, "Device ", A_MUTED);
-    put_clip(&x, my + 2, end, app->luks_target_dev, A_STRONG);
+    if (my + 2 < btn_y) {
+        put_clip(&x, my + 2, end, "Device ", A_MUTED);
+        put_clip(&x, my + 2, end, app->luks_target_dev, A_STRONG);
+    }
 
     /* Passphrase field: muted underline row, one '*' per character, block cursor. */
     int fx = mx + 3;
     int fw = end - fx;
-    if (fw > 0) {
-        term_hline(fx, my + 4, fw, A_MUTED);
+    int field_y = my + 4 < btn_y ? my + 4 : btn_y - 1;
+    if (fw > 0 && field_y > my) {
+        term_hline(fx, field_y, fw, A_MUTED);
         int stars = app->luks_passphrase_len < fw - 1 ? app->luks_passphrase_len : fw - 1;
-        for (int i = 0; i < stars; i++) term_putc(fx + i, my + 4, '*', A_STRONG);
-        term_put_glyph(fx + stars, my + 4, TERM_G_BLOCK, A_STRONG);
+        for (int i = 0; i < stars; i++) term_putc(fx + i, field_y, '*', A_STRONG);
+        term_put_glyph(fx + stars, field_y, TERM_G_BLOCK, A_STRONG);
     }
 
-    if (app->luks_status_msg[0] != '\0') {
-        x = mx + 3;
-        put_clip(&x, my + 6, end, app->luks_status_msg, A_BAD);
-    } else if (!persist && app->luks_bitlocker) {
-        x = mx + 3;
-        put_clip(&x, my + 6, end, "BitLocker: its password or 48-digit recovery key", A_MUTED);
+    if (my + 6 < btn_y) {
+        if (app->luks_status_msg[0] != '\0') {
+            x = mx + 3;
+            put_clip(&x, my + 6, end, app->luks_status_msg, A_BAD);
+        } else if (!persist && app->luks_bitlocker) {
+            x = mx + 3;
+            put_clip(&x, my + 6, end, "BitLocker: its password or 48-digit recovery key", A_MUTED);
+        }
     }
 
-    x = modal_key(mx + 3, my + 8, end, " Enter ", persist ? " Unlock" : " Unlock read-only", KEY_ENTER);
-    modal_key(x + 3, my + 8, end, " Esc ", persist ? " Skip (reports stay in RAM)" : " Cancel", KEY_ESC);
+    if (btn_y > my) {
+        x = modal_key(mx + 3, btn_y, end, " Enter ", persist ? " Unlock" : " Unlock read-only", KEY_ENTER);
+        modal_key(x + 3, btn_y, end, " Esc ", persist ? " Skip (reports stay in RAM)" : " Cancel", KEY_ESC);
+    }
 }
 
 static void render_unfocused_leaves(wm_node_t *node, wm_node_t *focused, tui_app_state_t *app) {
@@ -830,10 +853,11 @@ int tui_app_run(bootle_context_t *ctx) {
         if (atomic_load(&app.scan_done)) finish_forensic_scan(&app);
 
         term_get_dimensions(&rows, &cols);
-        wm_recalculate_layout(app.wm, 0, 2, cols, rows - 3);
+        int body_h = rows > 3 ? rows - 3 : 1;
+        wm_recalculate_layout(app.wm, 0, 2, cols, body_h);
         /* Pages 2-4 show one pane over the whole body instead of the tiled panes. */
         static const pane_type_t PAGE_PANE[] = {PANE_COUNT, PANE_FINDINGS_LIST, PANE_FIRMWARE, PANE_EVIDENCE};
-        wm_node_t page_node = {.type = NODE_LEAF, .pane_type = PAGE_PANE[app.page], .x = 0, .y = 2, .w = cols, .h = rows - 3};
+        wm_node_t page_node = {.type = NODE_LEAF, .pane_type = PAGE_PANE[app.page], .x = 0, .y = 2, .w = cols, .h = body_h};
         wm_node_t *page = app.page ? &page_node : NULL;
 
         term_clear();

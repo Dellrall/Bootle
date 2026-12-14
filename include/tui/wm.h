@@ -59,6 +59,8 @@ typedef struct {
     wm_node_t *focused_leaf;
     wm_node_t *zoomed_leaf;
     int next_id;
+    int origin_x;
+    int origin_y;
     int screen_w;
     int screen_h;
 } wm_tree_t;

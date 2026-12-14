@@ -189,7 +189,7 @@ class BlockMapView(Gtk.DrawingArea):
     def __init__(self, on_select):
         super().__init__(hexpand=True, vexpand=True, can_focus=True)
         self.data, self.cols, self.rows, self.sel, self.on_select = None, 1, 1, None, on_select
-        self.set_size_request(320, 320)
+        self.set_size_request(180, 180)
         self.get_accessible().set_name("Block health map")
         self.add_events(Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.LEAVE_NOTIFY_MASK |
                         Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.KEY_PRESS_MASK)
@@ -288,10 +288,12 @@ class HealthMapPanel(Gtk.Box):
         self.save_btn = Gtk.Button(label="Save Map Report...")
         self.save_btn.set_sensitive(False)
         self.save_btn.connect("clicked", lambda *_: self.save())
-        top.pack_end(self.save_btn, False, False, 0)
-        top.pack_end(self.cancel_btn, False, False, 0)
-        top.pack_end(self.run_btn, False, False, 0)
+        actions = Gtk.Box(spacing=8)
+        actions.pack_start(self.run_btn, False, False, 0)
+        actions.pack_start(self.cancel_btn, False, False, 0)
+        actions.pack_end(self.save_btn, False, False, 0)
         self.pack_start(top, False, False, 0)
+        self.pack_start(actions, False, False, 0)
         if kind == "ram":
             self.pack_start(label("Userspace testing verifies free RAM only. Reserved blocks hold the live OS and "
                                   "kernel and are not tested.", css="muted", wrap=True), False, False, 0)
@@ -425,9 +427,14 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.selected = None
         self.inspect = None
         self.storage = core.unknown_storage()
+        self._outer_paned = None
+        self._left_scroll = None
+        self._open_dialogs = []
         self.set_icon_name("security-high")
-        self.set_default_size(1200, 740)
-        self.set_size_request(900, 600)
+        wa_w, wa_h = self.monitor_workarea()
+        win_w, win_h = core.fit_window_size(wa_w, wa_h, wa_w, wa_h, margin_w=0, margin_h=0, min_w=640, min_h=420)
+        self.set_default_size(win_w, win_h)
+        self.set_size_request(min(640, win_w), min(420, win_h))
 
         self.build_header()
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=12)
@@ -435,6 +442,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         root.pack_start(self.build_banner(), False, False, 0)
 
         outer = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        self._outer_paned = outer
         root.pack_start(outer, True, True, 0)
         left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_end=12)
         left.pack_start(self.build_drives(), True, True, 0)
@@ -442,8 +450,10 @@ class BootleWindow(Gtk.ApplicationWindow):
         left.pack_start(self.build_export(), False, False, 0)
         left_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         left_scroll.add(left)
-        left_scroll.set_size_request(380, -1)
+        left_scroll.set_size_request(min(260, max(180, win_w // 3)), -1)
+        self._left_scroll = left_scroll
         outer.pack1(left_scroll, False, False)
+        outer.set_position(core.initial_pane_width(win_w))
 
         self.right = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, margin_start=12)
         self.right.pack1(self.build_findings(), True, False)
@@ -455,7 +465,12 @@ class BootleWindow(Gtk.ApplicationWindow):
         if not opts.expert:
             self.expert_box.set_no_show_all(True)
             self.expert_fw.set_no_show_all(True)
+        screen = self.get_screen()
+        if screen is not None:
+            screen.connect("size-changed", self.on_screen_resized)
+            screen.connect("monitors-changed", self.on_screen_resized)
         self.show_all()
+        self.maximize()
         GLib.idle_add(core.dismiss_splash)
         if opts.inspect:
             GLib.idle_add(self.on_inspect_local, opts.inspect)
@@ -467,6 +482,53 @@ class BootleWindow(Gtk.ApplicationWindow):
         in_thread(self.read_version, self.on_version)
         if not self.mock:
             self.run_storage("status", auto=True)
+
+    def monitor_workarea(self):
+        """Usable (width, height) of the active monitor (excluding desktop panels), or a safe fallback."""
+        disp = Gdk.Display.get_default()
+        if disp is None:
+            return 1200, 740
+        mon = None
+        gdk_win = self.get_window()
+        if gdk_win is not None and hasattr(disp, "get_monitor_at_window"):
+            mon = disp.get_monitor_at_window(gdk_win)
+        if mon is None and hasattr(disp, "get_primary_monitor"):
+            mon = disp.get_primary_monitor()
+        if mon is None and hasattr(disp, "get_monitor") and disp.get_n_monitors() > 0:
+            mon = disp.get_monitor(0)
+        if mon is None:
+            return 1200, 740
+        rect = mon.get_workarea() if hasattr(mon, "get_workarea") else mon.get_geometry()
+        if rect.width <= 0 or rect.height <= 0:
+            rect = mon.get_geometry()
+        return (rect.width, rect.height) if rect.width > 0 and rect.height > 0 else (1200, 740)
+
+    def fit_dialog(self, dlg, want_w, want_h, min_w=360, min_h=260):
+        """Size a modal/sub-dialog to fit cleanly inside the current monitor workarea and re-fit on VM resize."""
+        mon_w, mon_h = self.monitor_workarea()
+        w, h = core.fit_window_size(want_w, want_h, mon_w, mon_h, margin_w=32, margin_h=56, min_w=min_w, min_h=min_h)
+        dlg.set_resizable(True)
+        dlg.set_default_size(w, h)
+        entry = (dlg, want_w, want_h, min_w, min_h)
+        self._open_dialogs.append(entry)
+        dlg.connect("destroy", lambda *_: entry in self._open_dialogs and self._open_dialogs.remove(entry))
+
+    def on_screen_resized(self, *_args):
+        """Re-fit the main window, pane split and any open dialogs when a VM window or display changes size."""
+        wa_w, wa_h = self.monitor_workarea()
+        win_w, win_h = core.fit_window_size(wa_w, wa_h, wa_w, wa_h, margin_w=0, margin_h=0, min_w=640, min_h=420)
+        self.set_size_request(min(640, win_w), min(420, win_h))
+        if self._left_scroll is not None:
+            self._left_scroll.set_size_request(min(260, max(180, win_w // 3)), -1)
+        if self._outer_paned is not None:
+            self._outer_paned.set_position(core.initial_pane_width(win_w))
+        if not self.is_maximized():
+            cur_w, cur_h = self.get_size()
+            if cur_w > wa_w or cur_h > wa_h:
+                self.resize(win_w, win_h)
+        for dlg, want_w, want_h, min_w, min_h in list(self._open_dialogs):
+            w, h = core.fit_window_size(want_w, want_h, wa_w, wa_h, margin_w=32, margin_h=56, min_w=min_w, min_h=min_h)
+            dlg.resize(w, h)
 
     # ---------- header ----------
     def build_header(self):
@@ -553,7 +615,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.drive_list.connect("row-selected", self.on_drive_selected)
         self.drive_list.set_placeholder(label("Looking for drives...", css="muted", wrap=True))
         sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        sw.set_min_content_height(160)
+        sw.set_min_content_height(110)
         sw.add(self.drive_list)
         c.pack_start(sw, True, True, 0)
         row = Gtk.Box(spacing=6)
@@ -1027,7 +1089,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         tv.connect("row-activated", lambda *_: self.on_finding_activated())
         self.tree = tv
         sw = Gtk.ScrolledWindow()
-        sw.set_min_content_height(140)
+        sw.set_min_content_height(100)
         sw.add(tv)
 
         details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=4)
@@ -1188,7 +1250,7 @@ class BootleWindow(Gtk.ApplicationWindow):
             return
         dlg = Gtk.Dialog(title="case_%s.md" % self.case_id, transient_for=self, modal=True)
         dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
-        dlg.set_default_size(820, 640)
+        self.fit_dialog(dlg, 820, 640)
         tv = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR,
                           left_margin=12, right_margin=12, top_margin=12)
         tv.get_style_context().add_class("log")
@@ -1209,7 +1271,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         eng = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=8)
         self.mod_store = Gtk.ListStore(str, str, str, str, str)  # engine, status, colour, threats, note
         eng.pack_start(self.table(self.mod_store, (("Engine", 0, None), ("Status", 1, 2), ("Threats", 3, None),
-                                                   ("Note", 4, None)), 190), True, True, 0)
+                                                   ("Note", 4, None)), 120), True, True, 0)
         nb.append_page(eng, Gtk.Label(label="Engines"))
 
         fw = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=8)
@@ -1244,7 +1306,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         row.pack_end(copy, False, False, 0)
         logbox.pack_start(row, False, False, 0)
         self.log_page = nb.append_page(logbox, Gtk.Label(label="Live Log"))
-        nb.set_size_request(-1, 400)
+        nb.set_size_request(-1, 180)
         return nb
 
     def build_evidence(self):
@@ -1503,7 +1565,7 @@ class BootleWindow(Gtk.ApplicationWindow):
     def show_compare(self, d):
         dlg = Gtk.Dialog(title="Compare Case Reports", transient_for=self, modal=True)
         dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
-        dlg.set_default_size(900, 600)
+        self.fit_dialog(dlg, 900, 600)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=12)
         top = Gtk.Box(spacing=12)
         top.pack_start(label("Earlier: %s  %s\nLater:   %s  %s" % (
@@ -1594,7 +1656,7 @@ class BootleWindow(Gtk.ApplicationWindow):
     def show_timeline(self, path, rows, truncated):
         dlg = Gtk.Dialog(title="Filesystem Timeline: %s" % os.path.basename(path), transient_for=self, modal=True)
         dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
-        dlg.set_default_size(1040, 620)
+        self.fit_dialog(dlg, 1040, 620)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=12)
         top = Gtk.Box(spacing=8)
         search = Gtk.SearchEntry(placeholder_text="File / date")
@@ -1694,7 +1756,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         dlg = Gtk.Dialog(title="Disk Health (Read-Only)", transient_for=self, modal=True)
         dlg.add_button("Block Map...", MAP_RESPONSE)
         dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
-        dlg.set_default_size(820, 560)
+        self.fit_dialog(dlg, 820, 560)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=12)
         head = Gtk.Box(spacing=12)
         badge = label(s["health"], css="health-badge health-" + s["health"].lower())
@@ -1728,7 +1790,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         tv.get_style_context().add_class("log")
         tv.get_buffer().set_text("$ %s\n%s" % (" ".join(args), text))
         sw = Gtk.ScrolledWindow(vexpand=True)
-        sw.set_min_content_height(220)
+        sw.set_min_content_height(140)
         sw.add(tv)
         raw.pack_start(sw, True, True, 0)
         copy = Gtk.Button(label="Copy")
@@ -1752,7 +1814,7 @@ class BootleWindow(Gtk.ApplicationWindow):
             dev = None
         dlg = Gtk.Dialog(title="Hardware Health Map (Read-Only)", transient_for=self, modal=True)
         dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
-        dlg.set_default_size(860, 760)
+        self.fit_dialog(dlg, 860, 720)
         nb = Gtk.Notebook()
         panels = (HealthMapPanel(self, "disk", dev), HealthMapPanel(self, "ram"))
         nb.append_page(panels[0], Gtk.Label(label="Storage Block Map (ROM/Disk)"))
@@ -1874,7 +1936,7 @@ class BootleWindow(Gtk.ApplicationWindow):
     def on_help(self):
         dlg = Gtk.Dialog(title="Bootle help", transient_for=self, modal=True)
         dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
-        dlg.set_default_size(620, 460)
+        self.fit_dialog(dlg, 620, 460)
         nb = Gtk.Notebook()
         for title, text in HELP_PAGES:
             lab = Gtk.Label(xalign=0, yalign=0, margin=16)
@@ -2016,7 +2078,7 @@ class Inspector:
                                                                       core.format_inspect_report(self.first)))
         self.dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
         self.dlg.connect("response", lambda d, r: d.destroy() if r != Gtk.ResponseType.NONE else None)
-        self.dlg.set_default_size(1020, 680)
+        win.fit_dialog(self.dlg, 1020, 680)
         self.nb = Gtk.Notebook()
         self.nb.get_style_context().add_class("inspector")
         for build, title in ((self.build_map, "Map"), (self.build_hex, "Hex"), (self.build_disasm, "Disasm"),

@@ -130,6 +130,42 @@ static void test_wm_tiny_screen(void) {
     TEST_PASS("test_wm_tiny_screen");
 }
 
+static void test_wm_preserves_bounds_on_resize_and_actions(void) {
+    TEST_START("test_wm_preserves_bounds_on_resize_and_actions");
+    wm_tree_t *tree = wm_tree_create_default(120, 40);
+    wm_recalculate_layout(tree, 0, 2, 120, 37);
+
+    /* Zoom, resize terminal while zoomed, switch focus, then unzoom: bounds must track the new screen size. */
+    wm_toggle_zoom(tree);
+    ASSERT_INT_EQ(tree->zoomed_leaf->y, 2, "Zoom keeps origin_y=2 below tab strip");
+    ASSERT_INT_EQ(tree->zoomed_leaf->h, 37, "Zoom keeps exact workspace height");
+    wm_recalculate_layout(tree, 0, 2, 160, 45);
+    ASSERT_INT_EQ(tree->zoomed_leaf->w, 160, "Resize while zoomed widens zoomed leaf");
+    ASSERT_INT_EQ(tree->zoomed_leaf->h, 45, "Resize while zoomed heightens zoomed leaf");
+    wm_focus_next(tree);
+    ASSERT_INT_EQ(tree->zoomed_leaf->w, 160, "Tab while zoomed keeps resized width");
+    ASSERT_INT_EQ(tree->zoomed_leaf->h, 45, "Tab while zoomed keeps resized height");
+    wm_toggle_zoom(tree);
+    ASSERT_INT_EQ(tree->root->y, 2, "Unzoom preserves origin_y=2");
+    ASSERT_INT_EQ(tree->root->w, 160, "Unzoom tiles to resized width");
+    ASSERT_INT_EQ(tree->root->h, 45, "Unzoom tiles to resized height");
+
+    /* Split, adjust ratio, and close must not shrink height by 2 rows each time. */
+    wm_adjust_split_ratio(tree, 0.05f);
+    ASSERT_INT_EQ(tree->root->h, 45, "Adjust split ratio preserves height");
+    ASSERT_TRUE(wm_split_focused(tree, SPLIT_HORIZONTAL, PANE_PERSISTENCE), "Split succeeds");
+    ASSERT_INT_EQ(tree->root->h, 45, "Split preserves height");
+    ASSERT_TRUE(wm_close_focused(tree), "Close succeeds");
+    ASSERT_INT_EQ(tree->root->h, 45, "Close preserves height");
+
+    /* Zero / negative dimensions clamp cleanly instead of underflowing. */
+    wm_recalculate_layout(tree, 0, 2, 0, 0);
+    ASSERT_TRUE(leaves_inside(tree->root, 0, 2, 1, 1), "Zero size clamps to 1x1 safely");
+
+    wm_tree_destroy(tree);
+    TEST_PASS("test_wm_preserves_bounds_on_resize_and_actions");
+}
+
 static void test_wm_split_limits(void) {
     TEST_START("test_wm_split_limits");
     wm_tree_t *tree = wm_tree_create_default(120, 50);
@@ -291,6 +327,7 @@ int main(void) {
     test_wm_zoom_follows_focus();
     test_wm_split_limits();
     test_wm_tiny_screen();
+    test_wm_preserves_bounds_on_resize_and_actions();
     test_wm_swap_directions();
     TEST_SUMMARY();
     return 0;

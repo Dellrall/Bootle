@@ -51,6 +51,7 @@ static uint32_t *g_front_attrs = NULL;
 static uint32_t *g_back_chars = NULL;
 static uint32_t *g_back_attrs = NULL;
 static bool g_ascii_only = false;
+static bool g_need_clear = false;
 
 /* Mice and absolute pointers read straight from evdev: through gpm the console reports clicks but never motion. */
 #define MAX_ABS_PTRS 4
@@ -132,6 +133,9 @@ static void update_dimensions(void) {
     g_back_attrs = ba;
     g_rows = rows;
     g_cols = cols;
+    g_need_clear = true;
+    if (g_ptr_x >= g_cols) g_ptr_x = g_cols - 1;
+    if (g_ptr_y >= g_rows) g_ptr_y = g_rows - 1;
 
     memset(g_front_chars, 0, cells * sizeof(uint32_t));
     memset(g_front_attrs, 0xFF, cells * sizeof(uint32_t));
@@ -252,6 +256,7 @@ void term_shutdown(void) {
     g_back_chars = NULL;
     g_back_attrs = NULL;
     g_pending_len = 0;
+    g_need_clear = false;
 }
 
 bool term_get_pointer(int *x, int *y) {
@@ -263,7 +268,15 @@ bool term_get_pointer(int *x, int *y) {
 void term_set_pointer_glyph(uint32_t cp) { g_ptr_glyph = cp; }
 
 void term_get_dimensions(int *rows, int *cols) {
-    if (g_resized) {
+    bool changed = g_resized != 0;
+    if (!changed && g_raw_active) {
+        struct winsize ws;
+        if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0 && ws.ws_row > 0 &&
+            (ws.ws_row != g_rows || ws.ws_col != g_cols)) {
+            changed = true;
+        }
+    }
+    if (changed) {
         g_resized = 0;
         update_dimensions();
     }
@@ -528,6 +541,13 @@ void term_present(void) {
     uint32_t current_attr = 0xFFFFFFFF;
     int cursor_y = -1;
     int cursor_x = -1;
+    if (g_need_clear) {
+        static const char CLR_SEQ[] = "\033[0m\033[2J\033[H";
+        memcpy(ptr, CLR_SEQ, sizeof(CLR_SEQ) - 1);
+        ptr += sizeof(CLR_SEQ) - 1;
+        rem -= sizeof(CLR_SEQ) - 1;
+        g_need_clear = false;
+    }
     /* Underline the clickable zone under the pointer; gpm-only clicks carry no motion, so they never leave one lit. */
     int hz = g_ptr_moves ? zone_at(g_ptr_x, g_ptr_y) : -1;
 
@@ -746,7 +766,15 @@ bool term_poll_event(input_event_t *event, int timeout_ms) {
         tv.tv_sec = timeout_ms / 1000;
         tv.tv_usec = (timeout_ms % 1000) * 1000;
 
-        if (select(maxfd + 1, &fds, NULL, NULL, &tv) <= 0) return false;
+        if (select(maxfd + 1, &fds, NULL, NULL, &tv) <= 0) {
+            if (g_resized) {
+                g_resized = 0;
+                update_dimensions();
+                event->type = KEY_RESIZE;
+                return true;
+            }
+            return false;
+        }
         for (int i = 0; i < g_abs_count; i++) {
             if (FD_ISSET(g_abs[i].fd, &fds) && read_abs_pointer(&g_abs[i], event)) return true;
             if (g_abs[i].fd < 0) g_abs[i--] = g_abs[--g_abs_count]; /* unplugged: drop it from the select() set */

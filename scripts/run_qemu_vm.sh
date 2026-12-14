@@ -79,6 +79,8 @@ echo "[+] Primary Boot:  ${ISO_PATH}"
 echo "[+] Target Drive:  ${DISK_IMG} (/dev/sda)"
 echo "======================================================================"
 
+QEMU_VGA="${QEMU_VGA:-virtio}"
+
 exec qemu-system-x86_64 \
     "${KVM_FLAG[@]}" \
     -m 2048 \
@@ -87,4 +89,4 @@ exec qemu-system-x86_64 \
     -boot d \
     -drive file="${DISK_IMG}",format=raw,index=1,media=disk \
     "${OVMF_FLAG[@]}" \
-    -vga std
+    -vga "${QEMU_VGA}"

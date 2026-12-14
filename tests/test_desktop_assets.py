@@ -120,8 +120,48 @@ class DesktopAssets(unittest.TestCase):
             text = f.read()
         order = [text.index(k) for k in ("xsetroot", "rm -f /tmp/bootle-gui.ready /tmp/bootle-splash.pid",
                                          "/usr/local/bin/bootle-splash --timeout 12", "xfconf-query",
-                                         "exec startxfce4")]
+                                         "/usr/local/bin/bootle-display-autoresize", "exec startxfce4")]
         self.assertEqual(order, sorted(order))
+
+    def test_display_autoresize_once_and_hotplug(self):
+        script = os.path.join(XFCE, "bootle-display-autoresize")
+        self.assertTrue(os.access(script, os.X_OK), "bootle-display-autoresize must be executable")
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "calls.log")
+            with open(os.path.join(d, "xrandr"), "w") as f:
+                f.write('#!/bin/sh\nif [ "$#" -eq 0 ]; then\n  printf "Virtual-1 connected primary 1280x720+0+0\\nHDMI-1 disconnected\\n"\nelse\n  printf "xrandr %%s\\n" "$*" >> "%s"\nfi\n' % log)
+            with open(os.path.join(d, "xsetroot"), "w") as f:
+                f.write('#!/bin/sh\nprintf "xsetroot %%s\\n" "$*" >> "%s"\n' % log)
+            with open(os.path.join(d, "xfconf-query"), "w") as f:
+                f.write('#!/bin/sh\nexit 0\n')
+            with open(os.path.join(d, "udevadm"), "w") as f:
+                f.write('#!/bin/sh\nprintf "UDEV  [1.0] change   /devices/pci0000:00/drm/card0 (drm)\\n"\n')
+            for name in ("xrandr", "xsetroot", "xfconf-query", "udevadm"):
+                os.chmod(os.path.join(d, name), 0o755)
+            env = dict(os.environ, PATH=d + ":/usr/bin:/bin")
+            r = subprocess.run([script, "--once"], env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(log) as f:
+                lines = f.read().splitlines()
+            self.assertIn("xrandr --output Virtual-1 --auto", lines)
+            self.assertIn("xsetroot -solid #0f1419", lines)
+            # Watch mode: initial apply + one DRM change event from udevadm -> two xrandr --auto calls.
+            os.unlink(log)
+            r = subprocess.run([script], env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(log) as f:
+                lines = f.read().splitlines()
+            self.assertEqual(lines.count("xrandr --output Virtual-1 --auto"), 2)
+
+    def test_iso_installs_vm_display_autoresize(self):
+        with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:
+            text = f.read()
+        pkgs = text.split('DESKTOP_PKGS="', 1)[1].split('"', 1)[0].split()
+        for pkg in ("spice-vdagent", "open-vm-tools-desktop", "xserver-xorg-video-qxl", "xserver-xorg-video-vmware"):
+            self.assertIn(pkg, pkgs)
+        self.assertIn("bootle-display-autoresize", text)
+        for bad in ("udisks2", "gvfs", "thunar-volman"):
+            self.assertNotIn(bad, pkgs)
 
     def test_iso_installs_splash(self):
         with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:
@@ -181,7 +221,8 @@ class DesktopAssets(unittest.TestCase):
 
     def test_shell_syntax(self):
         for path in ("assets/xfce/bootle-desktop", "assets/xfce/xinitrc", "assets/xfce/bootle-reports",
-                     "assets/bootle-storage", "scripts/build_iso.sh", "scripts/setup_usb.sh"):
+                     "assets/xfce/bootle-display-autoresize", "assets/bootle-storage",
+                     "scripts/build_iso.sh", "scripts/setup_usb.sh", "scripts/run_qemu_vm.sh"):
             path = os.path.join(ROOT, path)
             shells = ["bash"] if (path.endswith(".sh") or path.endswith("bootle-storage")) else ["bash", "sh"]
             for sh in shells:
