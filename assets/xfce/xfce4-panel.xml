@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- One top panel: Bootle GUI, Bootle TUI, Reports and Terminal launchers, window buttons, clock.
+<!-- One top panel: Bootle start menu, Bootle GUI, Bootle TUI, Reports and Terminal launchers, window buttons, clock.
      Launcher items resolve in ~/.config/xfce4/panel/launcher-<id>/, where build_iso.sh copies them. -->
 <channel name="xfce4-panel" version="1.0">
   <property name="configver" type="int" value="2"/>
@@ -28,41 +28,49 @@
         <value type="int" value="6"/>
         <value type="int" value="7"/>
         <value type="int" value="8"/>
+        <value type="int" value="9"/>
       </property>
     </property>
   </property>
   <property name="plugins" type="empty">
-    <property name="plugin-1" type="string" value="launcher">
+    <property name="plugin-1" type="string" value="applicationsmenu">
+      <property name="button-icon" type="string" value="/usr/local/share/bootle/logo.png"/>
+      <property name="button-title" type="string" value="Bootle"/>
+      <property name="show-button-title" type="bool" value="false"/>
+      <property name="show-tooltips" type="bool" value="true"/>
+      <property name="show-menu-icons" type="bool" value="true"/>
+    </property>
+    <property name="plugin-2" type="string" value="launcher">
       <property name="items" type="array">
         <value type="string" value="bootle-gui.desktop"/>
       </property>
     </property>
-    <property name="plugin-2" type="string" value="launcher">
+    <property name="plugin-3" type="string" value="launcher">
       <property name="items" type="array">
         <value type="string" value="bootle-tui.desktop"/>
       </property>
     </property>
-    <property name="plugin-3" type="string" value="launcher">
+    <property name="plugin-4" type="string" value="launcher">
       <property name="items" type="array">
         <value type="string" value="bootle-reports.desktop"/>
       </property>
     </property>
-    <property name="plugin-4" type="string" value="launcher">
+    <property name="plugin-5" type="string" value="launcher">
       <property name="items" type="array">
         <value type="string" value="xfce4-terminal.desktop"/>
       </property>
     </property>
-    <property name="plugin-5" type="string" value="separator">
+    <property name="plugin-6" type="string" value="separator">
       <property name="style" type="uint" value="0"/>
     </property>
-    <property name="plugin-6" type="string" value="tasklist">
+    <property name="plugin-7" type="string" value="tasklist">
       <property name="grouping" type="uint" value="1"/>
     </property>
-    <property name="plugin-7" type="string" value="separator">
+    <property name="plugin-8" type="string" value="separator">
       <property name="expand" type="bool" value="true"/>
       <property name="style" type="uint" value="0"/>
     </property>
-    <property name="plugin-8" type="string" value="clock">
+    <property name="plugin-9" type="string" value="clock">
       <property name="digital-format" type="string" value="%Y-%m-%d %H:%M"/>
     </property>
   </property>
