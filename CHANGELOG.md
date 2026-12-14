@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Live desktop window-drag tearing**: `xfwm4` now runs its lightweight 2D XRender compositor with XPresent vblank-synced double-buffering (`use_compositing=true`, `vblank_mode=xpresent`, shadows off), so moving windows no longer tears or leaves trails, without needing 3D/GLX acceleration.
+
 ## [1.15.3] - 2026-12-15
 
 ### Added

@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- No compositor: XFCE then needs no 3D acceleration and runs on i915, modesetting, fbdev and vesa alike. -->
+<!-- Lightweight 2D XRender compositor with XPresent double-buffering: window drags are vblank-synced, so no tearing or trails, and no 3D/GLX acceleration is needed (degrades cleanly on fbdev and vesa). Shadows stay off to keep it cheap. -->
 <channel name="xfwm4" version="1.0">
   <property name="general" type="empty">
-    <property name="use_compositing" type="bool" value="false"/>
+    <property name="use_compositing" type="bool" value="true"/>
+    <property name="vblank_mode" type="string" value="xpresent"/>
+    <property name="sync_to_vblank" type="bool" value="true"/>
+    <property name="show_frame_shadow" type="bool" value="false"/>
+    <property name="show_dock_shadow" type="bool" value="false"/>
+    <property name="show_popup_shadow" type="bool" value="false"/>
     <property name="title_font" type="string" value="DejaVu Sans Bold 10"/>
     <property name="workspace_count" type="int" value="1"/>
     <property name="wrap_windows" type="bool" value="false"/>

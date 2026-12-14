@@ -30,8 +30,11 @@ class DesktopAssets(unittest.TestCase):
         for f in files:
             ET.parse(f)
 
-    def test_no_compositor_and_no_mount_icons(self):
-        self.assertEqual(prop("xfwm4", "general/use_compositing"), "false")
+    def test_tearfree_compositor_and_no_mount_icons(self):
+        self.assertEqual(prop("xfwm4", "general/use_compositing"), "true")
+        self.assertEqual(prop("xfwm4", "general/vblank_mode"), "xpresent")
+        for shadow in ("show_frame_shadow", "show_dock_shadow", "show_popup_shadow"):
+            self.assertEqual(prop("xfwm4", "general/" + shadow), "false", shadow)
         self.assertEqual(prop("thunar", "misc-volume-management"), "false")
         self.assertEqual(prop("xfce4-panel", "panels/dark-mode"), "true")
         self.assertEqual(prop("xfce4-panel", "panels/panel-1/background-style"), "1")
