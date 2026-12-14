@@ -199,6 +199,16 @@ class DesktopAssets(unittest.TestCase):
         for bad in ("udisks2", "gvfs", "thunar-volman"):
             self.assertNotIn(bad, pkgs)
 
+    def test_iso_installs_screenshot_tool(self):
+        with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:
+            text = f.read()
+        pkgs = text.split('DESKTOP_PKGS="', 1)[1].split('"', 1)[0].split()
+        self.assertIn("xfce4-screenshooter", pkgs)
+        tools = text.split("for tool in ", 1)[1].split("; do", 1)[0].split()
+        self.assertIn("xfce4-screenshooter", tools)
+        for bad in ("udisks2", "gvfs", "thunar-volman"):
+            self.assertNotIn(bad, pkgs)
+
     def test_iso_mdadm_never_assembles_or_checks_arrays(self):
         with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:
             text = f.read()

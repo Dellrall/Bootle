@@ -88,7 +88,7 @@ fi
 # Default boot mode: a minimal XFCE desktop running bootle-gui, VM guest display auto-resize agents/drivers
 # (QEMU SPICE/QXL, VMware, VirtualBox VMSVGA/VBoxVGA via KMS+xrandr), plus the inspector's disassembler and the
 # examiner's disk tools (Sleuth Kit, SMART, NVMe, mdadm, ddrescue, btrfs, efibootmgr). No recommends: they pull in automounters.
-DESKTOP_PKGS="xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-video-vesa xserver-xorg-video-qxl xserver-xorg-video-vmware xserver-xorg-input-libinput xinit x11-xserver-utils dbus-x11 xfwm4 xfce4-panel xfce4-session xfce4-settings xfdesktop4 xfce4-terminal thunar mousepad adwaita-icon-theme gnome-themes-extra fonts-dejavu-core python3-gi gir1.2-gtk-3.0 python3-capstone spice-vdagent open-vm-tools-desktop sleuthkit smartmontools nvme-cli mdadm gddrescue btrfs-progs efibootmgr"
+DESKTOP_PKGS="xserver-xorg-core xserver-xorg-video-fbdev xserver-xorg-video-vesa xserver-xorg-video-qxl xserver-xorg-video-vmware xserver-xorg-input-libinput xinit x11-xserver-utils dbus-x11 xfwm4 xfce4-panel xfce4-session xfce4-settings xfdesktop4 xfce4-terminal thunar mousepad adwaita-icon-theme gnome-themes-extra fonts-dejavu-core python3-gi gir1.2-gtk-3.0 python3-capstone spice-vdagent open-vm-tools-desktop sleuthkit smartmontools nvme-cli mdadm gddrescue btrfs-progs efibootmgr xfce4-screenshooter"
 in_chroot apt-get install -y --no-install-recommends ${DESKTOP_PKGS}
 # Forensic gate: an automounter would mount a suspect partition the moment the desktop sees it.
 for bad in udisks2 gvfs gvfs-daemons gvfs-backends thunar-volman; do
@@ -130,7 +130,7 @@ fi
 # Every program bootle runs at scan time (grep execlp/execvp in src/ when adding one).
 # Then everything the desktop session runs (assets/xfce).
 for tool in bash cryptsetup vgchange lvs pvs xz gzip zstd lz4 bzip2 flashrom systemctl man vi nano sgdisk partx wipefs mkfs.ext4 udevadm \
-            bootle-gui bootle-splash bootle-desktop bootle-reports bootle-display-autoresize bootle-vbox-resize startx Xorg xsetroot xrandr xfconf-query dbus-launch startxfce4 thunar xfce4-terminal \
+            bootle-gui bootle-splash bootle-desktop bootle-reports bootle-display-autoresize bootle-vbox-resize startx Xorg xsetroot xrandr xfconf-query dbus-launch startxfce4 thunar xfce4-terminal xfce4-screenshooter \
             spice-vdagent vmtoolsd mactime smartctl nvme; do
     in_chroot sh -c "command -v ${tool}" > /dev/null || { echo "[-] Error: live system lacks ${tool}."; exit 1; }
 done
