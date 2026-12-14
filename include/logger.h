@@ -1,9 +1,9 @@
 /**
  * @file logger.h
- * @brief Thread-safe, formatted forensic logger for Booto.
+ * @brief Thread-safe, formatted forensic logger for Bootle.
  */
-#ifndef BOOTO_LOGGER_H
-#define BOOTO_LOGGER_H
+#ifndef BOOTLE_LOGGER_H
+#define BOOTLE_LOGGER_H
 
 #include <stdio.h>
 #include <stdbool.h>
@@ -74,4 +74,4 @@ void log_message(log_level_t level, const char *fmt, ...)
 }
 #endif
 
-#endif /* BOOTO_LOGGER_H */
+#endif /* BOOTLE_LOGGER_H */

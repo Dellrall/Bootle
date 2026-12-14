@@ -49,12 +49,12 @@ static void test_signed_rules_match(void) {
     write_rules(RULE_OK, true);
     yara_match_t m[YARA_MAX_MATCHES];
     int n = -1;
-    ASSERT_INT_EQ(yara_scan_buffer(SAMPLE, sizeof(SAMPLE), m, YARA_MAX_MATCHES, &n), BOOTO_OK, "scan ok");
+    ASSERT_INT_EQ(yara_scan_buffer(SAMPLE, sizeof(SAMPLE), m, YARA_MAX_MATCHES, &n), BOOTLE_OK, "scan ok");
     ASSERT_INT_EQ(n, 1, "one match");
     ASSERT_STR_EQ(m[0].rule, "TEST_EVIL", "rule id");
     ASSERT_STR_EQ(m[0].description, "evil marker", "description");
     ASSERT_INT_EQ(m[0].severity, SEVERITY_HIGH, "severity");
-    ASSERT_INT_EQ(yara_scan_buffer(CLEAN, sizeof(CLEAN), m, YARA_MAX_MATCHES, &n), BOOTO_OK, "clean scan ok");
+    ASSERT_INT_EQ(yara_scan_buffer(CLEAN, sizeof(CLEAN), m, YARA_MAX_MATCHES, &n), BOOTLE_OK, "clean scan ok");
     ASSERT_INT_EQ(n, 0, "no match on clean buffer");
     TEST_PASS("signed rules match the marked buffer only");
 }
@@ -64,8 +64,8 @@ static void test_unsigned_rules_refused(void) {
     write_rules(RULE_OK, false);
     yara_match_t m[YARA_MAX_MATCHES];
     int n = -1;
-    ASSERT_INT_EQ(yara_rules_status(), BOOTO_ERR_CORRUPT_DATA, "status refused");
-    ASSERT_INT_EQ(yara_scan_buffer(SAMPLE, sizeof(SAMPLE), m, YARA_MAX_MATCHES, &n), BOOTO_ERR_CORRUPT_DATA,
+    ASSERT_INT_EQ(yara_rules_status(), BOOTLE_ERR_CORRUPT_DATA, "status refused");
+    ASSERT_INT_EQ(yara_scan_buffer(SAMPLE, sizeof(SAMPLE), m, YARA_MAX_MATCHES, &n), BOOTLE_ERR_CORRUPT_DATA,
                   "scan refused");
     ASSERT_INT_EQ(n, 0, "no matches");
     TEST_PASS("unsigned rules are refused, not ignored");
@@ -74,11 +74,11 @@ static void test_unsigned_rules_refused(void) {
 static void test_rule_without_metas_refused(void) {
     TEST_START("a rule without severity/description metas is refused");
     write_rules("rule NO_META { strings: $a = \"EVILMARK\" condition: $a }", true);
-    ASSERT_INT_EQ(yara_rules_status(), BOOTO_ERR_CORRUPT_DATA, "missing metas");
+    ASSERT_INT_EQ(yara_rules_status(), BOOTLE_ERR_CORRUPT_DATA, "missing metas");
     write_rules("rule BAD_SEV { meta: severity = \"SCARY\" description = \"x\" condition: true }", true);
-    ASSERT_INT_EQ(yara_rules_status(), BOOTO_ERR_CORRUPT_DATA, "invalid severity");
+    ASSERT_INT_EQ(yara_rules_status(), BOOTLE_ERR_CORRUPT_DATA, "invalid severity");
     write_rules("rule BROKEN { condition: $nope }", true);
-    ASSERT_INT_EQ(yara_rules_status(), BOOTO_ERR_CORRUPT_DATA, "does not compile");
+    ASSERT_INT_EQ(yara_rules_status(), BOOTLE_ERR_CORRUPT_DATA, "does not compile");
     TEST_PASS("a rule without severity/description metas is refused");
 }
 
@@ -87,20 +87,20 @@ static void test_rolled_back_rules_refused(void) {
     TEST_START("signed rules without a version or below the floor are refused");
     static char buf[1024];
     write_raw(RULE_OK, true);
-    ASSERT_INT_EQ(yara_rules_status(), BOOTO_ERR_CORRUPT_DATA, "no version line");
+    ASSERT_INT_EQ(yara_rules_status(), BOOTLE_ERR_CORRUPT_DATA, "no version line");
     snprintf(buf, sizeof(buf), "// booto_rules_version: %d\n%s", RULES_MIN_VERSION - 1, RULE_OK);
     write_raw(buf, true);
-    ASSERT_INT_EQ(yara_rules_status(), BOOTO_ERR_CORRUPT_DATA, "older version");
+    ASSERT_INT_EQ(yara_rules_status(), BOOTLE_ERR_CORRUPT_DATA, "older version");
     yara_match_t m[YARA_MAX_MATCHES];
     int n = -1;
-    ASSERT_INT_EQ(yara_scan_buffer(SAMPLE, sizeof(SAMPLE), m, YARA_MAX_MATCHES, &n), BOOTO_ERR_CORRUPT_DATA,
+    ASSERT_INT_EQ(yara_scan_buffer(SAMPLE, sizeof(SAMPLE), m, YARA_MAX_MATCHES, &n), BOOTLE_ERR_CORRUPT_DATA,
                   "scan refused, not silently clean");
     snprintf(buf, sizeof(buf), "// booto_rules_version: 99999999999999999999\n%s", RULE_OK);
     write_raw(buf, true);
-    ASSERT_INT_EQ(yara_rules_status(), BOOTO_ERR_CORRUPT_DATA, "huge version");
+    ASSERT_INT_EQ(yara_rules_status(), BOOTLE_ERR_CORRUPT_DATA, "huge version");
     snprintf(buf, sizeof(buf), "// booto_rules_version: %d\n%s", RULES_MIN_VERSION + 1, RULE_OK);
     write_raw(buf, true);
-    ASSERT_INT_EQ(yara_rules_status(), BOOTO_OK, "newer version loads");
+    ASSERT_INT_EQ(yara_rules_status(), BOOTLE_OK, "newer version loads");
     TEST_PASS("signed rules without a version or below the floor are refused");
 }
 
@@ -110,7 +110,7 @@ static void test_absent_rules_match_nothing(void) {
     rules_reset_cache();
     yara_match_t m[YARA_MAX_MATCHES];
     int n = -1;
-    ASSERT_INT_EQ(yara_scan_buffer(SAMPLE, sizeof(SAMPLE), m, YARA_MAX_MATCHES, &n), BOOTO_OK, "scan ok");
+    ASSERT_INT_EQ(yara_scan_buffer(SAMPLE, sizeof(SAMPLE), m, YARA_MAX_MATCHES, &n), BOOTLE_OK, "scan ok");
     ASSERT_INT_EQ(n, 0, "no matches");
     TEST_PASS("no rules file: scans match nothing");
 }
@@ -119,9 +119,9 @@ static void test_absent_rules_match_nothing(void) {
 static void test_release_signature(void) {
     TEST_START("committed rules carry a valid release signature");
     rules_fixture_done();
-    setenv("BOOTO_RULES_DIR", "rules", 1);
+    setenv("BOOTLE_RULES_DIR", "rules", 1);
     rules_reset_cache();
-    ASSERT_INT_EQ(yara_rules_status(), BOOTO_OK, "release-signed rules load (re-sign with scripts/update_rules.sh)");
+    ASSERT_INT_EQ(yara_rules_status(), BOOTLE_OK, "release-signed rules load (re-sign with scripts/update_rules.sh)");
     TEST_PASS("committed rules carry a valid release signature");
 }
 
@@ -139,16 +139,16 @@ static void put_pe(uint8_t *img, size_t off, uint16_t subsystem) {
 /* Match count for buf, or -1 when the scan fails. */
 static int scan_one(const void *buf, size_t len, yara_match_t *m) {
     int n = -1;
-    return yara_scan_buffer(buf, len, m, YARA_MAX_MATCHES, &n) == BOOTO_OK ? n : -1;
+    return yara_scan_buffer(buf, len, m, YARA_MAX_MATCHES, &n) == BOOTLE_OK ? n : -1;
 }
 
 /* The committed rules/bootkits.yar, signed with the test key so its logic is checked even before a re-sign. */
 static void test_shipped_rules(void) {
     TEST_START("shipped rules load and flag an embedded PE");
     rules_fixture_sign_copy(YARA_RULES_FILE, g_dir);
-    setenv("BOOTO_RULES_DIR", g_dir, 1);
+    setenv("BOOTLE_RULES_DIR", g_dir, 1);
     rules_reset_cache();
-    ASSERT_INT_EQ(yara_rules_status(), BOOTO_OK, "test-signed shipped rules load");
+    ASSERT_INT_EQ(yara_rules_status(), BOOTLE_OK, "test-signed shipped rules load");
     static uint8_t img[0x1000];
     yara_match_t m[YARA_MAX_MATCHES];
     int n = -1;
@@ -179,17 +179,17 @@ static void test_shipped_rules(void) {
     ASSERT_INT_EQ(scan_one(diamorphine, sizeof(diamorphine), m), 1, "other family names still flagged");
 #undef ELF_HDR
     static const char net[] = "\x7f" "ELF\0\0\0\0\0\0\0\0\0\0\0\0\x01\0" "tcp4_seq_show\0";
-    ASSERT_INT_EQ(yara_scan_buffer((const uint8_t *)net, sizeof(net), m, YARA_MAX_MATCHES, &n), BOOTO_OK, "scan ok");
+    ASSERT_INT_EQ(yara_scan_buffer((const uint8_t *)net, sizeof(net), m, YARA_MAX_MATCHES, &n), BOOTLE_OK, "scan ok");
     ASSERT_INT_EQ(n, 0, "tcp4_seq_show alone is not a hook");
     static const char hook[] = "\x7f" "ELF\0\0\0\0\0\0\0\0\0\0\0\0\x01\0" "tcp4_seq_show\0register_kprobe\0";
-    ASSERT_INT_EQ(yara_scan_buffer((const uint8_t *)hook, sizeof(hook), m, YARA_MAX_MATCHES, &n), BOOTO_OK, "scan ok");
+    ASSERT_INT_EQ(yara_scan_buffer((const uint8_t *)hook, sizeof(hook), m, YARA_MAX_MATCHES, &n), BOOTLE_OK, "scan ok");
     ASSERT_INT_EQ(n, 1, "connection-hiding module flagged");
     ASSERT_STR_EQ(m[0].rule, "BOOTO_YARA_LKM_NET_HIDE", "net hide rule id");
     static const char xinetd[] = "\x7f" "ELF\0/var/run/xinetd.lock\0";
-    ASSERT_INT_EQ(yara_scan_buffer((const uint8_t *)xinetd, sizeof(xinetd), m, YARA_MAX_MATCHES, &n), BOOTO_OK, "scan ok");
+    ASSERT_INT_EQ(yara_scan_buffer((const uint8_t *)xinetd, sizeof(xinetd), m, YARA_MAX_MATCHES, &n), BOOTLE_OK, "scan ok");
     ASSERT_INT_EQ(n, 0, "xinetd lock path alone is not BPFDoor");
     static const char bpf[] = "\x7f" "ELF\0/var/run/xinetd.lock\0/dev/shm/kdmtmpflush\0";
-    ASSERT_INT_EQ(yara_scan_buffer((const uint8_t *)bpf, sizeof(bpf), m, YARA_MAX_MATCHES, &n), BOOTO_OK, "scan ok");
+    ASSERT_INT_EQ(yara_scan_buffer((const uint8_t *)bpf, sizeof(bpf), m, YARA_MAX_MATCHES, &n), BOOTLE_OK, "scan ok");
     ASSERT_INT_EQ(n, 1, "BPFDoor flagged");
     ASSERT_STR_EQ(m[0].rule, "BOOTO_YARA_BPFDOOR", "BPFDoor rule id");
     TEST_PASS("shipped rules load and flag an embedded PE");
@@ -197,10 +197,10 @@ static void test_shipped_rules(void) {
 
 int main(void) {
     printf("\n--- Running YARA Rules Tests ---\n");
-    snprintf(g_dir, sizeof(g_dir), "/tmp/booto_yara_XXXXXX");
+    snprintf(g_dir, sizeof(g_dir), "/tmp/bootle_yara_XXXXXX");
     if (!mkdtemp(g_dir)) return 1;
-    setenv("BOOTO_RULES_DIR", g_dir, 1);
-    setenv("BOOTO_RULES_DIR_ONLY", "1", 1);
+    setenv("BOOTLE_RULES_DIR", g_dir, 1);
+    setenv("BOOTLE_RULES_DIR_ONLY", "1", 1);
     test_signed_rules_match();
     test_unsigned_rules_refused();
     test_rule_without_metas_refused();
@@ -213,8 +213,8 @@ int main(void) {
     unlink(sig);
     rmdir(g_dir);
     test_release_signature();
-    unsetenv("BOOTO_RULES_DIR");
-    unsetenv("BOOTO_RULES_DIR_ONLY");
+    unsetenv("BOOTLE_RULES_DIR");
+    unsetenv("BOOTLE_RULES_DIR_ONLY");
     yara_scan_reset();
     TEST_SUMMARY();
     return 0;

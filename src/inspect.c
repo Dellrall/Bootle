@@ -76,7 +76,7 @@ static bool map_elf_buf(inspect_sample_t *s, const uint8_t *buf, size_t len) {
     if (s->len < 4 || memcmp(s->data, "\x7f" "ELF", 4) != 0) return false;
     elf_binary_info_t *e = calloc(1, sizeof(*e));
     if (!e) return true;
-    if (buf && len > 0 && elf_parse_buffer(buf, len, e) == BOOTO_OK) {
+    if (buf && len > 0 && elf_parse_buffer(buf, len, e) == BOOTLE_OK) {
         snprintf(s->format, sizeof(s->format), "ELF%s %s", e->is_64bit ? "64" : "32", machine_name(e->machine_type));
         for (int i = 0; i < e->section_count && i < MAX_ELF_SECTIONS; i++) {
             const elf_section_info_t *c = &e->sections[i];
@@ -357,25 +357,25 @@ static void fmt_hex(const uint8_t *in, size_t n, char *out) {
     out[n * 2] = '\0';
 }
 
-booto_error_t inspect_capture(const char *root, const char *path, uint64_t max_bytes, inspect_sample_t *out) {
+bootle_error_t inspect_capture(const char *root, const char *path, uint64_t max_bytes, inspect_sample_t *out) {
     return inspect_capture_at(root, path, 0, max_bytes, out);
 }
 
-booto_error_t inspect_capture_at(const char *root, const char *path, uint64_t offset, uint64_t max_bytes,
+bootle_error_t inspect_capture_at(const char *root, const char *path, uint64_t offset, uint64_t max_bytes,
                                  inspect_sample_t *out) {
-    if (!path || !out) return BOOTO_ERR_INVALID_ARG;
+    if (!path || !out) return BOOTLE_ERR_INVALID_ARG;
     char resolved[PATH_MAX];
     const char *rel;
-    booto_error_t e = quarantine_resolve_inside(root, path, resolved, &rel);
-    if (e != BOOTO_OK) return e;
+    bootle_error_t e = quarantine_resolve_inside(root, path, resolved, &rel);
+    if (e != BOOTLE_OK) return e;
     int fd = open(resolved, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0) return BOOTO_ERR_IO;
+    if (fd < 0) return BOOTLE_ERR_IO;
     struct stat st;
     uint8_t *buf = malloc(CHUNK);
     if (!buf || fstat(fd, &st) != 0 || !(S_ISREG(st.st_mode) || S_ISBLK(st.st_mode))) {
         free(buf);
         close(fd);
-        return buf ? BOOTO_ERR_IO : BOOTO_ERR_OUT_OF_MEMORY;
+        return buf ? BOOTLE_ERR_IO : BOOTLE_ERR_OUT_OF_MEMORY;
     }
 
     memset(out, 0, offsetof(inspect_sample_t, data));
@@ -402,7 +402,7 @@ booto_error_t inspect_capture_at(const char *root, const char *path, uint64_t of
             free(buf);
             close(fd);
             out->path[0] = '\0';
-            return BOOTO_ERR_OUT_OF_MEMORY;
+            return BOOTLE_ERR_OUT_OF_MEMORY;
         }
     }
 #endif
@@ -502,7 +502,7 @@ booto_error_t inspect_capture_at(const char *root, const char *path, uint64_t of
     free(full_alloc);
     free(buf);
     close(fd);
-    return BOOTO_OK;
+    return BOOTLE_OK;
 
 io_error:
 #ifndef __EMSCRIPTEN__
@@ -512,7 +512,7 @@ io_error:
     free(buf);
     close(fd);
     out->path[0] = '\0'; /* an empty path lets the scan capture the next flagged file */
-    return BOOTO_ERR_IO;
+    return BOOTLE_ERR_IO;
 }
 
 double inspect_block_entropy(const inspect_sample_t *s, size_t block) {

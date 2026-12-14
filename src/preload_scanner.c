@@ -55,7 +55,7 @@ static void add_preload_threat(preload_scan_result_t *result,
 // add_preload_threat with a severity other than CRITICAL; no-op when the findings table is full.
 static void add_graded_threat(preload_scan_result_t *result, const char *file_path, const char *threat_name,
                               const char *target_lib, const char *sha256, const char *rule_id, const char *description,
-                              booto_severity_t severity) {
+                              bootle_severity_t severity) {
     int before = result->threats_detected;
     add_preload_threat(result, file_path, threat_name, target_lib, sha256, rule_id, description);
     if (before < MAX_PRELOAD_THREATS) result->findings[before].severity = severity;
@@ -65,28 +65,28 @@ static void add_graded_threat(preload_scan_result_t *result, const char *file_pa
 
 // Reads <rootfs><rel>, resolved inside rootfs, into a NUL-terminated heap buffer; absent -> NOT_FOUND,
 // not a regular file (a planted FIFO would hang the read) -> IO, oversized -> CORRUPT_DATA.
-static booto_error_t read_config_file(const char *rootfs, const char *rel, char **out, size_t *out_len) {
+static bootle_error_t read_config_file(const char *rootfs, const char *rel, char **out, size_t *out_len) {
     char path[PATH_MAX];
-    booto_error_t err = disk_resolve_in_root(rootfs, rel, S_IFREG, path, sizeof(path));
-    if (err != BOOTO_OK) return err == BOOTO_ERR_NOT_FOUND ? err : BOOTO_ERR_IO;
+    bootle_error_t err = disk_resolve_in_root(rootfs, rel, S_IFREG, path, sizeof(path));
+    if (err != BOOTLE_OK) return err == BOOTLE_ERR_NOT_FOUND ? err : BOOTLE_ERR_IO;
     FILE *fp = fopen(path, "rb");
-    if (!fp) return errno == ENOENT ? BOOTO_ERR_NOT_FOUND : BOOTO_ERR_IO;
+    if (!fp) return errno == ENOENT ? BOOTLE_ERR_NOT_FOUND : BOOTLE_ERR_IO;
     char *buf = malloc(PRELOAD_MAX_FILE_BYTES + 1);
     if (!buf) {
         fclose(fp);
-        return BOOTO_ERR_OUT_OF_MEMORY;
+        return BOOTLE_ERR_OUT_OF_MEMORY;
     }
     size_t n = fread(buf, 1, PRELOAD_MAX_FILE_BYTES + 1, fp);
     bool failed = ferror(fp) != 0;
     fclose(fp);
     if (failed || n > PRELOAD_MAX_FILE_BYTES) {
         free(buf);
-        return failed ? BOOTO_ERR_IO : BOOTO_ERR_CORRUPT_DATA;
+        return failed ? BOOTLE_ERR_IO : BOOTLE_ERR_CORRUPT_DATA;
     }
     buf[n] = '\0';
     *out = buf;
     *out_len = n;
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 // End of a path segment inside a config line or command.
@@ -132,7 +132,7 @@ static bool is_preload_separator(char c) {
 // Known preload libraries (Raspberry Pi libarmmem, snoopy, eatmydata, jemalloc, tcmalloc, faketime) in a library
 // folder, present and YARA-clean: MEDIUM. Anything else, missing or matching a rule: CRITICAL. ld.so expands
 // $PLATFORM (libarmmem-${PLATFORM}.so), so each platform name is tried and every one present must be clean.
-static booto_severity_t preload_severity(const char *rootfs, const char *lib) {
+static bootle_severity_t preload_severity(const char *rootfs, const char *lib) {
     static const char *const names[] = { "libarmmem-*.so", "libsnoopy.so", "libeatmydata.so", "libjemalloc.so*",
                                          "libtcmalloc*.so*", "libfaketime*.so*" };
     static const char *const platforms[] = { "v6l", "v7l", "v8l", "aarch64", "x86_64", "i686" };
@@ -142,7 +142,7 @@ static booto_severity_t preload_severity(const char *rootfs, const char *lib) {
     const char *base = strrchr(lib, '/') + 1;
     bool known = false;
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) known |= fnmatch(names[i], base, 0) == 0;
-    if (!known || yara_rules_status() != BOOTO_OK) return SEVERITY_CRITICAL;
+    if (!known || yara_rules_status() != BOOTLE_OK) return SEVERITY_CRITICAL;
     size_t var_len = 11;
     const char *var = strstr(lib, "${PLATFORM}");
     if (!var && (var = strstr(lib, "$PLATFORM"))) var_len = 9;
@@ -151,10 +151,10 @@ static booto_severity_t preload_severity(const char *rootfs, const char *lib) {
         char rel[512], full[PATH_MAX];
         if (var) snprintf(rel, sizeof(rel), "%.*s%s%s", (int)(var - lib), lib, platforms[i], var + var_len);
         else snprintf(rel, sizeof(rel), "%s", lib);
-        if (disk_resolve_in_root(rootfs, rel, S_IFREG, full, sizeof(full)) != BOOTO_OK) continue;
+        if (disk_resolve_in_root(rootfs, rel, S_IFREG, full, sizeof(full)) != BOOTLE_OK) continue;
         yara_match_t m[YARA_MAX_MATCHES];
         int n = 0;
-        if (yara_scan_file(full, m, YARA_MAX_MATCHES, &n) != BOOTO_OK || n > 0) return SEVERITY_CRITICAL;
+        if (yara_scan_file(full, m, YARA_MAX_MATCHES, &n) != BOOTLE_OK || n > 0) return SEVERITY_CRITICAL;
         present = true;
     }
     return present ? SEVERITY_MEDIUM : SEVERITY_CRITICAL;
@@ -185,7 +185,7 @@ static void report_preload_tokens(const char *rootfs, const char *cfg_path, cons
 
         char target_full[PATH_MAX];
         char sha256[65] = "0000000000000000000000000000000000000000000000000000000000000000";
-        if (disk_resolve_in_root(rootfs, lib, S_IFREG, target_full, sizeof(target_full)) == BOOTO_OK)
+        if (disk_resolve_in_root(rootfs, lib, S_IFREG, target_full, sizeof(target_full)) == BOOTLE_OK)
             sha256_file_hex(target_full, sha256);
 
         add_graded_threat(result, cfg_path, threat_name, lib, sha256, rule_id, description,
@@ -193,15 +193,15 @@ static void report_preload_tokens(const char *rootfs, const char *cfg_path, cons
     }
 }
 
-static booto_error_t scan_ld_so_preload(const char *rootfs, preload_scan_result_t *result) {
+static bootle_error_t scan_ld_so_preload(const char *rootfs, preload_scan_result_t *result) {
     char preload_path[512];
     snprintf(preload_path, sizeof(preload_path), "%.400s/etc/ld.so.preload", rootfs);
 
     char *buf = NULL;
     size_t len = 0;
-    booto_error_t err = read_config_file(rootfs, "/etc/ld.so.preload", &buf, &len);
-    if (err == BOOTO_ERR_NOT_FOUND) return BOOTO_OK;
-    if (err != BOOTO_OK) {
+    bootle_error_t err = read_config_file(rootfs, "/etc/ld.so.preload", &buf, &len);
+    if (err == BOOTLE_ERR_NOT_FOUND) return BOOTLE_OK;
+    if (err != BOOTLE_OK) {
         LOG_ERROR("Cannot read '%s' (err: %d); preload hooks not audited", preload_path, err);
         return err;
     }
@@ -211,19 +211,19 @@ static booto_error_t scan_ld_so_preload(const char *rootfs, preload_scan_result_
                           "Active Userland LD_PRELOAD Rootkit", "PRELOAD_ACTIVE_HOOK",
                           "Active dynamic linker shared object hook configured in /etc/ld.so.preload", true, result);
     free(buf);
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 // pam_env reads KEY=VALUE lines (optionally prefixed by "export") from /etc/environment.
-static booto_error_t scan_environment(const char *rootfs, preload_scan_result_t *result) {
+static bootle_error_t scan_environment(const char *rootfs, preload_scan_result_t *result) {
     char env_path[512];
     snprintf(env_path, sizeof(env_path), "%.400s/etc/environment", rootfs);
 
     char *buf = NULL;
     size_t len = 0;
-    booto_error_t err = read_config_file(rootfs, "/etc/environment", &buf, &len);
-    if (err == BOOTO_ERR_NOT_FOUND) return BOOTO_OK;
-    if (err != BOOTO_OK) {
+    bootle_error_t err = read_config_file(rootfs, "/etc/environment", &buf, &len);
+    if (err == BOOTLE_ERR_NOT_FOUND) return BOOTLE_OK;
+    if (err != BOOTLE_OK) {
         LOG_ERROR("Cannot read '%s' (err: %d); LD_PRELOAD environment not audited", env_path, err);
         return err;
     }
@@ -252,7 +252,7 @@ static booto_error_t scan_environment(const char *rootfs, preload_scan_result_t 
         pos = eol + 1;
     }
     free(buf);
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 // A program run from a temp dir or a hidden (dot) path; prefixes, so /usr/sbin/tmpwatch is not a temp path.
@@ -338,7 +338,7 @@ static void for_each_conf_file(const char *rootfs, const char *rel_dir, const ch
     if (strncmp(rel_dir, "/lib/", 5) == 0 && lstat(lib, &st) == 0 && S_ISLNK(st.st_mode)) return;
 
     // Resolved inside rootfs: an absolute symlink (/etc/cron.d -> /x) must not swap in the live system's folder.
-    if (disk_resolve_in_root(rootfs, rel_dir, S_IFDIR, real_dir, sizeof(real_dir)) != BOOTO_OK) return;
+    if (disk_resolve_in_root(rootfs, rel_dir, S_IFDIR, real_dir, sizeof(real_dir)) != BOOTLE_OK) return;
     DIR *dir = opendir(real_dir);
     if (!dir) return;
 
@@ -353,12 +353,12 @@ static void for_each_conf_file(const char *rootfs, const char *rel_dir, const ch
         snprintf(full_file, sizeof(full_file), "%.500s/%.255s", conf_dir, entry->d_name);
         snprintf(rel_file, sizeof(rel_file), "%.400s/%.255s", rel_dir, entry->d_name);
         // Masked units and generators (links to /dev/null) and dangling links are not files: skipped.
-        if (disk_resolve_in_root(rootfs, rel_file, S_IFREG, real_file, sizeof(real_file)) != BOOTO_OK) continue;
+        if (disk_resolve_in_root(rootfs, rel_file, S_IFREG, real_file, sizeof(real_file)) != BOOTLE_OK) continue;
 
         char *buf = NULL;
         size_t len = 0;
-        booto_error_t err = read_config_file(rootfs, rel_file, &buf, &len);
-        if (err != BOOTO_OK) {
+        bootle_error_t err = read_config_file(rootfs, rel_file, &buf, &len);
+        if (err != BOOTLE_OK) {
             LOG_ERROR("Cannot read '%s' (err: %d); its hooks are not audited", full_file, err);
             result->files_unreadable++;
             continue;
@@ -402,11 +402,11 @@ static const char *first_program(const char *s, char *out, size_t out_len) {
 }
 
 static void report_program(const char *rootfs, const char *file, const char *program, const char *threat_name,
-                           const char *rule_id, const char *description, booto_severity_t severity,
+                           const char *rule_id, const char *description, bootle_severity_t severity,
                            preload_scan_result_t *result) {
     char full[PATH_MAX];
     char sha256[65] = "0000000000000000000000000000000000000000000000000000000000000000";
-    if (program[0] && disk_resolve_in_root(rootfs, program, S_IFREG, full, sizeof(full)) == BOOTO_OK)
+    if (program[0] && disk_resolve_in_root(rootfs, program, S_IFREG, full, sizeof(full)) == BOOTLE_OK)
         sha256_file_hex(full, sha256);
     add_graded_threat(result, file, threat_name, program, sha256, rule_id, description, severity);
 }
@@ -809,7 +809,7 @@ static bool path_in_root(const char *rootfs, const char *rel, char *out, size_t 
     char parent[PATH_MAX], dir[PATH_MAX];
     if (!slash || !slash[1] || (size_t)(slash - rel) >= sizeof(parent)) return false;
     snprintf(parent, sizeof(parent), "%.*s", (int)(slash - rel), rel);
-    if (disk_resolve_in_root(rootfs, parent[0] ? parent : "/", S_IFDIR, dir, sizeof(dir)) != BOOTO_OK) return false;
+    if (disk_resolve_in_root(rootfs, parent[0] ? parent : "/", S_IFDIR, dir, sizeof(dir)) != BOOTLE_OK) return false;
     int w = snprintf(out, n, "%s%s", strcmp(dir, "/") != 0 ? dir : "", slash);
     return w >= 0 && (size_t)w < n;
 }
@@ -857,7 +857,7 @@ static void check_history(const char *rootfs, const char *home_rel, preload_scan
 // directories; d_type is DT_UNKNOWN on some filesystems (XFS ftype=0), so those are checked with fstatat.
 static void scan_homes(const char *rootfs, preload_scan_result_t *result) {
     char home[PATH_MAX];
-    if (disk_resolve_in_root(rootfs, "/home", S_IFDIR, home, sizeof(home)) != BOOTO_OK) return;
+    if (disk_resolve_in_root(rootfs, "/home", S_IFDIR, home, sizeof(home)) != BOOTLE_OK) return;
     DIR *dir = opendir(home);
     if (!dir) return;
     struct dirent *entry;
@@ -955,10 +955,10 @@ static void udev_vendor_line(const char *rootfs, const char *file, const char *l
 }
 
 /* Known rootkit install paths, parents resolved in the root; lstat so a planted symlink is reported, never followed. */
-static booto_error_t scan_file_iocs(const char *rootfs, preload_scan_result_t *result) {
+static bootle_error_t scan_file_iocs(const char *rootfs, preload_scan_result_t *result) {
     const rules_ioc_set_t *iocs = NULL;
-    booto_error_t err = rules_get_ioc(&iocs);
-    if (err != BOOTO_OK) {
+    bootle_error_t err = rules_get_ioc(&iocs);
+    if (err != BOOTLE_OK) {
         LOG_ERROR("Rootkit file indicators unavailable (err: %d); known install paths not checked", err);
         return err;
     }
@@ -974,7 +974,7 @@ static booto_error_t scan_file_iocs(const char *rootfs, preload_scan_result_t *r
                                e->description);
         }
     }
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 #define YARA_SWEEP_MAX_BYTES (64u * 1024u * 1024u)
@@ -1027,9 +1027,9 @@ static void yara_dir(const char *rootfs, const char *rel_dir, dir_set_t *seen, p
     closedir(d);
 }
 
-static booto_error_t scan_yara_dirs(const char *rootfs, preload_scan_result_t *result) {
-    booto_error_t err = yara_rules_status();
-    if (err != BOOTO_OK) {
+static bootle_error_t scan_yara_dirs(const char *rootfs, preload_scan_result_t *result) {
+    bootle_error_t err = yara_rules_status();
+    if (err != BOOTLE_OK) {
         LOG_ERROR("YARA rules refused (err: %d); installed programs not matched", err);
         return err;
     }
@@ -1047,14 +1047,14 @@ static booto_error_t scan_yara_dirs(const char *rootfs, preload_scan_result_t *r
     _Static_assert(sizeof(dirs) / sizeof(dirs[0]) <= YARA_SWEEP_DIRS, "dir_set_t holds every swept folder");
     dir_set_t seen = { .n = 0 };
     for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) yara_dir(rootfs, dirs[i], &seen, result);
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 // Generators run as root early at boot and on every daemon-reload, before any unit. Admin folders only: vendor
 // generators come with packages and get the YARA sweep. A masked (-> /dev/null) or empty generator is off.
 static void scan_generators(const char *rootfs, const char *rel_dir, preload_scan_result_t *result) {
     char real_dir[PATH_MAX];
-    if (disk_resolve_in_root(rootfs, rel_dir, S_IFDIR, real_dir, sizeof(real_dir)) != BOOTO_OK) return;
+    if (disk_resolve_in_root(rootfs, rel_dir, S_IFDIR, real_dir, sizeof(real_dir)) != BOOTLE_OK) return;
     DIR *dir = opendir(real_dir);
     if (!dir) return;
     struct dirent *e;
@@ -1073,7 +1073,7 @@ static void scan_generators(const char *rootfs, const char *rel_dir, preload_sca
                            "systemd generator links to a temp/hidden-path program", SEVERITY_CRITICAL, result);
             continue;
         }
-        bool found = disk_resolve_in_root(rootfs, rel, S_IFREG, real, sizeof(real)) == BOOTO_OK && stat(real, &st) == 0;
+        bool found = disk_resolve_in_root(rootfs, rel, S_IFREG, real, sizeof(real)) == BOOTLE_OK && stat(real, &st) == 0;
         if (!found && n > 0 && strcmp(target, "/dev/null") != 0)
             report_program(rootfs, shown, target, "systemd Generator Hook", "PERSIST_SYSTEMD_GENERATOR",
                            "systemd generator links to a program missing from the target disk", SEVERITY_MEDIUM, result);
@@ -1086,8 +1086,8 @@ static void scan_generators(const char *rootfs, const char *rel_dir, preload_sca
         if (!elf) {  // a script: its commands are checked like a cron script's, '\' continuations joined
             char *buf = NULL, *cur, *line;
             size_t len = 0;
-            booto_error_t err = read_config_file(rootfs, rel, &buf, &len);
-            if (err != BOOTO_OK) {
+            bootle_error_t err = read_config_file(rootfs, rel, &buf, &len);
+            if (err != BOOTLE_OK) {
                 LOG_ERROR("Cannot read '%s' (err: %d); generator not audited", shown, err);
                 result->files_unreadable++;
                 continue;
@@ -1113,7 +1113,7 @@ static void scan_dropins(const char *rootfs, const char *unit_dir, preload_scan_
     struct stat st;
     snprintf(lib, sizeof(lib), "%.400s/lib", rootfs);
     if (strncmp(unit_dir, "/lib/", 5) == 0 && lstat(lib, &st) == 0 && S_ISLNK(st.st_mode)) return;  // merged /usr
-    if (disk_resolve_in_root(rootfs, unit_dir, S_IFDIR, real_dir, sizeof(real_dir)) != BOOTO_OK) return;
+    if (disk_resolve_in_root(rootfs, unit_dir, S_IFDIR, real_dir, sizeof(real_dir)) != BOOTLE_OK) return;
     DIR *dir = opendir(real_dir);
     if (!dir) return;
     struct dirent *e;
@@ -1139,14 +1139,14 @@ void preload_scan_conf_buffer(preload_conf_kind_t kind, const char *rootfs, cons
         feed_lines(rootfs, file, buf, len, &jobs[kind], result);
 }
 
-booto_error_t preload_scan_rootfs(const char *target_rootfs, preload_scan_result_t *result) {
-    if (!target_rootfs || !result) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t preload_scan_rootfs(const char *target_rootfs, preload_scan_result_t *result) {
+    if (!target_rootfs || !result) return BOOTLE_ERR_INVALID_ARG;
     memset(result, 0, sizeof(*result));
 
     LOG_INFO("Scanning userland preload configurations in rootfs: %s", target_rootfs);
 
-    booto_error_t err = scan_ld_so_preload(target_rootfs, result);
-    booto_error_t env_err = scan_environment(target_rootfs, result);
+    bootle_error_t err = scan_ld_so_preload(target_rootfs, result);
+    bootle_error_t env_err = scan_environment(target_rootfs, result);
     scan_conf_dir(target_rootfs, "/etc/ld.so.conf.d", "", ld_conf_line, result);
     static const char *const modprobe_dirs[] = { "/etc/modprobe.d", "/usr/lib/modprobe.d", "/lib/modprobe.d",
                                                  "/run/modprobe.d" };
@@ -1189,12 +1189,12 @@ booto_error_t preload_scan_rootfs(const char *target_rootfs, preload_scan_result
     for_each_conf_file(target_rootfs, "/usr/lib/pam.d", "", pam_file, NULL, result);  /* openSUSE, Fedora vendor stacks */
     scan_wtmp(target_rootfs, result);
     check_history(target_rootfs, "/root", result);
-    booto_error_t ioc_err = scan_file_iocs(target_rootfs, result);
-    booto_error_t yara_err = scan_yara_dirs(target_rootfs, result);
-    if (err == BOOTO_OK) err = env_err;
-    if (err == BOOTO_OK) err = ioc_err;
-    if (err == BOOTO_OK) err = yara_err;
-    if (err == BOOTO_OK && result->files_unreadable > 0) err = BOOTO_ERR_IO;
+    bootle_error_t ioc_err = scan_file_iocs(target_rootfs, result);
+    bootle_error_t yara_err = scan_yara_dirs(target_rootfs, result);
+    if (err == BOOTLE_OK) err = env_err;
+    if (err == BOOTLE_OK) err = ioc_err;
+    if (err == BOOTLE_OK) err = yara_err;
+    if (err == BOOTLE_OK && result->files_unreadable > 0) err = BOOTLE_ERR_IO;
 
     LOG_INFO("Preload scanner complete: %d config files audited, %d userland threats flagged",
              result->files_scanned, result->threats_detected);

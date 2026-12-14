@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts the Booto XFCE desktop (booto-gui opens by itself). When X cannot start, for example on a GPU
+# Starts the Bootle XFCE desktop (bootle-gui opens by itself). When X cannot start, for example on a GPU
 # the live system has no driver for, it runs the console TUI instead so the screen is never left blank.
 # getty@tty1 skips login(1), so ensure HOME/USER/XDG_RUNTIME_DIR exist before startx and xfce4-session
 # read ~/.config/xfce4 and ~/.config/autostart.
@@ -11,8 +11,8 @@ if [ -z "${XDG_RUNTIME_DIR:-}" ]; then
         export XDG_RUNTIME_DIR="$runtime_dir"
     fi
 fi
-BOOTO_TUI="${BOOTO_TUI:-/usr/local/bin/booto}"
-log=/tmp/booto-desktop.log
+BOOTLE_TUI="${BOOTLE_TUI:-/usr/local/bin/bootle}"
+log=/tmp/bootle-desktop.log
 # On the console, cover the gap while Xorg starts with a centred banner instead of a blinking cursor.
 if [ -t 1 ]; then
     size=$(stty size 2>/dev/null) || size=""
@@ -22,7 +22,7 @@ if [ -t 1 ]; then
     center() { printf '\033[%d;%dH%b' "$1" $(( (cols - ${#3}) / 2 + 1 )) "$2$3\033[0m"; }
     printf '\033[2J\033[H\033[?25l'
     mid=$(( rows / 2 ))
-    center $(( mid - 1 )) '\033[1;97m' "BOOTO"
+    center $(( mid - 1 )) '\033[1;97m' "BOOTLE"
     center $(( mid + 1 )) '' "Starting graphical desktop..."
     center $(( mid + 3 )) '\033[2m' "Falls back to console TUI if graphics fail"
 fi
@@ -32,5 +32,5 @@ if startx /root/.xinitrc -- -nolisten tcp > "$log" 2>&1; then
     exit 0
 fi
 [ -t 1 ] && printf '\033[?25h'
-echo "booto-desktop: the graphical desktop failed to start (log: $log); starting the console TUI." >&2
-exec "$BOOTO_TUI"
+echo "bootle-desktop: the graphical desktop failed to start (log: $log); starting the console TUI." >&2
+exec "$BOOTLE_TUI"

@@ -21,7 +21,7 @@ static void test_walk(void) {
     size_t len = hv_root(&h, hv_key(&h, "ROOT", top, 2, NULL, 0));
 
     reg_hive_t hv;
-    ASSERT_INT_EQ(reg_hive_open(g_buf, len, &hv), BOOTO_OK, "Hive opens");
+    ASSERT_INT_EQ(reg_hive_open(g_buf, len, &hv), BOOTLE_OK, "Hive opens");
     uint32_t root = reg_hive_root(&hv);
     uint32_t k = reg_hive_subkey(&hv, reg_hive_subkey(&hv, reg_hive_subkey(&hv, root, "controlset001"), "SERVICES"),
                                  "evil");
@@ -62,7 +62,7 @@ static void test_indirect(void) {
     size_t len = hv_root(&h, top);
 
     reg_hive_t hv;
-    ASSERT_INT_EQ(reg_hive_open(g_buf, len, &hv), BOOTO_OK, "Hive opens");
+    ASSERT_INT_EQ(reg_hive_open(g_buf, len, &hv), BOOTLE_OK, "Hive opens");
     ASSERT_INT_EQ(reg_hive_subkey(&hv, top, "c"), c, "Key in the second list found");
     hv_put32(l + 8, ri); // the ri now points to itself
     ASSERT_INT_EQ(reg_hive_subkey(&hv, top, "c"), 0, "Self-referencing ri is not followed");
@@ -77,16 +77,16 @@ static void test_corrupt(void) {
     uint32_t k = hv_key(&h, "ROOT", NULL, 0, &v, 1);
     size_t len = hv_root(&h, k);
     reg_hive_t hv;
-    ASSERT_INT_EQ(reg_hive_open(g_buf, 100, &hv), BOOTO_ERR_CORRUPT_DATA, "Too short");
-    ASSERT_INT_EQ(reg_hive_open(NULL, len, &hv), BOOTO_ERR_INVALID_ARG, "No buffer");
-    ASSERT_INT_EQ(reg_hive_open(g_buf, len, &hv), BOOTO_OK, "Hive opens");
+    ASSERT_INT_EQ(reg_hive_open(g_buf, 100, &hv), BOOTLE_ERR_CORRUPT_DATA, "Too short");
+    ASSERT_INT_EQ(reg_hive_open(NULL, len, &hv), BOOTLE_ERR_INVALID_ARG, "No buffer");
+    ASSERT_INT_EQ(reg_hive_open(g_buf, len, &hv), BOOTLE_OK, "Hive opens");
     char s[64];
     hv_put32(g_buf + 0x1000 + v + 4 + 4, 0x7FFFFFF0u); // data size past its cell
     ASSERT_TRUE(!reg_hive_string(&hv, k, "Long", s, sizeof(s)), "Oversized data rejected");
     hv_put32(g_buf + 0x24, 0x7FFFFFF0u);
-    ASSERT_INT_EQ(reg_hive_open(g_buf, len, &hv), BOOTO_ERR_CORRUPT_DATA, "Root past the end");
+    ASSERT_INT_EQ(reg_hive_open(g_buf, len, &hv), BOOTLE_ERR_CORRUPT_DATA, "Root past the end");
     g_buf[0] = 'x';
-    ASSERT_INT_EQ(reg_hive_open(g_buf, len, &hv), BOOTO_ERR_CORRUPT_DATA, "No regf signature");
+    ASSERT_INT_EQ(reg_hive_open(g_buf, len, &hv), BOOTLE_ERR_CORRUPT_DATA, "No regf signature");
     TEST_PASS("test_corrupt");
 }
 
@@ -99,7 +99,7 @@ static void test_bad_child(void) {
     uint32_t top = hv_key(&h, "ROOT", kids, 3, NULL, 0);
     size_t len = hv_root(&h, top);
     reg_hive_t hv;
-    ASSERT_INT_EQ(reg_hive_open(g_buf, len, &hv), BOOTO_OK, "Hive opens");
+    ASSERT_INT_EQ(reg_hive_open(g_buf, len, &hv), BOOTLE_OK, "Hive opens");
     char name[16];
     ASSERT_INT_EQ(reg_hive_subkey_at(&hv, top, 0, name, sizeof(name)), kids[0], "Valid first child");
     ASSERT_INT_EQ(reg_hive_subkey_at(&hv, top, 1, name, sizeof(name)), REG_HIVE_BAD_KEY, "Corrupt child flagged");
@@ -130,7 +130,7 @@ static void test_alias_dos(void) {
     hv_put32(big + 0x1000 + top + 4 + 0x1C, ri);
     size_t len = hv_root(&h, top);
     reg_hive_t hv;
-    ASSERT_INT_EQ(reg_hive_open(big, len, &hv), BOOTO_OK, "Hive opens");
+    ASSERT_INT_EQ(reg_hive_open(big, len, &hv), BOOTLE_OK, "Hive opens");
     uint32_t n = 0;
     while (reg_hive_subkey_at(&hv, top, n, NULL, 0)) n++;
     ASSERT_TRUE(n == len / 0x50, "Iteration capped by the hive size");

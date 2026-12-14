@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Build Booto's self-updating WebAssembly demo + static Docs site into build/web-dist/.
+"""Build Bootle's self-updating WebAssembly demo + static Docs site into build/web-dist/.
 
 Runs in CI (.github/workflows/web-demo.yml) on every push to main and on every release,
-compiling Booto's real C11 engines with Emscripten and regenerating docs.html straight
-from docs/SETUP.md, docs/FAQ.md, man/booto.1, and man/booto-checks.7.
+compiling Bootle's real C11 engines with Emscripten and regenerating docs.html straight
+from docs/SETUP.md, docs/FAQ.md, man/bootle.1, and man/bootle-checks.7.
 """
 
 import argparse
@@ -30,7 +30,7 @@ WASM_SOURCES = [
     "src/windows_boot.c",
     "src/inspect.c",
     "web/wasm/wasm_stubs.c",
-    "web/wasm/booto_wasm.c",
+    "web/wasm/bootle_wasm.c",
 ]
 
 
@@ -67,10 +67,10 @@ def compile_wasm(out_dir):
             shutil.copy2(os.path.join(REPO_ROOT, "rules", fn), os.path.join(rules_stage, fn))
 
     exported_fns = [
-        "_booto_wasm_version",
-        "_booto_wasm_list_scenarios",
-        "_booto_wasm_scan_scenario",
-        "_booto_wasm_analyze_file",
+        "_bootle_wasm_version",
+        "_bootle_wasm_list_scenarios",
+        "_bootle_wasm_scan_scenario",
+        "_bootle_wasm_analyze_file",
         "_malloc",
         "_free",
     ]
@@ -90,15 +90,15 @@ def compile_wasm(out_dir):
         *WASM_SOURCES,
         "--embed-file", f"{rules_stage}@/rules",
         "-sMODULARIZE=1",
-        "-sEXPORT_NAME=createBootoWasm",
+        "-sEXPORT_NAME=createBootleWasm",
         "-sALLOW_MEMORY_GROWTH=1",
         "-sINITIAL_MEMORY=33554432",
         "-sENVIRONMENT=web,node",
         "-sEXPORTED_FUNCTIONS=" + ",".join(exported_fns),
         "-sEXPORTED_RUNTIME_METHODS=" + ",".join(exported_rt),
-        "-o", os.path.join(out_dir, "booto_wasm.js"),
+        "-o", os.path.join(out_dir, "bootle_wasm.js"),
     ]
-    print("Running:", " ".join(cmd[:12]), "... ->", os.path.join(out_dir, "booto_wasm.js"))
+    print("Running:", " ".join(cmd[:12]), "... ->", os.path.join(out_dir, "bootle_wasm.js"))
     subprocess.run(cmd, cwd=REPO_ROOT, check=True)
 
 
@@ -207,7 +207,7 @@ def clean_roff(s):
 
 
 def parse_checks_man(man_path):
-    """Extract (rule_id, section, description) rows from man/booto-checks.7."""
+    """Extract (rule_id, section, description) rows from man/bootle-checks.7."""
     text = open(man_path, encoding="utf-8", errors="replace").read()
     section = "General"
     rules = []
@@ -247,7 +247,7 @@ def parse_checks_man(man_path):
 
 
 def parse_cli_options(man_path):
-    """Extract CLI options from man/booto.1."""
+    """Extract CLI options from man/bootle.1."""
     text = open(man_path, encoding="utf-8", errors="replace").read()
     opts = []
     lines = text.splitlines()
@@ -278,8 +278,8 @@ def parse_cli_options(man_path):
 def build_docs_html(out_dir, version):
     setup_md = open(os.path.join(REPO_ROOT, "docs", "SETUP.md"), encoding="utf-8").read()
     faq_md = open(os.path.join(REPO_ROOT, "docs", "FAQ.md"), encoding="utf-8").read()
-    rules = parse_checks_man(os.path.join(REPO_ROOT, "man", "booto-checks.7"))
-    cli_opts = parse_cli_options(os.path.join(REPO_ROOT, "man", "booto.1"))
+    rules = parse_checks_man(os.path.join(REPO_ROOT, "man", "bootle-checks.7"))
+    cli_opts = parse_cli_options(os.path.join(REPO_ROOT, "man", "bootle.1"))
 
     rules_rows = "\n".join(
         f'<tr data-rule="{html.escape((r + " " + s + " " + d).lower())}">'
@@ -297,26 +297,26 @@ def build_docs_html(out_dir, version):
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Booto {html.escape(version)} — Documentation</title>
+  <title>Bootle {html.escape(version)} — Documentation</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-left">
       <a class="brand" href="index.html">
-        <img src="assets/logo.png" alt="Booto" class="brand-logo" onerror="this.style.display='none'">
-        <span class="brand-fallback">BOOTO</span>
+        <img src="assets/logo.png" alt="Bootle" class="brand-logo" onerror="this.style.display='none'">
+        <span class="brand-fallback">BOOTLE</span>
       </a>
       <span class="pill pill-wasm">Docs &middot; v{html.escape(version)}</span>
     </div>
     <div class="topbar-center">
-      <div class="app-title">Booto Documentation</div>
+      <div class="app-title">Bootle Documentation</div>
       <div class="app-sub">Auto-generated from README, SETUP, FAQ &amp; man pages on every build</div>
     </div>
     <div class="topbar-right">
       <a href="index.html" class="btn btn-primary-outline">Launch WebAssembly Demo</a>
-      <a href="https://github.com/Dellrall/Booto/releases/latest" target="_blank" rel="noopener" class="btn">Download Live ISO</a>
-      <a href="https://github.com/Dellrall/Booto" target="_blank" rel="noopener" class="btn">GitHub</a>
+      <a href="https://github.com/Dellrall/Bootle/releases/latest" target="_blank" rel="noopener" class="btn">Download Live ISO</a>
+      <a href="https://github.com/Dellrall/Bootle" target="_blank" rel="noopener" class="btn">GitHub</a>
     </div>
   </header>
 
@@ -333,22 +333,22 @@ def build_docs_html(out_dir, version):
 
     <main class="docs-content">
       <section id="overview" class="doc-section">
-        <h1>Booto v{html.escape(version)}</h1>
-        <p><strong>Booto</strong> is a C11 offline rootkit and bootkit detection framework built to boot from an amnesic Debian 12 Live USB and inspect suspect systems strictly read-only, without executing the suspect OS kernel or userland.</p>
+        <h1>Bootle v{html.escape(version)}</h1>
+        <p><strong>Bootle</strong> is a C11 offline rootkit and bootkit detection framework built to boot from an amnesic Debian 12 Live USB and inspect suspect systems strictly read-only, without executing the suspect OS kernel or userland.</p>
         <table>
-          <thead><tr><th>Graphical Desktop (<code>booto-gui</code>)</th><th>Console TUI (<code>booto</code>)</th></tr></thead>
+          <thead><tr><th>Graphical Desktop (<code>bootle-gui</code>)</th><th>Console TUI (<code>bootle</code>)</th></tr></thead>
           <tbody><tr>
-            <td><img src="assets/booto-gui.png" alt="Booto GUI" style="width:100%;border-radius:6px;border:1px solid #253040"></td>
-            <td><img src="assets/booto-tui.png" alt="Booto TUI" style="width:100%;border-radius:6px;border:1px solid #253040"></td>
+            <td><img src="assets/bootle-gui.png" alt="Bootle GUI" style="width:100%;border-radius:6px;border:1px solid #253040"></td>
+            <td><img src="assets/bootle-tui.png" alt="Bootle TUI" style="width:100%;border-radius:6px;border:1px solid #253040"></td>
           </tr></tbody>
         </table>
       </section>
 
       <section id="web-vs-usb" class="doc-section">
         <h2>Live USB vs. WebAssembly Demo</h2>
-        <p>The <a href="index.html">WebAssembly demo</a> compiles Booto's real C11 parsers with Emscripten and executes them 100% locally in your browser's memory (<code>MEMFS</code>). Hardware and kernel-level features that browsers cannot access are intentionally stripped from the web build:</p>
+        <p>The <a href="index.html">WebAssembly demo</a> compiles Bootle's real C11 parsers with Emscripten and executes them 100% locally in your browser's memory (<code>MEMFS</code>). Hardware and kernel-level features that browsers cannot access are intentionally stripped from the web build:</p>
         <table>
-          <thead><tr><th>Capability</th><th>WebAssembly Demo</th><th>Booto Live USB ISO</th></tr></thead>
+          <thead><tr><th>Capability</th><th>WebAssembly Demo</th><th>Bootle Live USB ISO</th></tr></thead>
           <tbody>
             <tr><td>MBR &amp; Track-0 Gap Bootkit Scanner (<code>mbr_auditor.c</code>)</td><td class="st-OK">Included (real C11 Wasm)</td><td class="st-OK">Included</td></tr>
             <tr><td>UEFI / PE32+ Parser, DBX Revocations, SBAT &amp; Packed Entropy</td><td class="st-OK">Included (real C11 Wasm)</td><td class="st-OK">Included + OpenSSL PKCS#7 chain verify</td></tr>
@@ -365,7 +365,7 @@ def build_docs_html(out_dir, version):
 
       <section id="rules" class="doc-section">
         <h2>Detection Rules Reference ({len(rules)} rules)</h2>
-        <p class="muted small">Auto-extracted from <code>man/booto-checks.7</code> at build time.</p>
+        <p class="muted small">Auto-extracted from <code>man/bootle-checks.7</code> at build time.</p>
         <input id="rule-filter" class="search-input" type="search" placeholder="Filter rules by ID, engine, or keyword (e.g. UEFI_, LKM_, WIN_, DBX)..." style="width:100%;margin-bottom:10px">
         <div class="table-wrap" style="max-height:460px">
           <table>
@@ -377,7 +377,7 @@ def build_docs_html(out_dir, version):
 
       <section id="cli" class="doc-section">
         <h2>CLI Reference</h2>
-        <p class="muted small">Auto-extracted from <code>man/booto.1</code> at build time.</p>
+        <p class="muted small">Auto-extracted from <code>man/bootle.1</code> at build time.</p>
         <table>
           <thead><tr><th style="width:250px">Option</th><th>Description</th></tr></thead>
           <tbody>{cli_rows}</tbody>
@@ -418,7 +418,7 @@ def copy_static(out_dir):
     assets_out = os.path.join(out_dir, "assets")
     os.makedirs(assets_out, exist_ok=True)
     shutil.copy2(os.path.join(REPO_ROOT, "assets", "plymouth", "logo.png"), os.path.join(assets_out, "logo.png"))
-    for img in ("booto-gui.png", "booto-tui.png"):
+    for img in ("bootle-gui.png", "bootle-tui.png"):
         src = os.path.join(REPO_ROOT, "docs", "screenshots", img)
         if os.path.isfile(src):
             shutil.copy2(src, os.path.join(assets_out, img))
@@ -426,7 +426,7 @@ def copy_static(out_dir):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Build Booto WebAssembly demo and static Docs site.")
+    ap = argparse.ArgumentParser(description="Build Bootle WebAssembly demo and static Docs site.")
     ap.add_argument("--out", default=DEFAULT_OUT, help="output directory (default build/web-dist)")
     ap.add_argument("--version", default=None, help="override version string")
     ap.add_argument("--docs-only", action="store_true", help="skip emcc compilation and build static files + docs only")

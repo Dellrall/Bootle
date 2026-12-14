@@ -2,10 +2,10 @@
  * @file ntfs_undelete.h
  * @brief Deleted-file recovery from an NTFS volume (--undelete): reads the MFT from the raw device, read-only.
  */
-#ifndef BOOTO_NTFS_UNDELETE_H
-#define BOOTO_NTFS_UNDELETE_H
+#ifndef BOOTLE_NTFS_UNDELETE_H
+#define BOOTLE_NTFS_UNDELETE_H
 
-#include "booto.h"
+#include "bootle.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -36,12 +36,12 @@ typedef struct {
     uint64_t skipped;   /**< Too large, attribute list, or runs off the volume */
 } ntfs_undelete_result_t;
 
-/** Apply update-sequence fixups to @p rec in place and parse it. BOOTO_ERR_CORRUPT_DATA when it is not a valid
+/** Apply update-sequence fixups to @p rec in place and parse it. BOOTLE_ERR_CORRUPT_DATA when it is not a valid
  *  FILE record. */
-booto_error_t ntfs_parse_record(uint8_t *rec, size_t len, ntfs_record_t *out);
+bootle_error_t ntfs_parse_record(uint8_t *rec, size_t len, ntfs_record_t *out);
 
 /** Write every deleted file on NTFS device @p dev to new files in @p out_dir as <record>_<name>.recovered (0400).
- *  BOOTO_ERR_NOT_FOUND: @p dev is not NTFS. */
-booto_error_t ntfs_undelete(const char *dev, const char *out_dir, ntfs_undelete_result_t *res);
+ *  BOOTLE_ERR_NOT_FOUND: @p dev is not NTFS. */
+bootle_error_t ntfs_undelete(const char *dev, const char *out_dir, ntfs_undelete_result_t *res);
 
 #endif

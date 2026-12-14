@@ -40,7 +40,7 @@ static void test_logger_callback(void) {
 
 static void test_logger_callback_silences_stderr(void) {
     TEST_START("test_logger_callback_silences_stderr");
-    char path[] = "/tmp/booto_logger_stderr_XXXXXX";
+    char path[] = "/tmp/bootle_logger_stderr_XXXXXX";
     int fd = mkstemp(path);
     ASSERT_TRUE(fd >= 0, "mkstemp must succeed");
     fflush(stderr);
@@ -121,7 +121,7 @@ static void test_logger_use_color(void) {
 /* A crash writes its report to the fallback path when the primary cannot be opened, then dies with the signal. */
 static void test_crash_handler_report(void) {
     TEST_START("test_crash_handler_report");
-    char dir[] = "/tmp/booto_crash_XXXXXX";
+    char dir[] = "/tmp/bootle_crash_XXXXXX";
     ASSERT_TRUE(mkdtemp(dir) != NULL, "temp dir");
     char fallback[64];
     snprintf(fallback, sizeof(fallback), "%s/crash.txt", dir);
@@ -129,7 +129,7 @@ static void test_crash_handler_report(void) {
     if (pid == 0) {
         int devnull = open("/dev/null", O_WRONLY);
         dup2(devnull, STDERR_FILENO);
-        logger_install_crash_handler("9.9.9-test", "/nonexistent/booto/crash.txt", fallback);
+        logger_install_crash_handler("9.9.9-test", "/nonexistent/bootle/crash.txt", fallback);
         raise(SIGSEGV);
         _exit(0);
     }

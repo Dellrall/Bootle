@@ -208,7 +208,7 @@ static void test_drive_priority(void) {
     drive_item_t d = {.fs_type = "ntfs"};
     ASSERT_TRUE(pane_drive_is_priority(&d), "An NTFS system partition is a priority");
     d.is_boot_media = true;
-    ASSERT_TRUE(!pane_drive_is_priority(&d), "The Booto stick never is");
+    ASSERT_TRUE(!pane_drive_is_priority(&d), "The Bootle stick never is");
     drive_item_t esp = {.fs_type = "vfat"};
     ASSERT_TRUE(!pane_drive_is_priority(&esp) && !pane_drive_is_locked(&esp), "An ESP is neither");
     drive_item_t bl = {.fs_type = "BitLocker"};
@@ -218,9 +218,9 @@ static void test_drive_priority(void) {
     ASSERT_INT_EQ(pane_pick_target(list, 2), 1, "A locked system beats none");
     ASSERT_INT_EQ(pane_pick_target(list, 1), -1, "An ESP alone is not preselected");
     ASSERT_STR_EQ(pane_drive_kind(&list[2]), "Linux", "ext4 reads as Linux");
-    ASSERT_STR_EQ(pane_drive_kind(&d), "Booto USB", "The boot stick is named");
+    ASSERT_STR_EQ(pane_drive_kind(&d), "Bootle USB", "The boot stick is named");
     drive_item_t cd = {.name = "/dev/sr0", .is_boot_media = true};
-    ASSERT_STR_EQ(pane_drive_kind(&cd), "Booto CD", "A CD boot is not called a USB");
+    ASSERT_STR_EQ(pane_drive_kind(&cd), "Bootle CD", "A CD boot is not called a USB");
     drive_item_t blank = {.fs_type = "unknown"};
     ASSERT_TRUE(pane_drive_is_blank(&blank) && !pane_drive_is_blank(&list[2]), "Only a disk with no known filesystem is blank");
     ASSERT_STR_EQ(pane_drive_kind(&blank), "No filesystem", "A blank disk says so");

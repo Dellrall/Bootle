@@ -36,8 +36,8 @@ static void write_rules(const char *dir, const char *name, const char *json, boo
 /* Fresh temp dir as the only rules search location. */
 static void use_temp_dir(char *dir_template) {
     if (!mkdtemp(dir_template)) return;
-    setenv("BOOTO_RULES_DIR", dir_template, 1);
-    setenv("BOOTO_RULES_DIR_ONLY", "1", 1);
+    setenv("BOOTLE_RULES_DIR", dir_template, 1);
+    setenv("BOOTLE_RULES_DIR_ONLY", "1", 1);
     rules_reset_cache();
 }
 
@@ -68,18 +68,18 @@ static const char *VALID_MBR =
 
 static void test_valid_signed_file(void) {
     TEST_START("test_valid_signed_file");
-    char dir[] = "/tmp/booto_rules_XXXXXX";
+    char dir[] = "/tmp/bootle_rules_XXXXXX";
     use_temp_dir(dir);
     write_rules(dir, "lkm_rootkit_signatures.json", VALID_LKM, true);
     write_rules(dir, "mbr_bootkit_signatures.json", VALID_MBR, true);
 
     const rules_lkm_set_t *lkm = NULL;
-    booto_error_t err = rules_get_lkm(&lkm);
+    bootle_error_t err = rules_get_lkm(&lkm);
     const rules_mbr_set_t *mbr = NULL;
-    booto_error_t merr = rules_get_mbr(&mbr);
+    bootle_error_t merr = rules_get_mbr(&mbr);
     cleanup_dir(dir);
 
-    ASSERT_INT_EQ(err, BOOTO_OK, "Sealed LKM rules must load");
+    ASSERT_INT_EQ(err, BOOTLE_OK, "Sealed LKM rules must load");
     ASSERT_TRUE(lkm != NULL, "Set must not be NULL");
     ASSERT_INT_EQ(lkm->source, RULES_SOURCE_FILE, "Source must be FILE");
     ASSERT_INT_EQ(lkm->count, 2, "Two LKM entries expected");
@@ -90,7 +90,7 @@ static void test_valid_signed_file(void) {
     ASSERT_STR_EQ(lkm->entries[1].rule_id, "LKM_T2", "Second rule id");
     ASSERT_INT_EQ(rules_severity_level(lkm->entries[1].severity), 1, "LOW maps to 1");
 
-    ASSERT_INT_EQ(merr, BOOTO_OK, "Sealed MBR rules must load");
+    ASSERT_INT_EQ(merr, BOOTLE_OK, "Sealed MBR rules must load");
     ASSERT_INT_EQ(mbr->count, 1, "One MBR entry");
     ASSERT_INT_EQ(mbr->entries[0].target, RULES_MBR_TARGET_VBR, "vbr_sector target");
     ASSERT_TRUE(mbr->entries[0].unknown_bootloader_only, "Flag parsed");
@@ -102,20 +102,20 @@ static void test_valid_signed_file(void) {
 
 static void test_missing_signature(void) {
     TEST_START("test_missing_signature");
-    char dir[] = "/tmp/booto_rules_XXXXXX";
+    char dir[] = "/tmp/bootle_rules_XXXXXX";
     use_temp_dir(dir);
     write_rules(dir, "lkm_rootkit_signatures.json", VALID_LKM, false);
     const rules_lkm_set_t *lkm = NULL;
-    booto_error_t err = rules_get_lkm(&lkm);
+    bootle_error_t err = rules_get_lkm(&lkm);
     cleanup_dir(dir);
-    ASSERT_INT_EQ(err, BOOTO_ERR_CORRUPT_DATA, "Unsigned rules must be refused");
+    ASSERT_INT_EQ(err, BOOTLE_ERR_CORRUPT_DATA, "Unsigned rules must be refused");
     ASSERT_TRUE(lkm == NULL, "No set on failure");
     TEST_PASS("test_missing_signature");
 }
 
 static void test_signature_mismatch(void) {
     TEST_START("test_signature_mismatch");
-    char dir[] = "/tmp/booto_rules_XXXXXX";
+    char dir[] = "/tmp/bootle_rules_XXXXXX";
     use_temp_dir(dir);
     write_rules(dir, "lkm_rootkit_signatures.json", VALID_LKM, true);
     char tampered[1024];
@@ -123,9 +123,9 @@ static void test_signature_mismatch(void) {
     tampered[strlen(tampered) - 3] = ' '; /* flip one byte after signing */
     write_file(dir, "lkm_rootkit_signatures.json", tampered, strlen(tampered));
     const rules_lkm_set_t *lkm = NULL;
-    booto_error_t err = rules_get_lkm(&lkm);
+    bootle_error_t err = rules_get_lkm(&lkm);
     cleanup_dir(dir);
-    ASSERT_INT_EQ(err, BOOTO_ERR_CORRUPT_DATA, "Tampered rules must be refused");
+    ASSERT_INT_EQ(err, BOOTLE_ERR_CORRUPT_DATA, "Tampered rules must be refused");
     TEST_PASS("test_signature_mismatch");
 }
 
@@ -168,32 +168,32 @@ static void test_malformed_json(void) {
         "{\"version\": 2",
     };
     for (size_t i = 0; i < sizeof(BAD) / sizeof(BAD[0]); i++) {
-        char dir[] = "/tmp/booto_rules_XXXXXX";
+        char dir[] = "/tmp/bootle_rules_XXXXXX";
         use_temp_dir(dir);
         write_rules(dir, "lkm_rootkit_signatures.json", BAD[i], true);
         const rules_lkm_set_t *lkm = NULL;
-        booto_error_t err = rules_get_lkm(&lkm);
+        bootle_error_t err = rules_get_lkm(&lkm);
         cleanup_dir(dir);
-        if (err != BOOTO_ERR_CORRUPT_DATA) printf("    malformed case %zu accepted\n", i);
-        ASSERT_INT_EQ(err, BOOTO_ERR_CORRUPT_DATA, "Malformed JSON must be refused");
+        if (err != BOOTLE_ERR_CORRUPT_DATA) printf("    malformed case %zu accepted\n", i);
+        ASSERT_INT_EQ(err, BOOTLE_ERR_CORRUPT_DATA, "Malformed JSON must be refused");
     }
     TEST_PASS("test_malformed_json");
 }
 
 static void test_absent_uses_builtin(void) {
     TEST_START("test_absent_uses_builtin");
-    char dir[] = "/tmp/booto_rules_XXXXXX";
+    char dir[] = "/tmp/bootle_rules_XXXXXX";
     use_temp_dir(dir);
     const rules_dbx_set_t *dbx = NULL;
     const rules_lkm_set_t *lkm = NULL;
     const rules_mbr_set_t *mbr = NULL;
     const rules_ioc_set_t *ioc = NULL;
-    booto_error_t e1 = rules_get_dbx(&dbx);
-    booto_error_t e2 = rules_get_lkm(&lkm);
-    booto_error_t e3 = rules_get_mbr(&mbr);
-    booto_error_t e4 = rules_get_ioc(&ioc);
+    bootle_error_t e1 = rules_get_dbx(&dbx);
+    bootle_error_t e2 = rules_get_lkm(&lkm);
+    bootle_error_t e3 = rules_get_mbr(&mbr);
+    bootle_error_t e4 = rules_get_ioc(&ioc);
     cleanup_dir(dir);
-    ASSERT_TRUE(e1 == BOOTO_OK && e2 == BOOTO_OK && e3 == BOOTO_OK && e4 == BOOTO_OK, "Absent rules fall back to built-ins");
+    ASSERT_TRUE(e1 == BOOTLE_OK && e2 == BOOTLE_OK && e3 == BOOTLE_OK && e4 == BOOTLE_OK, "Absent rules fall back to built-ins");
     ASSERT_TRUE(ioc->source == RULES_SOURCE_BUILTIN && ioc->count > 0, "IOC built-in non-empty");
     ASSERT_INT_EQ(dbx->source, RULES_SOURCE_BUILTIN, "DBX built-in");
     ASSERT_INT_EQ(lkm->source, RULES_SOURCE_BUILTIN, "LKM built-in");
@@ -224,13 +224,13 @@ static void test_repo_rules_match_builtin(void) {
     const rules_mbr_set_t *mbr = NULL;
     const rules_ioc_set_t *ioc = NULL;
 
-    setenv("BOOTO_RULES_DIR", "rules", 1);
-    setenv("BOOTO_RULES_DIR_ONLY", "1", 1);
+    setenv("BOOTLE_RULES_DIR", "rules", 1);
+    setenv("BOOTLE_RULES_DIR_ONLY", "1", 1);
     rules_reset_cache();
-    ASSERT_INT_EQ(rules_get_dbx(&dbx), BOOTO_OK, "Repo DBX rules load");
-    ASSERT_INT_EQ(rules_get_lkm(&lkm), BOOTO_OK, "Repo LKM rules load");
-    ASSERT_INT_EQ(rules_get_mbr(&mbr), BOOTO_OK, "Repo MBR rules load");
-    ASSERT_INT_EQ(rules_get_ioc(&ioc), BOOTO_OK, "Repo IOC rules load");
+    ASSERT_INT_EQ(rules_get_dbx(&dbx), BOOTLE_OK, "Repo DBX rules load");
+    ASSERT_INT_EQ(rules_get_lkm(&lkm), BOOTLE_OK, "Repo LKM rules load");
+    ASSERT_INT_EQ(rules_get_mbr(&mbr), BOOTLE_OK, "Repo MBR rules load");
+    ASSERT_INT_EQ(rules_get_ioc(&ioc), BOOTLE_OK, "Repo IOC rules load");
     ASSERT_INT_EQ(ioc->source, RULES_SOURCE_FILE, "IOC from file");
     file_ioc = *ioc;
     ASSERT_INT_EQ(dbx->source, RULES_SOURCE_FILE, "DBX from file");
@@ -240,16 +240,16 @@ static void test_repo_rules_match_builtin(void) {
     file_lkm = *lkm;
     file_mbr = *mbr;
 
-    char dir[] = "/tmp/booto_rules_XXXXXX";
+    char dir[] = "/tmp/bootle_rules_XXXXXX";
     use_temp_dir(dir);
-    booto_error_t e1 = rules_get_dbx(&dbx);
-    booto_error_t e2 = rules_get_lkm(&lkm);
-    booto_error_t e3 = rules_get_mbr(&mbr);
-    booto_error_t e4 = rules_get_ioc(&ioc);
+    bootle_error_t e1 = rules_get_dbx(&dbx);
+    bootle_error_t e2 = rules_get_lkm(&lkm);
+    bootle_error_t e3 = rules_get_mbr(&mbr);
+    bootle_error_t e4 = rules_get_ioc(&ioc);
     cleanup_dir(dir);
-    unsetenv("BOOTO_RULES_DIR");
-    unsetenv("BOOTO_RULES_DIR_ONLY");
-    ASSERT_TRUE(e1 == BOOTO_OK && e2 == BOOTO_OK && e3 == BOOTO_OK, "Built-ins load");
+    unsetenv("BOOTLE_RULES_DIR");
+    unsetenv("BOOTLE_RULES_DIR_ONLY");
+    ASSERT_TRUE(e1 == BOOTLE_OK && e2 == BOOTLE_OK && e3 == BOOTLE_OK, "Built-ins load");
 
     ASSERT_INT_EQ(file_dbx.count, dbx->count, "DBX counts equal");
     ASSERT_INT_EQ(file_lkm.count, lkm->count, "LKM counts equal");
@@ -257,7 +257,7 @@ static void test_repo_rules_match_builtin(void) {
     ASSERT_TRUE(memcmp(file_dbx.entries, dbx->entries, sizeof(dbx->entries)) == 0, "DBX entries identical");
     ASSERT_TRUE(memcmp(file_lkm.entries, lkm->entries, sizeof(lkm->entries)) == 0, "LKM entries identical");
     ASSERT_TRUE(memcmp(file_mbr.entries, mbr->entries, sizeof(mbr->entries)) == 0, "MBR entries identical");
-    ASSERT_INT_EQ(e4, BOOTO_OK, "IOC built-ins load");
+    ASSERT_INT_EQ(e4, BOOTLE_OK, "IOC built-ins load");
     ASSERT_INT_EQ(file_ioc.count, ioc->count, "IOC counts equal");
     ASSERT_TRUE(memcmp(file_ioc.entries, ioc->entries, sizeof(ioc->entries)) == 0, "IOC entries identical");
     TEST_PASS("test_repo_rules_match_builtin");
@@ -289,18 +289,18 @@ static void test_volatility(void) {
         "   {\"Name\": \"child\", \"Live\": true, \"Note\": null, \"__children\": []}]}]\n";
     volatility_row_t rows[2];
     int n = -1;
-    ASSERT_INT_EQ(rules_parse_volatility(json, sizeof(json) - 1, rows, 2, &n), BOOTO_OK, "Volatility JSON parsed");
+    ASSERT_INT_EQ(rules_parse_volatility(json, sizeof(json) - 1, rows, 2, &n), BOOTLE_OK, "Volatility JSON parsed");
     ASSERT_INT_EQ(n, 3, "known syscall handler not flagged; UNKNOWN, module and child flagged");
     ASSERT_STR_EQ(rows[0].detail, "Index=1, Handler Symbol=UNKNOWN", "UNKNOWN handler row");
     ASSERT_STR_EQ(rows[1].detail, "Name=child, Live=true, Note=null", "children come before their parent");
-    ASSERT_INT_EQ(rules_parse_volatility("[]", 2, rows, 2, &n), BOOTO_OK, "empty output is clean");
+    ASSERT_INT_EQ(rules_parse_volatility("[]", 2, rows, 2, &n), BOOTLE_OK, "empty output is clean");
     ASSERT_INT_EQ(n, 0, "nothing flagged");
-    ASSERT_INT_EQ(rules_parse_volatility("Volatility 3 Framework", 22, rows, 2, &n), BOOTO_ERR_CORRUPT_DATA,
+    ASSERT_INT_EQ(rules_parse_volatility("Volatility 3 Framework", 22, rows, 2, &n), BOOTLE_ERR_CORRUPT_DATA,
                   "text renderer output rejected");
-    ASSERT_INT_EQ(rules_parse_volatility("[{\"a\": 1}] x", 13, rows, 2, &n), BOOTO_ERR_CORRUPT_DATA, "trailing junk");
+    ASSERT_INT_EQ(rules_parse_volatility("[{\"a\": 1}] x", 13, rows, 2, &n), BOOTLE_ERR_CORRUPT_DATA, "trailing junk");
     /* The module row (third) is past max: counted, not stored; its escape byte would be '?'. */
     volatility_row_t one[3];
-    ASSERT_INT_EQ(rules_parse_volatility(json, sizeof(json) - 1, one, 3, &n), BOOTO_OK, "parsed again");
+    ASSERT_INT_EQ(rules_parse_volatility(json, sizeof(json) - 1, one, 3, &n), BOOTLE_OK, "parsed again");
     ASSERT_TRUE(strchr(one[2].detail, 0x1b) == NULL && strstr(one[2].detail, "diamorphine?[2J") != NULL,
                 "control bytes replaced");
     TEST_PASS("test_volatility");
@@ -316,8 +316,8 @@ int main(void) {
     test_signature_mismatch();
     test_malformed_json();
     test_absent_uses_builtin();
-    unsetenv("BOOTO_RULES_DIR");
-    unsetenv("BOOTO_RULES_DIR_ONLY");
+    unsetenv("BOOTLE_RULES_DIR");
+    unsetenv("BOOTLE_RULES_DIR_ONLY");
     TEST_SUMMARY();
     return 0;
 }

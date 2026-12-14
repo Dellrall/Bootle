@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""booto-splash: full-screen Booto logo and loading bar shown while the X session starts.
+"""bootle-splash: full-screen Bootle logo and loading bar shown while the X session starts.
 
-xinitrc starts it before XFCE; booto-gui dismisses it (ready file or SIGUSR1) once its window is up.
+xinitrc starts it before XFCE; bootle-gui dismisses it (ready file or SIGUSR1) once its window is up.
 It also quits on SIGTERM/SIGINT, Escape, a click, or after --timeout seconds, so it never stays
 over the desktop. GTK is imported only in run(), so --help and the helpers work without a display.
 """
@@ -12,15 +12,15 @@ import signal
 import sys
 
 GUI_DIR = os.path.dirname(os.path.realpath(__file__))
-# Keep in sync with booto_gui_core.SPLASH_* (checked by tests/test_booto_splash.py); avoids importing core at boot.
-SPLASH_READY_FILE = "/tmp/booto-gui.ready"
-SPLASH_PID_FILE = "/tmp/booto-splash.pid"
+# Keep in sync with bootle_gui_core.SPLASH_* (checked by tests/test_bootle_splash.py); avoids importing core at boot.
+SPLASH_READY_FILE = "/tmp/bootle-gui.ready"
+SPLASH_PID_FILE = "/tmp/bootle-splash.pid"
 
-LOGO_PATHS = ("/usr/local/share/booto/logo.png", "/usr/share/plymouth/themes/booto/logo.png",
+LOGO_PATHS = ("/usr/local/share/bootle/logo.png", "/usr/share/plymouth/themes/bootle/logo.png",
               os.path.join(os.path.dirname(GUI_DIR), "assets", "plymouth", "logo.png"))
 BG = "#0f1419"
 ACCENT = (0x58 / 255, 0xa6 / 255, 0xff / 255)  # #58a6ff
-BAR_W, BAR_H = 352, 6  # logo width, as in assets/plymouth/booto.script
+BAR_W, BAR_H = 352, 6  # logo width, as in assets/plymouth/bootle.script
 STEPS = 60  # one sweep = STEPS frames of 50 ms (20 FPS, 3.0 s)
 
 
@@ -32,11 +32,11 @@ def positive_float(text):
 
 
 def parse_args(argv):
-    p = argparse.ArgumentParser(prog="booto-splash", description="Booto splash shown while the desktop starts.")
+    p = argparse.ArgumentParser(prog="bootle-splash", description="Bootle splash shown while the desktop starts.")
     p.add_argument("--ready-file", default=SPLASH_READY_FILE, help="quit when this file appears (default %(default)s)")
     p.add_argument("--pid-file", default=SPLASH_PID_FILE, help="write our pid here (default %(default)s)")
     p.add_argument("--timeout", type=positive_float, default=12.0, help="quit after this many seconds (default 12)")
-    p.add_argument("--message", default="Starting Booto desktop...", help="text under the loading bar")
+    p.add_argument("--message", default="Starting Bootle desktop...", help="text under the loading bar")
     return p.parse_args(argv)
 
 
@@ -45,7 +45,7 @@ def find_logo(paths=LOGO_PATHS):
 
 
 def bar_segment(t, bar_w=BAR_W):
-    """(left, width) of the sliding segment at frame t; same sweep as booto.script."""
+    """(left, width) of the sliding segment at frame t; same sweep as bootle.script."""
     seg_w = bar_w // 4
     pos = (bar_w + seg_w) * (t % STEPS) // STEPS - seg_w
     left = max(pos, 0)
@@ -81,7 +81,7 @@ def run(opts):
 
     ok, _ = Gtk.init_check(sys.argv[:1])
     if not ok:
-        print("booto-splash: no display", file=sys.stderr)
+        print("bootle-splash: no display", file=sys.stderr)
         return 1
 
     def quit_once(*_):
@@ -95,7 +95,7 @@ def run(opts):
     try:
         write_pid(opts.pid_file)
     except OSError as e:
-        print("booto-splash: cannot write %s: %s" % (opts.pid_file, e.strerror), file=sys.stderr)
+        print("bootle-splash: cannot write %s: %s" % (opts.pid_file, e.strerror), file=sys.stderr)
 
     css = Gtk.CssProvider()
     css.load_from_data(("window { background-color: %s; }\n"
@@ -104,7 +104,7 @@ def run(opts):
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css,
                                              Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
-    win = Gtk.Window(title="Booto")
+    win = Gtk.Window(title="Bootle")
     win.set_decorated(False)
     win.set_keep_above(True)
     win.set_type_hint(Gdk.WindowTypeHint.SPLASHSCREEN)
@@ -122,7 +122,7 @@ def run(opts):
     if logo:
         box.pack_start(Gtk.Image.new_from_file(logo), False, False, 0)
     else:
-        title = Gtk.Label(label="BOOTO")
+        title = Gtk.Label(label="BOOTLE")
         title.get_style_context().add_class("title")
         box.pack_start(title, False, False, 0)
 

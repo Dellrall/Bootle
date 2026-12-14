@@ -120,7 +120,7 @@ static char *read_diversions(int rootfd) {
 }
 
 static void add_finding(pkg_scan_result_t *res, const char *rel, const char *pkg, const char *expected,
-                        const char *actual, const char *reason, booto_severity_t sev) {
+                        const char *actual, const char *reason, bootle_severity_t sev) {
     if (res->threats_detected >= MAX_PKG_THREATS) return;
     pkg_finding_t *f = &res->findings[res->threats_detected++];
     snprintf(f->file_path, sizeof(f->file_path), "/%.254s", rel);
@@ -162,7 +162,7 @@ static bool is_alternatives_link(int rootfd, const char *rel) {
 /* sev grades a changed file; a symlink in place of a file stays CRITICAL. varies: the package declares the content
  * changes at runtime (rpm %verify(not md5)), so only an unexpected symlink is reported. */
 static void check_file(int rootfd, const char *rel, const char *expected, const char *pkg, pkg_scan_result_t *res,
-                       booto_severity_t sev, bool varies) {
+                       bootle_severity_t sev, bool varies) {
     int fd = open_in_root(rootfd, rel);
     if (fd < 0) {
         if (errno == ENOENT || errno == ENOTDIR) res->files_missing++;
@@ -450,10 +450,10 @@ static bool scan_pacman(int rootfd, pkg_scan_result_t *result) {
         const char *const argv[] = {"gzip", "-dc", NULL};
         uint8_t *raw = NULL;
         size_t raw_len = 0;
-        booto_error_t e = disk_exec_capture(argv, packed, packed_len, &raw, &raw_len, MTREE_RAW_CAP);
+        bootle_error_t e = disk_exec_capture(argv, packed, packed_len, &raw, &raw_len, MTREE_RAW_CAP);
         free(packed);
         char *text = raw ? realloc(raw, raw_len + 1) : NULL;
-        if (e != BOOTO_OK || !text) {
+        if (e != BOOTLE_OK || !text) {
             free(text ? text : (char *)raw);
             result->files_unreadable++;
             LOG_WARN("Cannot inflate pacman mtree for %s (err: %d)", de->d_name, e);
@@ -571,7 +571,7 @@ static void check_rpm_header(int rootfd, const uint8_t *blob, size_t len, pkg_sc
         uint32_t vf = has_vflags ? be32(vflags.data + (size_t)i * 4u) : ~0u;
         if (ff & RPMFILE_GHOST) continue; /* created at runtime, never shipped */
         bool varies = !(vf & RPMVERIFY_FILEDIGEST);
-        booto_severity_t sev = (ff & RPMFILE_CONFIG) || varies ? SEVERITY_MEDIUM : SEVERITY_CRITICAL;
+        bootle_severity_t sev = (ff & RPMFILE_CONFIG) || varies ? SEVERITY_MEDIUM : SEVERITY_CRITICAL;
         char path[PATH_MAX], hex[65];
         if (snprintf(path, sizeof(path), "%s%s", dirnames[d], bases[i]) >= (int)sizeof(path)) continue;
         snprintf(hex, sizeof(hex), "%s", digests[i]);
@@ -661,22 +661,22 @@ static bool scan_rpm(int rootfd, const char *target_rootfs, pkg_scan_result_t *r
     return true;
 }
 
-booto_error_t pkg_integrity_scan_rootfs(const char *target_rootfs, pkg_scan_result_t *result) {
-    if (!target_rootfs || !result) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t pkg_integrity_scan_rootfs(const char *target_rootfs, pkg_scan_result_t *result) {
+    if (!target_rootfs || !result) return BOOTLE_ERR_INVALID_ARG;
     memset(result, 0, sizeof(*result));
 
     int rootfd = open(target_rootfs, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (rootfd < 0) return errno == ENOENT ? BOOTO_ERR_NOT_FOUND : BOOTO_ERR_IO;
+    if (rootfd < 0) return errno == ENOENT ? BOOTLE_ERR_NOT_FOUND : BOOTLE_ERR_IO;
 
     LOG_INFO("Verifying packaged system files in %s against the package database", target_rootfs);
     bool dpkg = scan_dpkg(rootfd, result);
     bool pacman = scan_pacman(rootfd, result);
     bool rpm = scan_rpm(rootfd, target_rootfs, result);
     close(rootfd);
-    if (!dpkg && !pacman && !rpm) return BOOTO_ERR_NOT_FOUND;
+    if (!dpkg && !pacman && !rpm) return BOOTLE_ERR_NOT_FOUND;
 
     LOG_INFO("Package integrity: %d packages, %d files hashed, %d missing, %d unreadable, %d threats",
              result->packages_checked, result->files_checked, result->files_missing, result->files_unreadable,
              result->threats_detected);
-    return result->files_unreadable > 0 ? BOOTO_ERR_IO : BOOTO_OK;
+    return result->files_unreadable > 0 ? BOOTLE_ERR_IO : BOOTLE_OK;
 }

@@ -1,5 +1,5 @@
-/* Booto interactive web TUI — mirrors the raw ANSI/Zellij pane layout, driven live by booto_wasm. */
-window.BootoWebTui = (function () {
+/* Bootle interactive web TUI — mirrors the raw ANSI/Zellij pane layout, driven live by bootle_wasm. */
+window.BootleWebTui = (function () {
   function esc(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -69,7 +69,7 @@ window.BootoWebTui = (function () {
 
         const logLines = rep && rep.logs && rep.logs.length
           ? rep.logs.slice(-6).map((l) => `<div><span class="muted">${esc(l.ts.slice(-8))} ${esc(l.level.toLowerCase())}</span> ${esc(l.msg)}</div>`).join("")
-          : `<div class="muted">Booto Wasm ready. Select a scenario and press F5 to run the C11 engines.</div>`;
+          : `<div class="muted">Bootle Wasm ready. Select a scenario and press F5 to run the C11 engines.</div>`;
 
         body = `<div class="tui-grid">` +
           `<div style="display:flex;flex-direction:column;gap:8px">` +
@@ -119,7 +119,7 @@ window.BootoWebTui = (function () {
 
       container.innerHTML =
         `<div class="tui-top">` +
-          `<span><strong>Booto</strong> <span class="muted">${esc(state.version)}</span> &nbsp; Target &#9830; <strong>${esc(sc ? sc.device : "-")}</strong> <span class="muted">${esc(sc ? sc.os : "")}</span></span>` +
+          `<span><strong>Bootle</strong> <span class="muted">${esc(state.version)}</span> &nbsp; Target &#9830; <strong>${esc(sc ? sc.device : "-")}</strong> <span class="muted">${esc(sc ? sc.os : "")}</span></span>` +
           `<span class="muted">Wasm Sandbox (MEMFS)</span>` +
         `</div>` +
         `<div class="tui-tabs">` +

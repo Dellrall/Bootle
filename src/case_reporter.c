@@ -74,13 +74,13 @@ static void md_put_cell(FILE *fp, const char *s) {
 }
 
 /* Close fp and report any buffered write error so truncated reports are never reported as OK. */
-static booto_error_t finish_report(FILE *fp, const char *filename) {
+static bootle_error_t finish_report(FILE *fp, const char *filename) {
     bool write_err = ferror(fp) != 0;
     if (fclose(fp) != 0 || write_err) {
         LOG_ERROR("Failed to write case report '%s'", filename);
-        return BOOTO_ERR_IO;
+        return BOOTLE_ERR_IO;
     }
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 static char g_key_dir[256] = DEFAULT_PERSISTENCE_MOUNT "/keys";
@@ -115,8 +115,8 @@ static bool mountpoint_is_mounted(const char *mountinfo_path, const char *want) 
 
 // The USB's Ed25519 report key, made on first use. Kept outside the cases folder so sharing reports never leaks it.
 static EVP_PKEY *report_key(void) {
-    // On the live ISO, /persistence exists as an empty directory in RAM even when BOOTO_DATA is unmounted:
-    // never generate an ephemeral RAM key that will fail verification against the USB's booto_report_key.pub.
+    // On the live ISO, /persistence exists as an empty directory in RAM even when BOOTLE_DATA is unmounted:
+    // never generate an ephemeral RAM key that will fail verification against the USB's bootle_report_key.pub.
     if (g_key_mountpoint[0] && !mountpoint_is_mounted(g_mountinfo_path, g_key_mountpoint)) return NULL;
     char path[300];
     snprintf(path, sizeof(path), "%.255s/report_ed25519.pem", g_key_dir);
@@ -126,7 +126,7 @@ static EVP_PKEY *report_key(void) {
         fclose(fp);
         return key;
     }
-    if (mkdir(g_key_dir, 0700) != 0 && errno != EEXIST) return NULL;  // no Booto data partition: seal only
+    if (mkdir(g_key_dir, 0700) != 0 && errno != EEXIST) return NULL;  // no Bootle data partition: seal only
     EVP_PKEY *key = EVP_PKEY_Q_keygen(NULL, NULL, "ED25519");
     int fd = key ? open(path, O_WRONLY | O_CREAT | O_EXCL, 0600) : -1;
     fp = fd >= 0 ? fdopen(fd, "w") : NULL;
@@ -143,7 +143,7 @@ static EVP_PKEY *report_key(void) {
 
 #define REPORT_SIGN_MAX_BYTES (16u * 1024u * 1024u)
 
-// Writes <report>.sig (raw 64-byte Ed25519 signature, the rules' format) and booto_report_key.pub beside it.
+// Writes <report>.sig (raw 64-byte Ed25519 signature, the rules' format) and bootle_report_key.pub beside it.
 static bool sign_report(const char *report_path) {
     EVP_PKEY *key = report_key();
     if (!key) return false;
@@ -167,7 +167,7 @@ static bool sign_report(const char *report_path) {
     if (fp) ok = fclose(fp) == 0 && ok;
 
     const char *slash = strrchr(report_path, '/');
-    snprintf(path, sizeof(path), "%.*s/booto_report_key.pub", slash ? (int)(slash - report_path) : 1,
+    snprintf(path, sizeof(path), "%.*s/bootle_report_key.pub", slash ? (int)(slash - report_path) : 1,
              slash ? report_path : ".");
     fp = ok ? fopen_output(path, false) : NULL;
     ok = fp && PEM_write_PUBKEY(fp, key) == 1;
@@ -176,12 +176,12 @@ static bool sign_report(const char *report_path) {
     return ok;
 }
 
-booto_error_t case_report_sign_and_seal(const char *report_path, char sha256_seal[65]) {
-    if (!report_path || !sha256_seal) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t case_report_sign_and_seal(const char *report_path, char sha256_seal[65]) {
+    if (!report_path || !sha256_seal) return BOOTLE_ERR_INVALID_ARG;
 
     if (!sha256_file_hex(report_path, sha256_seal)) {
         LOG_ERROR("Failed to compute SHA-256 seal on report '%s'", report_path);
-        return BOOTO_ERR_IO;
+        return BOOTLE_ERR_IO;
     }
 
     // Write companion .sha256 file
@@ -191,21 +191,21 @@ booto_error_t case_report_sign_and_seal(const char *report_path, char sha256_sea
     FILE *fp = fopen_output(seal_file, false);
     if (!fp) {
         LOG_ERROR("Failed to create seal file '%s'", seal_file);
-        return BOOTO_ERR_IO;
+        return BOOTLE_ERR_IO;
     }
     // Bare file name, so `sha256sum -c` works from the cases directory wherever it is mounted.
     const char *base = strrchr(report_path, '/');
     fprintf(fp, "%s  %s\n", sha256_seal, base ? base + 1 : report_path);
-    booto_error_t err = finish_report(fp, seal_file);
-    if (err != BOOTO_OK) return err;
+    bootle_error_t err = finish_report(fp, seal_file);
+    if (err != BOOTLE_OK) return err;
     if (!sign_report(report_path))
         LOG_WARN("Report '%s' not signed (no report key under %s); the SHA-256 seal still applies", report_path, g_key_dir);
 
     LOG_INFO("Case report integrity seal generated: %s (Seal: %.16s...)", report_path, sha256_seal);
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-/* case_<id>_inspect.json beside the report: the first flagged file's bytes for booto-gui's inspector.
+/* case_<id>_inspect.json beside the report: the first flagged file's bytes for bootle-gui's inspector.
  * Returns its bare name in name, or "" when there is nothing to write or it cannot be written. */
 static void write_inspect_file(const forensic_case_summary_t *summary, const char *output_dir, char name[80]) {
     name[0] = '\0';
@@ -224,7 +224,7 @@ static void write_inspect_file(const forensic_case_summary_t *summary, const cha
     }
     inspect_write_json(s, fp);
     char seal[65];
-    if (finish_report(fp, filename) == BOOTO_OK && case_report_sign_and_seal(filename, seal) == BOOTO_OK)
+    if (finish_report(fp, filename) == BOOTLE_OK && case_report_sign_and_seal(filename, seal) == BOOTLE_OK)
         snprintf(name, 80, "%s", base);
 }
 
@@ -254,14 +254,14 @@ static void write_evidence(FILE *fp, const struct forensic_scan_report *r) {
             r->winboot.not_checked);
 }
 
-booto_error_t case_report_generate_json(const forensic_case_summary_t *summary,
+bootle_error_t case_report_generate_json(const forensic_case_summary_t *summary,
                                         const char *output_dir,
                                         char *saved_path,
                                         size_t max_path) {
-    if (!summary || !output_dir || !saved_path || max_path == 0) return BOOTO_ERR_INVALID_ARG;
+    if (!summary || !output_dir || !saved_path || max_path == 0) return BOOTLE_ERR_INVALID_ARG;
     if (!case_id_is_safe(summary->case_id)) {
         LOG_ERROR("Rejected unsafe case ID '%.64s' (allowed: A-Z a-z 0-9 _ -)", summary->case_id);
-        return BOOTO_ERR_INVALID_ARG;
+        return BOOTLE_ERR_INVALID_ARG;
     }
 
     char filename[512];
@@ -274,12 +274,12 @@ booto_error_t case_report_generate_json(const forensic_case_summary_t *summary,
     FILE *fp = fopen(filename, "wx");
     if (!fp) {
         LOG_ERROR("Failed to create JSON case report '%s': %s", filename, strerror(errno));
-        return BOOTO_ERR_IO;
+        return BOOTLE_ERR_IO;
     }
 
     // One line, no indentation: the Markdown file is the human-readable copy.
-    fprintf(fp, "{\"generator\":\"Booto\",\"version\":\"%s\",\"git_hash\":\"%s\",\"case_metadata\":{",
-            BOOTO_VERSION_STRING, BOOTO_GIT_HASH);
+    fprintf(fp, "{\"generator\":\"Bootle\",\"version\":\"%s\",\"git_hash\":\"%s\",\"case_metadata\":{",
+            BOOTLE_VERSION_STRING, BOOTLE_GIT_HASH);
     fputs("\"case_id\":", fp); json_put_string(fp, summary->case_id);
     fputs(",\"timestamp\":", fp); json_put_string(fp, summary->timestamp);
     fputs(",\"examiner\":", fp); json_put_string(fp, summary->examiner);
@@ -320,7 +320,7 @@ booto_error_t case_report_generate_json(const forensic_case_summary_t *summary,
     scan_finding_t f;
     for (int i = 0; summary->scan && forensic_scan_finding(summary->scan, i, &f); i++) {
         fputs(i ? ",{\"engine\":" : "{\"engine\":", fp); json_put_string(fp, forensic_scan_module_name(f.engine));
-        fputs(",\"severity\":", fp); json_put_string(fp, booto_severity_str(f.severity));
+        fputs(",\"severity\":", fp); json_put_string(fp, bootle_severity_str(f.severity));
         fputs(",\"name\":", fp); json_put_string(fp, f.name);
         fputs(",\"where\":", fp); json_put_string(fp, f.where);
         fputs(",\"rule\":", fp); json_put_string(fp, f.rule);
@@ -332,7 +332,7 @@ booto_error_t case_report_generate_json(const forensic_case_summary_t *summary,
     if (!summary->firmware_ran) {
         fputs("null", fp);
     } else {
-        fprintf(fp, "{\"scope\":\"machine running Booto\",\"uefi_boot\":%s,\"checks\":[",
+        fprintf(fp, "{\"scope\":\"machine running Bootle\",\"uefi_boot\":%s,\"checks\":[",
                 summary->firmware.uefi_boot ? "true" : "false");
         for (int i = 0; i < FW_CHECK_COUNT; i++) {
             const fw_check_t *c = &summary->firmware.checks[i];
@@ -354,8 +354,8 @@ booto_error_t case_report_generate_json(const forensic_case_summary_t *summary,
     fputs(",\"inspect_file\":", fp); json_put_string(fp, inspect_name);
     fputs("}\n", fp);
 
-    booto_error_t err = finish_report(fp, filename);
-    if (err != BOOTO_OK) return err;
+    bootle_error_t err = finish_report(fp, filename);
+    if (err != BOOTLE_OK) return err;
 
     snprintf(saved_path, max_path, "%s", filename);
 
@@ -376,14 +376,14 @@ static int summary_module_threats(const forensic_case_summary_t *s, scan_module_
     }
 }
 
-booto_error_t case_report_generate_markdown(const forensic_case_summary_t *summary,
+bootle_error_t case_report_generate_markdown(const forensic_case_summary_t *summary,
                                             const char *output_dir,
                                             char *saved_path,
                                             size_t max_path) {
-    if (!summary || !output_dir || !saved_path || max_path == 0) return BOOTO_ERR_INVALID_ARG;
+    if (!summary || !output_dir || !saved_path || max_path == 0) return BOOTLE_ERR_INVALID_ARG;
     if (!case_id_is_safe(summary->case_id)) {
         LOG_ERROR("Rejected unsafe case ID '%.64s' (allowed: A-Z a-z 0-9 _ -)", summary->case_id);
-        return BOOTO_ERR_INVALID_ARG;
+        return BOOTLE_ERR_INVALID_ARG;
     }
 
     char filename[512];
@@ -392,13 +392,13 @@ booto_error_t case_report_generate_markdown(const forensic_case_summary_t *summa
     FILE *fp = fopen(filename, "wx");
     if (!fp) {
         LOG_ERROR("Failed to create Markdown case report '%s': %s", filename, strerror(errno));
-        return BOOTO_ERR_IO;
+        return BOOTLE_ERR_IO;
     }
 
-    fputs("# Booto case ", fp); md_put_cell(fp, summary->case_id);
+    fputs("# Bootle case ", fp); md_put_cell(fp, summary->case_id);
     fputs("\n\n", fp); md_put_cell(fp, summary->timestamp);
     fputs(", examiner ", fp); md_put_cell(fp, summary->examiner);
-    fprintf(fp, ", Booto `%s` (`%s`)\n\n", BOOTO_VERSION_STRING, BOOTO_GIT_HASH);
+    fprintf(fp, ", Bootle `%s` (`%s`)\n\n", BOOTLE_VERSION_STRING, BOOTLE_GIT_HASH);
     fputs("**Verdict:** ", fp); md_put_cell(fp, summary->verdict);
     fprintf(fp, ", **threats:** %d (", summary->total_threats); md_put_cell(fp, summary->highest_severity);
     fputs("), **target:** ", fp); md_put_cell(fp, summary->target_disk);
@@ -431,7 +431,7 @@ booto_error_t case_report_generate_markdown(const forensic_case_summary_t *summa
     scan_finding_t f;
     for (int i = 0; summary->scan && forensic_scan_finding(summary->scan, i, &f); i++) {
         if (i == 0) fputs("\n## Findings\n", fp);
-        fprintf(fp, "\n%d. **%s** %s: ", i + 1, booto_severity_str(f.severity), forensic_scan_module_name(f.engine));
+        fprintf(fp, "\n%d. **%s** %s: ", i + 1, bootle_severity_str(f.severity), forensic_scan_module_name(f.engine));
         md_put_cell(fp, f.name);
         fputs("\n   - where: ", fp); md_put_cell(fp, f.where);
         if (f.rule[0]) { fputs("\n   - rule: ", fp); md_put_cell(fp, f.rule); }
@@ -444,7 +444,7 @@ booto_error_t case_report_generate_markdown(const forensic_case_summary_t *summa
     if (!summary->firmware_ran) {
         fputs("Not run (no raw target device).\n", fp);
     } else {
-        fputs("Describes the machine Booto booted on; these checks do not affect the disk verdict.\n\n", fp);
+        fputs("Describes the machine Bootle booted on; these checks do not affect the disk verdict.\n\n", fp);
         fputs("| Check | Result | Detail |\n| :--- | :--- | :--- |\n", fp);
         for (int i = 0; i < FW_CHECK_COUNT; i++) {
             const fw_check_t *c = &summary->firmware.checks[i];
@@ -455,8 +455,8 @@ booto_error_t case_report_generate_markdown(const forensic_case_summary_t *summa
         }
     }
 
-    booto_error_t err = finish_report(fp, filename);
-    if (err != BOOTO_OK) return err;
+    bootle_error_t err = finish_report(fp, filename);
+    if (err != BOOTLE_OK) return err;
 
     snprintf(saved_path, max_path, "%s", filename);
 
@@ -523,14 +523,14 @@ static const char HTML_CSS[] =
     "@media print{body{background:#fff;color:#000;padding:0}table{background:#fff}th,td{border-color:#999}"
     ".sub,th{color:#333}.b{border-color:#000;color:#000!important}h2{border-color:#000}}";
 
-booto_error_t case_report_generate_html(const forensic_case_summary_t *summary,
+bootle_error_t case_report_generate_html(const forensic_case_summary_t *summary,
                                         const char *output_dir,
                                         char *saved_path,
                                         size_t max_path) {
-    if (!summary || !output_dir || !saved_path || max_path == 0) return BOOTO_ERR_INVALID_ARG;
+    if (!summary || !output_dir || !saved_path || max_path == 0) return BOOTLE_ERR_INVALID_ARG;
     if (!case_id_is_safe(summary->case_id)) {
         LOG_ERROR("Rejected unsafe case ID '%.64s' (allowed: A-Z a-z 0-9 _ -)", summary->case_id);
-        return BOOTO_ERR_INVALID_ARG;
+        return BOOTLE_ERR_INVALID_ARG;
     }
 
     char filename[512];
@@ -542,21 +542,21 @@ booto_error_t case_report_generate_html(const forensic_case_summary_t *summary,
     if (!fp) {
         if (fd >= 0) close(fd);
         LOG_ERROR("Failed to create HTML case report '%s': %s", filename, strerror(errno));
-        return BOOTO_ERR_IO;
+        return BOOTLE_ERR_IO;
     }
 
     // No script, no external URL: one file that opens offline and prints cleanly.
     fputs("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
           "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
           "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">"
-          "<title>Booto case ", fp);
+          "<title>Bootle case ", fp);
     html_put(fp, summary->case_id);
-    fprintf(fp, "</title>\n<style>%s</style></head><body><main>\n<h1>Booto case ", HTML_CSS);
+    fprintf(fp, "</title>\n<style>%s</style></head><body><main>\n<h1>Bootle case ", HTML_CSS);
     html_put(fp, summary->case_id);
     fputs("</h1>\n<p class=\"sub\">", fp);
     html_put(fp, summary->timestamp);
     fputs(", examiner ", fp); html_put(fp, summary->examiner);
-    fprintf(fp, ", Booto %s (%s)</p>\n<p>", BOOTO_VERSION_STRING, BOOTO_GIT_HASH);
+    fprintf(fp, ", Bootle %s (%s)</p>\n<p>", BOOTLE_VERSION_STRING, BOOTLE_GIT_HASH);
     fprintf(fp, "<span class=\"b v %s\">", html_class(summary->verdict));
     html_put(fp, summary->verdict);
     fprintf(fp, "</span> %d threat(s), highest severity ", summary->total_threats);
@@ -601,7 +601,7 @@ booto_error_t case_report_generate_html(const forensic_case_summary_t *summary,
             fputs("<table>\n<thead><tr><th>Severity</th><th>Engine</th><th>Finding</th><th>Where</th><th>Rule</th>"
                   "<th>Hash</th><th>Detail</th></tr></thead>\n", fp);
         fputs("<tr><td>", fp);
-        html_badge(fp, booto_severity_str(f.severity));
+        html_badge(fp, bootle_severity_str(f.severity));
         fprintf(fp, "</td><td>%s</td>", forensic_scan_module_name(f.engine));
         html_td(fp, f.name);
         html_td(fp, f.where);
@@ -616,7 +616,7 @@ booto_error_t case_report_generate_html(const forensic_case_summary_t *summary,
     if (!summary->firmware_ran) {
         fputs("<p>Not run (no raw target device).</p>\n", fp);
     } else {
-        fputs("<p class=\"sub\">Describes the machine Booto booted on; these checks do not affect the disk verdict.</p>\n"
+        fputs("<p class=\"sub\">Describes the machine Bootle booted on; these checks do not affect the disk verdict.</p>\n"
               "<table>\n<thead><tr><th>Check</th><th>Result</th><th>Detail</th></tr></thead>\n", fp);
         for (int i = 0; i < FW_CHECK_COUNT; i++) {
             const fw_check_t *c = &summary->firmware.checks[i];
@@ -630,8 +630,8 @@ booto_error_t case_report_generate_html(const forensic_case_summary_t *summary,
     }
     fputs("</main></body></html>\n", fp);
 
-    booto_error_t err = finish_report(fp, filename);
-    if (err != BOOTO_OK) return err;
+    bootle_error_t err = finish_report(fp, filename);
+    if (err != BOOTLE_OK) return err;
 
     snprintf(saved_path, max_path, "%s", filename);
 

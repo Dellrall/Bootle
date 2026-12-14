@@ -2,10 +2,10 @@
  * @file inspect.h
  * @brief Read-only byte view of one flagged file: its first bytes, hashes, and a map of what lies where.
  */
-#ifndef BOOTO_INSPECT_H
-#define BOOTO_INSPECT_H
+#ifndef BOOTLE_INSPECT_H
+#define BOOTLE_INSPECT_H
 
-#include "booto.h"
+#include "bootle.h"
 
 #include <stddef.h>
 #include <stdio.h>
@@ -54,14 +54,14 @@ typedef struct {
  * (PE and ELF section tables, or the parts of an MBR boot track).
  * root non-NULL: path must resolve inside root (symlinks followed). Only regular files and block devices are read.
  */
-booto_error_t inspect_capture(const char *root, const char *path, uint64_t max_bytes, inspect_sample_t *out);
+bootle_error_t inspect_capture(const char *root, const char *path, uint64_t max_bytes, inspect_sample_t *out);
 
 /**
  * @brief inspect_capture, but data holds up to INSPECT_MAX_BYTES starting at offset (0 = inspect_capture).
  * offset > 0: nothing is hashed (hashed_len 0, sha256 and md5 ""), region entropy is 0, and len is 0 at or past
  * the end; format, regions, arch, entry_offset, imports and signer still come from the file's headers.
  */
-booto_error_t inspect_capture_at(const char *root, const char *path, uint64_t offset, uint64_t max_bytes,
+bootle_error_t inspect_capture_at(const char *root, const char *path, uint64_t offset, uint64_t max_bytes,
                                  inspect_sample_t *out);
 
 /**
@@ -80,7 +80,7 @@ void inspect_hex_row(const inspect_sample_t *s, size_t off, char *out, size_t ou
 char inspect_entropy_char(double bits);
 
 /**
- * @brief Write s as one JSON object and a newline, for booto-gui's inspector (--inspect-file, case_<id>_inspect.json):
+ * @brief Write s as one JSON object and a newline, for bootle-gui's inspector (--inspect-file, case_<id>_inspect.json):
  * path, format, file_size, hashed_len, sha256, md5, sample_offset, arch, entry_offset, signer, imports_total,
  * imports [strings], regions_total, regions [{name, offset, size, exec, entropy}],
  * block_size, block_entropy [one per INSPECT_BLOCK of the sample], sample_len, data_b64 (standard Base64 of the sample).
@@ -91,4 +91,4 @@ void inspect_write_json(const inspect_sample_t *s, FILE *fp);
 }
 #endif
 
-#endif /* BOOTO_INSPECT_H */
+#endif /* BOOTLE_INSPECT_H */

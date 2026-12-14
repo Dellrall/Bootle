@@ -45,8 +45,8 @@ static void test_size_formatting(void) {
 static void test_disk_enumeration(void) {
     TEST_START("test_disk_enumeration");
     disk_discovery_result_t res;
-    booto_error_t err = disk_discover_partitions(&res, true);
-    ASSERT_INT_EQ(err, BOOTO_OK, "Discovery must return BOOTO_OK");
+    bootle_error_t err = disk_discover_partitions(&res, true);
+    ASSERT_INT_EQ(err, BOOTLE_OK, "Discovery must return BOOTLE_OK");
     ASSERT_TRUE(res.count > 0, "Discovered partition count must be > 0");
     ASSERT_INT_EQ(count_mock_entries(&res), 3, "include_mock must append the full mock set");
 
@@ -64,8 +64,8 @@ static void test_disk_enumeration(void) {
 static void test_discovery_without_mock(void) {
     TEST_START("test_discovery_without_mock");
     disk_discovery_result_t res;
-    booto_error_t err = disk_discover_partitions(&res, false);
-    ASSERT_INT_EQ(err, BOOTO_OK, "Discovery must return BOOTO_OK");
+    bootle_error_t err = disk_discover_partitions(&res, false);
+    ASSERT_INT_EQ(err, BOOTLE_OK, "Discovery must return BOOTLE_OK");
     // Real hosts may legitimately have /dev/sda1 etc., so identify mocks by their fixed UUIDs.
     ASSERT_INT_EQ(count_mock_entries(&res), 0, "No mock partitions without include_mock");
     TEST_PASS("test_discovery_without_mock");
@@ -77,20 +77,20 @@ static void test_nonroot_denied(void) {
         printf("    [SKIP] running as root\n");
         return;
     }
-    ASSERT_INT_EQ(disk_mount_ro("/dev/nvme0n1p2", "/tmp/booto_never_created", "ext4"), BOOTO_ERR_PERMISSION_DENIED,
+    ASSERT_INT_EQ(disk_mount_ro("/dev/nvme0n1p2", "/tmp/bootle_never_created", "ext4"), BOOTLE_ERR_PERMISSION_DENIED,
                   "Non-root mount must be denied");
-    ASSERT_INT_EQ(disk_unmount("/tmp/booto_never_created"), BOOTO_ERR_PERMISSION_DENIED, "Non-root unmount must be denied");
-    ASSERT_INT_EQ(disk_luks_open_ro("/dev/nvme0n1p3", "booto_mock_luks", "pw"), BOOTO_ERR_PERMISSION_DENIED,
+    ASSERT_INT_EQ(disk_unmount("/tmp/bootle_never_created"), BOOTLE_ERR_PERMISSION_DENIED, "Non-root unmount must be denied");
+    ASSERT_INT_EQ(disk_luks_open_ro("/dev/nvme0n1p3", "bootle_mock_luks", "pw"), BOOTLE_ERR_PERMISSION_DENIED,
                   "Non-root LUKS open must be denied");
     char lvs[2][128];
-    ASSERT_INT_EQ(disk_lvm_activate_ro("/dev/mapper/booto_mock_luks", lvs, 2), -1, "Non-root LVM activation must be denied");
+    ASSERT_INT_EQ(disk_lvm_activate_ro("/dev/mapper/bootle_mock_luks", lvs, 2), -1, "Non-root LVM activation must be denied");
     TEST_PASS("test_nonroot_denied");
 }
 
 static void test_fs_magic_probing(void) {
     TEST_START("test_fs_magic_probing");
 
-    const char *tmp_img = "/tmp/test_booto_fs_probe.img";
+    const char *tmp_img = "/tmp/test_bootle_fs_probe.img";
     char fs_type[32];
     char label[64];
 
@@ -108,8 +108,8 @@ static void test_fs_magic_probing(void) {
         fwrite(ext4_sb, 1, sizeof(ext4_sb), fp); // Offset 1024..2047
         fclose(fp);
 
-        booto_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
-        ASSERT_INT_EQ(err, BOOTO_OK, "Ext4 probe return");
+        bootle_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
+        ASSERT_INT_EQ(err, BOOTLE_OK, "Ext4 probe return");
         ASSERT_STR_EQ(fs_type, "ext4", "Ext4 filesystem type");
         ASSERT_STR_EQ(label, "RootUbuntu", "Ext4 volume label");
     }
@@ -124,8 +124,8 @@ static void test_fs_magic_probing(void) {
         fwrite(img, 1, sizeof(img), fp);
         fclose(fp);
 
-        booto_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
-        ASSERT_INT_EQ(err, BOOTO_OK, "LVM probe return");
+        bootle_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
+        ASSERT_INT_EQ(err, BOOTLE_OK, "LVM probe return");
         ASSERT_STR_EQ(fs_type, "LVM2_member", "LVM physical volume type");
     }
 
@@ -141,8 +141,8 @@ static void test_fs_magic_probing(void) {
         fwrite(fat32, 1, sizeof(fat32), fp);
         fclose(fp);
 
-        booto_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
-        ASSERT_INT_EQ(err, BOOTO_OK, "FAT32 probe return");
+        bootle_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
+        ASSERT_INT_EQ(err, BOOTLE_OK, "FAT32 probe return");
         ASSERT_STR_EQ(fs_type, "vfat", "FAT32 filesystem type");
         ASSERT_STR_EQ(label, "BOOT_ESP", "FAT32 volume label");
     }
@@ -158,8 +158,8 @@ static void test_fs_magic_probing(void) {
         fwrite(ntfs, 1, sizeof(ntfs), fp);
         fclose(fp);
 
-        booto_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
-        ASSERT_INT_EQ(err, BOOTO_OK, "NTFS probe return");
+        bootle_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
+        ASSERT_INT_EQ(err, BOOTLE_OK, "NTFS probe return");
         ASSERT_STR_EQ(fs_type, "ntfs", "NTFS filesystem type");
     }
 
@@ -174,8 +174,8 @@ static void test_fs_magic_probing(void) {
         fwrite(bl, 1, sizeof(bl), fp);
         fclose(fp);
 
-        booto_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
-        ASSERT_INT_EQ(err, BOOTO_OK, "BitLocker probe return");
+        bootle_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
+        ASSERT_INT_EQ(err, BOOTLE_OK, "BitLocker probe return");
         ASSERT_STR_EQ(fs_type, "BitLocker", "BitLocker detected");
         ASSERT_STR_EQ(label, "Encrypted Volume (BitLocker)", "BitLocker label");
     }
@@ -190,8 +190,8 @@ static void test_fs_magic_probing(void) {
         fwrite(xfs, 1, sizeof(xfs), fp);
         fclose(fp);
 
-        booto_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
-        ASSERT_INT_EQ(err, BOOTO_OK, "XFS probe return");
+        bootle_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
+        ASSERT_INT_EQ(err, BOOTLE_OK, "XFS probe return");
         ASSERT_STR_EQ(fs_type, "xfs", "XFS filesystem type");
         ASSERT_STR_EQ(label, "XfsData", "XFS volume label");
     }
@@ -208,8 +208,8 @@ static void test_fs_magic_probing(void) {
         fwrite(btrfs, 1, sizeof(btrfs), fp);
         fclose(fp);
 
-        booto_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
-        ASSERT_INT_EQ(err, BOOTO_OK, "Btrfs probe return");
+        bootle_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
+        ASSERT_INT_EQ(err, BOOTLE_OK, "Btrfs probe return");
         ASSERT_STR_EQ(fs_type, "btrfs", "Btrfs filesystem type");
         ASSERT_STR_EQ(label, "BtrfsRaid", "Btrfs volume label");
     }
@@ -223,14 +223,14 @@ static void test_fs_magic_probing(void) {
         uint8_t iso[2048] = {0};
         iso[0] = 0x01; // Primary volume descriptor
         memcpy(&iso[1], "CD001", 5);
-        memcpy(&iso[40], "BOOTO_LIVE                      ", 32);
+        memcpy(&iso[40], "BOOTLE_LIVE                      ", 32);
         fwrite(iso, 1, sizeof(iso), fp);
         fclose(fp);
 
-        booto_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
-        ASSERT_INT_EQ(err, BOOTO_OK, "ISO9660 probe return");
+        bootle_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
+        ASSERT_INT_EQ(err, BOOTLE_OK, "ISO9660 probe return");
         ASSERT_STR_EQ(fs_type, "iso9660", "ISO9660 filesystem type");
-        ASSERT_STR_EQ(label, "BOOTO_LIVE", "ISO9660 volume label");
+        ASSERT_STR_EQ(label, "BOOTLE_LIVE", "ISO9660 volume label");
     }
 
     // 7. Test LUKS2 Header Probing
@@ -244,8 +244,8 @@ static void test_fs_magic_probing(void) {
         fwrite(luks2, 1, sizeof(luks2), fp);
         fclose(fp);
 
-        booto_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
-        ASSERT_INT_EQ(err, BOOTO_OK, "LUKS2 probe return");
+        bootle_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
+        ASSERT_INT_EQ(err, BOOTLE_OK, "LUKS2 probe return");
         ASSERT_STR_EQ(fs_type, "crypto_LUKS", "LUKS2 filesystem type");
         ASSERT_STR_EQ(label, "Encrypted Volume (LUKS2)", "LUKS2 volume label");
     }
@@ -258,8 +258,8 @@ static void test_fs_magic_probing(void) {
         fwrite(zero, 1, sizeof(zero), fp);
         fclose(fp);
 
-        booto_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
-        ASSERT_INT_EQ(err, BOOTO_OK, "Raw disk probe return");
+        bootle_error_t err = disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label));
+        ASSERT_INT_EQ(err, BOOTLE_OK, "Raw disk probe return");
         ASSERT_STR_EQ(fs_type, "unknown", "Unknown filesystem type");
     }
 
@@ -269,21 +269,21 @@ static void test_fs_magic_probing(void) {
 
 static void test_luks_invalid_mapper_name(void) {
     TEST_START("test_luks_invalid_mapper_name");
-    ASSERT_INT_EQ(disk_luks_open_ro("/dev/nvme0n1p3", "a b;rm", "pw"), BOOTO_ERR_INVALID_ARG, "Shell metachar name rejected");
-    ASSERT_INT_EQ(disk_luks_open_ro("/dev/nvme0n1p3", "", "pw"), BOOTO_ERR_INVALID_ARG, "Empty name rejected");
-    ASSERT_INT_EQ(disk_luks_close("a b;rm"), BOOTO_ERR_INVALID_ARG, "Close rejects bad name");
+    ASSERT_INT_EQ(disk_luks_open_ro("/dev/nvme0n1p3", "a b;rm", "pw"), BOOTLE_ERR_INVALID_ARG, "Shell metachar name rejected");
+    ASSERT_INT_EQ(disk_luks_open_ro("/dev/nvme0n1p3", "", "pw"), BOOTLE_ERR_INVALID_ARG, "Empty name rejected");
+    ASSERT_INT_EQ(disk_luks_close("a b;rm"), BOOTLE_ERR_INVALID_ARG, "Close rejects bad name");
     TEST_PASS("test_luks_invalid_mapper_name");
 }
 
 static void test_exec_argv_stdin_verbatim(void) {
     TEST_START("test_exec_argv_stdin_verbatim");
-    char dir[] = "/tmp/booto_exec_XXXXXX";
+    char dir[] = "/tmp/bootle_exec_XXXXXX";
     ASSERT_TRUE(mkdtemp(dir) != NULL, "mkdtemp");
 
     char payload[128];
-    snprintf(payload, sizeof(payload), "x'; touch /tmp/booto_pwned_%ld; '\"$(id)", (long)getpid());
+    snprintf(payload, sizeof(payload), "x'; touch /tmp/bootle_pwned_%ld; '\"$(id)", (long)getpid());
     char pwned[64];
-    snprintf(pwned, sizeof(pwned), "/tmp/booto_pwned_%ld", (long)getpid());
+    snprintf(pwned, sizeof(pwned), "/tmp/bootle_pwned_%ld", (long)getpid());
     char file[64];
     snprintf(file, sizeof(file), "%s/payload", dir);
 
@@ -293,8 +293,8 @@ static void test_exec_argv_stdin_verbatim(void) {
 
     const char *const argv[] = {"cmp", "-s", "-", file, NULL};
     int status = -1;
-    booto_error_t same = disk_exec_argv(argv, payload, strlen(payload), &status);
-    booto_error_t diff = disk_exec_argv(argv, "different", 9, NULL);
+    bootle_error_t same = disk_exec_argv(argv, payload, strlen(payload), &status);
+    bootle_error_t diff = disk_exec_argv(argv, "different", 9, NULL);
     bool pwned_exists = access(pwned, F_OK) == 0;
 
     remove(file);
@@ -302,9 +302,9 @@ static void test_exec_argv_stdin_verbatim(void) {
     remove(pwned);
 
     ASSERT_TRUE(wrote, "Payload file written");
-    ASSERT_INT_EQ(same, BOOTO_OK, "Identical stdin bytes must match");
+    ASSERT_INT_EQ(same, BOOTLE_OK, "Identical stdin bytes must match");
     ASSERT_INT_EQ(status, 0, "Exit status 0 reported");
-    ASSERT_TRUE(diff != BOOTO_OK, "Different stdin bytes must not match");
+    ASSERT_TRUE(diff != BOOTLE_OK, "Different stdin bytes must not match");
     ASSERT_TRUE(!pwned_exists, "Shell metacharacters must never be interpreted");
     TEST_PASS("test_exec_argv_stdin_verbatim");
 }
@@ -313,7 +313,7 @@ static char g_big[1 << 20]; /* larger than a pipe buffer, so writing to an exite
 
 static void *slow_reader(void *arg) {
     const char *const argv[] = {"sleep", "0.3", NULL};
-    *(booto_error_t *)arg = disk_exec_argv(argv, g_big, sizeof(g_big), NULL);
+    *(bootle_error_t *)arg = disk_exec_argv(argv, g_big, sizeof(g_big), NULL);
     return NULL;
 }
 
@@ -327,7 +327,7 @@ static void test_exec_sigpipe_thread_local(void) {
     sigaction(SIGPIPE, &dfl, &orig);
 
     /* While another thread is blocked feeding a child, a fork here must still inherit SIG_DFL. */
-    booto_error_t slow = BOOTO_ERR_GENERIC;
+    bootle_error_t slow = BOOTLE_ERR_GENERIC;
     pthread_t t;
     bool ignored = false;
     ASSERT_TRUE(pthread_create(&t, NULL, slow_reader, &slow) == 0, "start writer thread");
@@ -339,18 +339,18 @@ static void test_exec_sigpipe_thread_local(void) {
     }
     pthread_join(t, NULL);
     ASSERT_TRUE(!ignored, "SIGPIPE never ignored process-wide while a write is in flight");
-    ASSERT_INT_EQ(slow, BOOTO_OK, "Writer thread survives EPIPE");
+    ASSERT_INT_EQ(slow, BOOTLE_OK, "Writer thread survives EPIPE");
 
     const char *const argv[] = {"true", NULL};
     sigset_t before, after, pending;
     pthread_sigmask(SIG_SETMASK, NULL, &before);
-    booto_error_t err = disk_exec_argv(argv, g_big, sizeof(g_big), NULL);
+    bootle_error_t err = disk_exec_argv(argv, g_big, sizeof(g_big), NULL);
     pthread_sigmask(SIG_SETMASK, NULL, &after);
     sigpending(&pending);
     struct sigaction sa;
     sigaction(SIGPIPE, NULL, &sa);
 
-    ASSERT_INT_EQ(err, BOOTO_OK, "Child exiting before reading stdin is not fatal to us");
+    ASSERT_INT_EQ(err, BOOTLE_OK, "Child exiting before reading stdin is not fatal to us");
     ASSERT_TRUE(sa.sa_handler == SIG_DFL, "Process-wide SIGPIPE disposition never changes");
     ASSERT_TRUE(sigismember(&after, SIGPIPE) == sigismember(&before, SIGPIPE), "Thread mask restored");
     ASSERT_TRUE(!sigismember(&pending, SIGPIPE), "Raised SIGPIPE consumed, not left pending");
@@ -360,16 +360,16 @@ static void test_exec_sigpipe_thread_local(void) {
 
 static void test_exec_argv_not_found(void) {
     TEST_START("test_exec_argv_not_found");
-    const char *const argv[] = {"booto_definitely_missing_binary_xyz", NULL};
+    const char *const argv[] = {"bootle_definitely_missing_binary_xyz", NULL};
     int status = 0;
-    ASSERT_INT_EQ(disk_exec_argv(argv, NULL, 0, &status), BOOTO_ERR_NOT_FOUND, "Missing binary -> NOT_FOUND");
+    ASSERT_INT_EQ(disk_exec_argv(argv, NULL, 0, &status), BOOTLE_ERR_NOT_FOUND, "Missing binary -> NOT_FOUND");
     ASSERT_INT_EQ(status, 127, "Exit status 127");
     TEST_PASS("test_exec_argv_not_found");
 }
 
 static void test_ensure_private_dir(void) {
     TEST_START("test_ensure_private_dir");
-    char parent[] = "/tmp/booto_privdir_XXXXXX";
+    char parent[] = "/tmp/bootle_privdir_XXXXXX";
     ASSERT_TRUE(mkdtemp(parent) != NULL, "mkdtemp");
 
     char created[96], link[96], open_dir[96];
@@ -377,30 +377,30 @@ static void test_ensure_private_dir(void) {
     snprintf(link, sizeof(link), "%s/link", parent);
     snprintf(open_dir, sizeof(open_dir), "%s/open", parent);
 
-    booto_error_t c_err = disk_ensure_private_dir(created);
+    bootle_error_t c_err = disk_ensure_private_dir(created);
     struct stat st;
     bool is_0700 = lstat(created, &st) == 0 && S_ISDIR(st.st_mode) && (st.st_mode & 07777) == 0700;
-    booto_error_t again = disk_ensure_private_dir(created);
-    bool is_0755 = disk_ensure_report_dir(created) == BOOTO_OK && lstat(created, &st) == 0 && (st.st_mode & 07777) == 0755;
+    bootle_error_t again = disk_ensure_private_dir(created);
+    bool is_0755 = disk_ensure_report_dir(created) == BOOTLE_OK && lstat(created, &st) == 0 && (st.st_mode & 07777) == 0755;
 
     bool link_ok = symlink(created, link) == 0;
-    booto_error_t l_err = disk_ensure_private_dir(link);
+    bootle_error_t l_err = disk_ensure_private_dir(link);
 
     bool open_ok = mkdir(open_dir, 0700) == 0 && chmod(open_dir, 0777) == 0;
-    booto_error_t o_err = disk_ensure_private_dir(open_dir);
+    bootle_error_t o_err = disk_ensure_private_dir(open_dir);
 
     remove(link);
     rmdir(created);
     rmdir(open_dir);
     rmdir(parent);
 
-    ASSERT_INT_EQ(c_err, BOOTO_OK, "Creates missing dir");
+    ASSERT_INT_EQ(c_err, BOOTLE_OK, "Creates missing dir");
     ASSERT_TRUE(is_0700, "Created dir has mode 0700");
     ASSERT_TRUE(is_0755, "Report dir is made readable (0755)");
-    ASSERT_INT_EQ(again, BOOTO_OK, "Existing private dir accepted");
+    ASSERT_INT_EQ(again, BOOTLE_OK, "Existing private dir accepted");
     ASSERT_TRUE(link_ok && open_ok, "Fixture setup");
-    ASSERT_INT_EQ(l_err, BOOTO_ERR_PERMISSION_DENIED, "Symlink rejected");
-    ASSERT_INT_EQ(o_err, BOOTO_ERR_PERMISSION_DENIED, "0777 dir rejected");
+    ASSERT_INT_EQ(l_err, BOOTLE_ERR_PERMISSION_DENIED, "Symlink rejected");
+    ASSERT_INT_EQ(o_err, BOOTLE_ERR_PERMISSION_DENIED, "0777 dir rejected");
     TEST_PASS("test_ensure_private_dir");
 }
 
@@ -408,7 +408,7 @@ static void test_ensure_private_dir(void) {
 // (never reach the live system), and a planted FIFO is refused.
 static void test_resolve_in_root(void) {
     TEST_START("test_resolve_in_root");
-    char root[] = "/tmp/booto_resolve_XXXXXX";
+    char root[] = "/tmp/bootle_resolve_XXXXXX";
     ASSERT_TRUE(mkdtemp(root) != NULL, "mkdtemp");
     char p[160], q[160], out[4096];
     snprintf(p, sizeof(p), "%s/boot", root);
@@ -425,13 +425,13 @@ static void test_resolve_in_root(void) {
     snprintf(q, sizeof(q), "%s/fifo", root);
     fixtures = fixtures && mkfifo(q, 0644) == 0;
 
-    booto_error_t rel_err = disk_resolve_in_root(root, "/initrd.img", S_IFREG, out, sizeof(out));
-    bool rel_ok = rel_err == BOOTO_OK && strcmp(out, p) == 0;
-    booto_error_t abs_err = disk_resolve_in_root(root, "/abs", S_IFREG, out, sizeof(out));
-    bool abs_ok = abs_err == BOOTO_OK && strcmp(out, p) == 0;
-    booto_error_t up_err = disk_resolve_in_root(root, "/up", 0, out, sizeof(out));
-    booto_error_t fifo_err = disk_resolve_in_root(root, "/fifo", S_IFREG, out, sizeof(out));
-    booto_error_t dir_err = disk_resolve_in_root(root, "/boot", S_IFREG, out, sizeof(out));
+    bootle_error_t rel_err = disk_resolve_in_root(root, "/initrd.img", S_IFREG, out, sizeof(out));
+    bool rel_ok = rel_err == BOOTLE_OK && strcmp(out, p) == 0;
+    bootle_error_t abs_err = disk_resolve_in_root(root, "/abs", S_IFREG, out, sizeof(out));
+    bool abs_ok = abs_err == BOOTLE_OK && strcmp(out, p) == 0;
+    bootle_error_t up_err = disk_resolve_in_root(root, "/up", 0, out, sizeof(out));
+    bootle_error_t fifo_err = disk_resolve_in_root(root, "/fifo", S_IFREG, out, sizeof(out));
+    bootle_error_t dir_err = disk_resolve_in_root(root, "/boot", S_IFREG, out, sizeof(out));
 
     char cmd[96];
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", root);
@@ -440,23 +440,23 @@ static void test_resolve_in_root(void) {
     ASSERT_TRUE(fixtures, "Fixture setup");
     ASSERT_TRUE(rel_ok, "Relative symlink resolves to the target's file");
     ASSERT_TRUE(abs_ok, "Absolute symlink resolves inside the target root");
-    ASSERT_INT_EQ(up_err, BOOTO_ERR_NOT_FOUND, ".. cannot climb out to the live system's /etc/hostname");
-    ASSERT_INT_EQ(fifo_err, BOOTO_ERR_CORRUPT_DATA, "FIFO refused");
-    ASSERT_INT_EQ(dir_err, BOOTO_ERR_CORRUPT_DATA, "Wrong type refused");
+    ASSERT_INT_EQ(up_err, BOOTLE_ERR_NOT_FOUND, ".. cannot climb out to the live system's /etc/hostname");
+    ASSERT_INT_EQ(fifo_err, BOOTLE_ERR_CORRUPT_DATA, "FIFO refused");
+    ASSERT_INT_EQ(dir_err, BOOTLE_ERR_CORRUPT_DATA, "Wrong type refused");
     ASSERT_TRUE(out[0] == '\0', "Output cleared on error");
     TEST_PASS("test_resolve_in_root");
 }
 
 static void test_set_block_ro_refuses_non_block(void) {
     TEST_START("test_set_block_ro_refuses_non_block");
-    ASSERT_INT_EQ(disk_set_block_ro(NULL), BOOTO_ERR_INVALID_ARG, "NULL rejected");
-    ASSERT_INT_EQ(disk_set_block_ro("/nonexistent/booto-pv"), BOOTO_ERR_IO, "Missing device fails");
-    char tmp[] = "/tmp/booto_blkro_XXXXXX";
+    ASSERT_INT_EQ(disk_set_block_ro(NULL), BOOTLE_ERR_INVALID_ARG, "NULL rejected");
+    ASSERT_INT_EQ(disk_set_block_ro("/nonexistent/bootle-pv"), BOOTLE_ERR_IO, "Missing device fails");
+    char tmp[] = "/tmp/bootle_blkro_XXXXXX";
     int fd = mkstemp(tmp);
     ASSERT_TRUE(fd >= 0, "Temp file created");
     close(fd);
     /* BLKROSET on a regular file fails (ENOTTY), so a PV that is not a block device is never trusted. */
-    ASSERT_INT_EQ(disk_set_block_ro(tmp), BOOTO_ERR_IO, "Regular file is not lockable");
+    ASSERT_INT_EQ(disk_set_block_ro(tmp), BOOTLE_ERR_IO, "Regular file is not lockable");
     unlink(tmp);
     TEST_PASS("test_set_block_ro_refuses_non_block");
 }
@@ -494,7 +494,7 @@ static void test_mdadm_helpers(void) {
     ASSERT_TRUE(disk_is_md_device("/dev/md127"), "md127");
     ASSERT_TRUE(disk_is_md_device("/dev/md0p2"), "md partition");
     ASSERT_TRUE(!disk_is_md_device("/dev/md"), "No number");
-    ASSERT_TRUE(!disk_is_md_device("/dev/md/booto_x"), "Symlink name is not a node");
+    ASSERT_TRUE(!disk_is_md_device("/dev/md/bootle_x"), "Symlink name is not a node");
     ASSERT_TRUE(!disk_is_md_device("/dev/mapper/md0"), "LVM/LUKS mapper is not md");
     ASSERT_TRUE(!disk_is_md_device("/dev/md0p"), "Dangling partition suffix");
     ASSERT_TRUE(!disk_is_md_device("/dev/md0/../sda"), "Trailing path refused");
@@ -502,31 +502,31 @@ static void test_mdadm_helpers(void) {
 
     char uuid[MDADM_UUID_LEN + 1];
     ASSERT_INT_EQ(disk_mdadm_parse_uuid("MD_LEVEL=raid1\nMD_UUID=a1b2c3d4:e5f60718:293a4b5c:6d7e8f90\nMD_DEVICES=2\n", uuid, sizeof(uuid)),
-                  BOOTO_OK, "UUID parsed");
+                  BOOTLE_OK, "UUID parsed");
     ASSERT_STR_EQ(uuid, "a1b2c3d4:e5f60718:293a4b5c:6d7e8f90", "UUID value");
-    ASSERT_INT_EQ(disk_mdadm_parse_uuid("MD_UUID=a1b2c3d4:e5f60718:293a4b5c:6d7e8f90", uuid, sizeof(uuid)), BOOTO_OK, "No trailing newline");
+    ASSERT_INT_EQ(disk_mdadm_parse_uuid("MD_UUID=a1b2c3d4:e5f60718:293a4b5c:6d7e8f90", uuid, sizeof(uuid)), BOOTLE_OK, "No trailing newline");
     ASSERT_INT_EQ(disk_mdadm_parse_uuid("X_MD_UUID=a1b2c3d4:e5f60718:293a4b5c:6d7e8f90\n", uuid, sizeof(uuid)),
-                  BOOTO_ERR_CORRUPT_DATA, "Key must start a line");
+                  BOOTLE_ERR_CORRUPT_DATA, "Key must start a line");
     ASSERT_INT_EQ(disk_mdadm_parse_uuid("MD_UUID=A1B2C3D4:e5f60718:293a4b5c:6d7e8f90\n", uuid, sizeof(uuid)),
-                  BOOTO_ERR_CORRUPT_DATA, "Uppercase refused");
+                  BOOTLE_ERR_CORRUPT_DATA, "Uppercase refused");
     ASSERT_INT_EQ(disk_mdadm_parse_uuid("MD_UUID=a1b2c3d4:e5f60718:293a4b5c:6d7e8f9;rm\n", uuid, sizeof(uuid)),
-                  BOOTO_ERR_CORRUPT_DATA, "Shell/argv junk refused");
+                  BOOTLE_ERR_CORRUPT_DATA, "Shell/argv junk refused");
     ASSERT_INT_EQ(disk_mdadm_parse_uuid("MD_UUID=a1b2c3d4:e5f60718:293a4b5c:6d7e8f90extra\n", uuid, sizeof(uuid)),
-                  BOOTO_ERR_CORRUPT_DATA, "Overlong refused");
-    ASSERT_INT_EQ(disk_mdadm_parse_uuid("MD_UUID=a1b2\n", uuid, sizeof(uuid)), BOOTO_ERR_CORRUPT_DATA, "Short refused");
-    ASSERT_INT_EQ(disk_mdadm_parse_uuid("", uuid, sizeof(uuid)), BOOTO_ERR_CORRUPT_DATA, "Empty refused");
-    ASSERT_INT_EQ(disk_mdadm_parse_uuid("MD_UUID=a1b2c3d4:e5f60718:293a4b5c:6d7e8f90\n", uuid, 10), BOOTO_ERR_INVALID_ARG, "Small buffer");
-    ASSERT_INT_EQ(disk_mdadm_parse_uuid(NULL, uuid, sizeof(uuid)), BOOTO_ERR_INVALID_ARG, "NULL");
+                  BOOTLE_ERR_CORRUPT_DATA, "Overlong refused");
+    ASSERT_INT_EQ(disk_mdadm_parse_uuid("MD_UUID=a1b2\n", uuid, sizeof(uuid)), BOOTLE_ERR_CORRUPT_DATA, "Short refused");
+    ASSERT_INT_EQ(disk_mdadm_parse_uuid("", uuid, sizeof(uuid)), BOOTLE_ERR_CORRUPT_DATA, "Empty refused");
+    ASSERT_INT_EQ(disk_mdadm_parse_uuid("MD_UUID=a1b2c3d4:e5f60718:293a4b5c:6d7e8f90\n", uuid, 10), BOOTLE_ERR_INVALID_ARG, "Small buffer");
+    ASSERT_INT_EQ(disk_mdadm_parse_uuid(NULL, uuid, sizeof(uuid)), BOOTLE_ERR_INVALID_ARG, "NULL");
 
     char md[128];
     if (geteuid() != 0) {
-        ASSERT_INT_EQ(disk_mdadm_assemble_ro("/dev/sda1", md, sizeof(md)), BOOTO_ERR_PERMISSION_DENIED, "Non-root assembly denied");
+        ASSERT_INT_EQ(disk_mdadm_assemble_ro("/dev/sda1", md, sizeof(md)), BOOTLE_ERR_PERMISSION_DENIED, "Non-root assembly denied");
     }
-    ASSERT_INT_EQ(disk_mdadm_assemble_ro(NULL, md, sizeof(md)), BOOTO_ERR_INVALID_ARG, "NULL member");
-    ASSERT_INT_EQ(disk_mdadm_assemble_ro("/dev/sda1", md, 8), BOOTO_ERR_INVALID_ARG, "Small output buffer");
+    ASSERT_INT_EQ(disk_mdadm_assemble_ro(NULL, md, sizeof(md)), BOOTLE_ERR_INVALID_ARG, "NULL member");
+    ASSERT_INT_EQ(disk_mdadm_assemble_ro("/dev/sda1", md, 8), BOOTLE_ERR_INVALID_ARG, "Small output buffer");
 
     /* md v1.2 superblock (magic at 4 KiB, set_name at +32) and v1.1 (offset 0) are recognised as RAID members. */
-    char tmp[] = "/tmp/booto_md_XXXXXX";
+    char tmp[] = "/tmp/bootle_md_XXXXXX";
     int fd = mkstemp(tmp);
     ASSERT_TRUE(fd >= 0, "Temp image created");
     uint8_t img[8192] = {0};
@@ -535,7 +535,7 @@ static void test_mdadm_helpers(void) {
     ASSERT_TRUE(write(fd, img, sizeof(img)) == (ssize_t)sizeof(img), "v1.2 image written");
     close(fd);
     char fs_type[32] = "", label[64] = "";
-    ASSERT_INT_EQ(disk_probe_fs_magic(tmp, fs_type, sizeof(fs_type), label, sizeof(label)), BOOTO_OK, "v1.2 probe return");
+    ASSERT_INT_EQ(disk_probe_fs_magic(tmp, fs_type, sizeof(fs_type), label, sizeof(label)), BOOTLE_OK, "v1.2 probe return");
     ASSERT_STR_EQ(fs_type, "linux_raid_member", "v1.2 member type");
     ASSERT_STR_EQ(label, "host:data0", "Array name as label");
     fd = open(tmp, O_WRONLY | O_TRUNC);
@@ -544,13 +544,13 @@ static void test_mdadm_helpers(void) {
     ASSERT_TRUE(write(fd, img, sizeof(img)) == (ssize_t)sizeof(img), "v1.1 image written");
     close(fd);
     fs_type[0] = '\0';
-    ASSERT_INT_EQ(disk_probe_fs_magic(tmp, fs_type, sizeof(fs_type), NULL, 0), BOOTO_OK, "v1.1 probe return");
+    ASSERT_INT_EQ(disk_probe_fs_magic(tmp, fs_type, sizeof(fs_type), NULL, 0), BOOTLE_OK, "v1.1 probe return");
     ASSERT_STR_EQ(fs_type, "linux_raid_member", "v1.1 member type");
     fd = open(tmp, O_WRONLY | O_TRUNC);
     memset(img, 0, sizeof(img));
     ASSERT_TRUE(write(fd, img, sizeof(img)) == (ssize_t)sizeof(img), "Blank image written");
     close(fd);
-    ASSERT_INT_EQ(disk_probe_fs_magic(tmp, fs_type, sizeof(fs_type), NULL, 0), BOOTO_OK, "Blank probe return");
+    ASSERT_INT_EQ(disk_probe_fs_magic(tmp, fs_type, sizeof(fs_type), NULL, 0), BOOTLE_OK, "Blank probe return");
     ASSERT_TRUE(strcmp(fs_type, "linux_raid_member") != 0, "Blank disk is not a RAID member");
     unlink(tmp);
     TEST_PASS("test_mdadm_helpers");

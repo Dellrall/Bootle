@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Bootle
+Description=Bootle logo with a loading bar
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/bootle
+ScriptFile=/usr/share/plymouth/themes/bootle/bootle.script

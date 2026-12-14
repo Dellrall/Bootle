@@ -3,8 +3,8 @@
  * @brief Synthetic images for the inspector's metadata parser: a PE32+ with an import table, and ELF32/ELF64
  *        with PT_DYNAMIC (DT_NEEDED) and a .dynsym holding one undefined and one defined symbol.
  */
-#ifndef BOOTO_INSPECT_FIXTURE_H
-#define BOOTO_INSPECT_FIXTURE_H
+#ifndef BOOTLE_INSPECT_FIXTURE_H
+#define BOOTLE_INSPECT_FIXTURE_H
 
 #include <stdbool.h>
 #include <stdint.h>

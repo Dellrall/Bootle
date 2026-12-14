@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate Booto's UEFI dbx rules from Microsoft's published dbx list.
+"""Generate Bootle's UEFI dbx rules from Microsoft's published dbx list.
 
 Input:  rules/sources/dbx_info_msft_latest.json, a copy of
         https://github.com/microsoft/secureboot_objects/blob/main/PreSignedObjects/DBX/dbx_info_msft_latest.json
@@ -61,7 +61,7 @@ def main(argv):
     with open(argv[1], encoding="utf-8") as f:
         rules = list(entries(json.load(f)))
     with open(argv[2], "w", encoding="ascii", newline="\n") as f:
-        json.dump({"version": int(os.environ["BOOTO_RULES_VERSION"]), "revocations": rules}, f, indent=2)
+        json.dump({"version": int(os.environ["BOOTLE_RULES_VERSION"]), "revocations": rules}, f, indent=2)
         f.write("\n")
     if len(argv) == 4:
         with open(argv[3], "w", encoding="ascii", newline="\n") as f:

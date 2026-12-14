@@ -1,10 +1,10 @@
 /**
  * @file health_map.h
  * @brief Read-only disk surface map (--disk-map) and non-destructive userspace RAM test (--ram-map),
- *        each printed as one JSON object for booto-gui's block health grid.
+ *        each printed as one JSON object for bootle-gui's block health grid.
  */
-#ifndef BOOTO_HEALTH_MAP_H
-#define BOOTO_HEALTH_MAP_H
+#ifndef BOOTLE_HEALTH_MAP_H
+#define BOOTLE_HEALTH_MAP_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -84,4 +84,4 @@ int health_map_ram_scan(uint64_t mib, unsigned ncells, const char *meminfo, cons
                         health_ram_map_t *m);
 void health_map_ram_write_json(const health_ram_map_t *m, FILE *fp);
 
-#endif /* BOOTO_HEALTH_MAP_H */
+#endif /* BOOTLE_HEALTH_MAP_H */

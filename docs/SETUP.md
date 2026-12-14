@@ -1,6 +1,6 @@
-# Booto setup guide
+# Bootle setup guide
 
-How to put Booto on a USB stick, boot a suspect machine from it, scan the machine's disk and keep the reports.
+How to put Bootle on a USB stick, boot a suspect machine from it, scan the machine's disk and keep the reports.
 
 ## 1. Specification
 
@@ -20,7 +20,7 @@ How to put Booto on a USB stick, boot a suspect machine from it, scan the machin
 | Item | Requirement |
 | :--- | :--- |
 | Size | 4 GB minimum: 3 GiB for the live system plus at least 64 MiB for reports. |
-| Layout made by `setup_usb.sh` | Partition 1 `BOOTO_LIVE`: FAT32, 3 GiB, live system. Partition 2 `BOOTO_DATA`: ext4 for reports and rules, LUKS2-encrypted unless you choose no passphrase. |
+| Layout made by `setup_usb.sh` | Partition 1 `BOOTLE_LIVE`: FAT32, 3 GiB, live system. Partition 2 `BOOTLE_DATA`: ext4 for reports and rules, LUKS2-encrypted unless you choose no passphrase. |
 | Report space | About 2 KiB per scan (JSON + Markdown reports plus their checksum files), so 64 MiB holds about 30,000 scans. Choose the size with `--data-size`; the default is the rest of the stick. |
 
 ### Computer used to prepare the stick
@@ -58,22 +58,22 @@ sudo apt-get install -y qemu-system-x86 ovmf
 
 Option A, download the release (recommended):
 
-1. Download `booto-<version>-amd64.iso` and `booto-<version>-amd64.iso.sha256` from <https://github.com/Dellrall/Booto/releases> (e.g. `booto-v1.9.4-beta-amd64.iso`; beta releases are marked pre-release, so `latest` may not show them).
-2. Check the download: `sha256sum -c booto-<version>-amd64.iso.sha256`. It must print `OK`.
-3. Optional, proves GitHub's CI built it from this repository (releases from v1.7.0 on): `gh attestation verify booto-<version>-amd64.iso --repo Dellrall/Booto`. It must print `Verification succeeded`.
+1. Download `bootle-<version>-amd64.iso` and `bootle-<version>-amd64.iso.sha256` from <https://github.com/Dellrall/Bootle/releases> (e.g. `bootle-v1.9.4-beta-amd64.iso`; beta releases are marked pre-release, so `latest` may not show them).
+2. Check the download: `sha256sum -c bootle-<version>-amd64.iso.sha256`. It must print `OK`.
+3. Optional, proves GitHub's CI built it from this repository (releases from v1.7.0 on): `gh attestation verify bootle-<version>-amd64.iso --repo Dellrall/Bootle`. It must print `Verification succeeded`.
 
 Option B, build it yourself (about 10 minutes):
 
 ```bash
-git clone https://github.com/Dellrall/Booto.git && cd Booto
-sudo make iso          # writes dist/booto-live-amd64.iso
+git clone https://github.com/Dellrall/Bootle.git && cd Bootle
+sudo make iso          # writes dist/bootle-live-amd64.iso
 ```
 
 Optional check in a VM: `./scripts/run_qemu_vm.sh`.
 
 ### Step 2: Write the USB stick
 
-Alternative on Windows or Linux without these scripts: [booto-writer](https://github.com/Dellrall/booto-writer) downloads, verifies and writes the ISO with the same layout.
+Alternative on Windows or Linux without these scripts: [bootle-writer](https://github.com/Dellrall/bootle-writer) downloads, verifies and writes the ISO with the same layout.
 
 Alternative with any raw writer (`dd`, caligula, balenaEtcher, Rufus in **DD mode**): write the ISO, boot it, and press `F4` to add the report partition in the free space ([Step 4](#create-unlock-change-or-remove-report-storage)). Needs an ISO from 1.9.4-beta on. Rufus's default ISO mode does not work: it fills the stick with one FAT partition and leaves no free space.
 
@@ -83,7 +83,7 @@ Alternative with any raw writer (`dd`, caligula, balenaEtcher, Rufus in **DD mod
    ```
 2. Run the installer. **This erases the whole stick.** Replace `/dev/sdX` with your stick:
    ```bash
-   sudo ./scripts/setup_usb.sh --data-size=512M /dev/sdX path/to/booto-<version>-amd64.iso
+   sudo ./scripts/setup_usb.sh --data-size=512M /dev/sdX path/to/bootle-<version>-amd64.iso
    ```
    - `--data-size=SIZE` sets the report partition, e.g. `256M` or `2G` (minimum `64M`). Leave it out to use the rest of the stick.
    - `--encrypt` or `--no-encrypt` decides whether the report partition gets a passphrase. Leave both out to be asked.
@@ -91,7 +91,7 @@ Alternative with any raw writer (`dd`, caligula, balenaEtcher, Rufus in **DD mod
 3. When asked, type the device path again (e.g. `/dev/sdX`) to confirm.
 4. Choose whether to protect the reports with a passphrase:
    - **Yes (default):** anyone who finds the stick cannot read the reports. Write the passphrase down: reports cannot be recovered without it.
-   - **No:** Booto mounts the report partition at start without asking, and anyone with the stick can read the reports.
+   - **No:** Bootle mounts the report partition at start without asking, and anyone with the stick can read the reports.
 
 ### Optional: capture memory before shutting down
 
@@ -104,15 +104,15 @@ Shutting down erases RAM, and with it any rootkit that lives only in memory. If 
    sha256sum /media/<you>/<stick>/memory.lime > /media/<you>/<stick>/memory.lime.sha256
    ```
 3. Analyse the capture later on your own computer with [Volatility 3](https://github.com/volatilityfoundation/volatility3), for example `vol -r json -f memory.lime linux.malware.hidden_modules > hidden.json`. Volatility needs a symbol table for the suspect's exact kernel.
-4. Optional: copy `hidden.json` to the Booto stick and pass it to the disk scan with `booto -c --volatility hidden.json`. Booto prints each flagged row and sets the exit status to THREATS if there is one; it reads one JSON file per run.
+4. Optional: copy `hidden.json` to the Bootle stick and pass it to the disk scan with `bootle -c --volatility hidden.json`. Bootle prints each flagged row and sets the exit status to THREATS if there is one; it reads one JSON file per run.
 
-Running any program on a compromised machine lets the rootkit see it, so treat the capture as a lead, not proof. Booto does not read the memory capture itself, only Volatility's JSON output.
+Running any program on a compromised machine lets the rootkit see it, so treat the capture as a lead, not proof. Bootle does not read the memory capture itself, only Volatility's JSON output.
 
 ### Optional: get the decryption keys before you start
 
 Do this while the suspect machine still runs, if you can. An encrypted disk scanned without its key gives the verdict `INCOMPLETE`.
 
-**BitLocker (Windows).** Your Windows login password or PIN does not unlock the disk: on most PCs the TPM chip holds the key, and Booto cannot use the TPM. You need the 48-digit **recovery key** (eight groups of six digits). Find it in one of these places:
+**BitLocker (Windows).** Your Windows login password or PIN does not unlock the disk: on most PCs the TPM chip holds the key, and Bootle cannot use the TPM. You need the 48-digit **recovery key** (eight groups of six digits). Find it in one of these places:
 
 - On the running Windows, in an administrator Command Prompt: `manage-bde -protectors -get C:`. The key is under **Numerical Password**. Run it for every encrypted drive letter (`manage-bde -status` lists them).
 - In Windows: Control Panel > BitLocker Drive Encryption > **Back up your recovery key**. On Windows 11 Home, *Device encryption* keys are always stored in the Microsoft account.
@@ -120,9 +120,9 @@ Do this while the suspect machine still runs, if you can. An encrypted disk scan
 - For a work or school PC: <https://aka.ms/aadrecoverykey>, or ask your IT department.
 - On paper or a USB stick saved when BitLocker was turned on: a file named `BitLocker Recovery Key <ID>.TXT`.
 
-When there are several keys, pick the one whose **Key ID** matches the drive. In Booto's root shell (F10), `cryptsetup bitlkDump /dev/<partition>` prints the drive's recovery key ID; compare its first 8 characters.
+When there are several keys, pick the one whose **Key ID** matches the drive. In Bootle's root shell (F10), `cryptsetup bitlkDump /dev/<partition>` prints the drive's recovery key ID; compare its first 8 characters.
 
-Get the key first: changing firmware settings to boot Booto (Secure Boot off, a new boot order) can make Windows ask for this recovery key the next time it starts.
+Get the key first: changing firmware settings to boot Bootle (Secure Boot off, a new boot order) can make Windows ask for this recovery key the next time it starts.
 
 **LUKS (Linux, such as Fedora or Ubuntu with disk encryption).** Use the passphrase you type at boot. There is no separate recovery key unless you added one (`systemd-cryptenroll --recovery-key`). If the disk unlocks only with the TPM or a FIDO key, add a passphrase while the system runs: `sudo cryptsetup luksAddKey /dev/<partition>`.
 
@@ -131,16 +131,16 @@ Get the key first: changing firmware settings to boot Booto (Secure Boot off, a 
 1. Shut the machine down completely (not sleep or hibernate).
 2. Plug in the stick, open the boot menu (often `F12`, `F8`, `Esc` or `Option` on Macs) and choose the USB stick. If the firmware refuses it (owner-enrolled keys only), turn Secure Boot off for this boot.
 3. Choose a boot mode in the menu:
-   - **Booto - Graphical Desktop** (the default): an XFCE desktop opens with `booto-gui`. The top panel starts the Booto TUI in a terminal, opens the reports folder or a terminal. If the graphics card has no working driver, the console TUI starts instead.
-   - **Booto - Console TUI Only**: the Booto TUI on the first console, without X. Use it on machines with little RAM or broken graphics. `F10` then `G` switches to the desktop later.
+   - **Bootle - Graphical Desktop** (the default): an XFCE desktop opens with `bootle-gui`. The top panel starts the Bootle TUI in a terminal, opens the reports folder or a terminal. If the graphics card has no working driver, the console TUI starts instead.
+   - **Bootle - Console TUI Only**: the Bootle TUI on the first console, without X. Use it on machines with little RAM or broken graphics. `F10` then `G` switches to the desktop later.
 
-   The desktop never mounts a drive: it ships no automounter and shows no drive icons. Booto mounts the target read-only when you scan it, as in the TUI.
+   The desktop never mounts a drive: it ships no automounter and shows no drive icons. Bootle mounts the target read-only when you scan it, as in the TUI.
 
 ### Step 4: Unlock the report partition
 
-At boot a write blocker sets every disk except the Booto USB read-only (`blockdev --setro`) as soon as it appears.
+At boot a write blocker sets every disk except the Bootle USB read-only (`blockdev --setro`) as soon as it appears.
 
-Booto finds the `BOOTO_DATA` partition on the USB stick it booted from (never one on the suspect disk):
+Bootle finds the `BOOTLE_DATA` partition on the USB stick it booted from (never one on the suspect disk):
 
 - **With a passphrase:** a box asks for it when the TUI starts. Type it and press `Enter`. Press `Esc` to skip; reports then go to RAM and are lost at power-off. Press `F4` to unlock later.
 - **Without a passphrase:** it is mounted at start; nothing to do.
@@ -148,13 +148,13 @@ Booto finds the `BOOTO_DATA` partition on the USB stick it booted from (never on
 
 #### Create, unlock, change or remove report storage
 
-1. **Create:** press `F4` (or run `booto-storage create` in the root shell, `F10` then `S`). It shows the free space on the stick and asks:
+1. **Create:** press `F4` (or run `bootle-storage create` in the root shell, `F10` then `S`). It shows the free space on the stick and asks:
    - `Report partition size in MiB [N]:` type a size from 64 to N, or press `Enter` to use all of it. The rest of the stick stays unallocated.
    - `Protect the reports with a passphrase? [Y/n]`: `Enter` encrypts it with LUKS2; `n` makes a plain ext4 partition anyone can read.
    - It confirms before writing, then asks for your passphrase twice and once more to format. There is no default passphrase and no recovery: a lost passphrase means lost reports.
-2. **Unlock at the next boot:** the passphrase box appears when Booto starts; `Esc` skips it and `F4` asks again later. On another Linux computer, `cryptsetup open /dev/sdXN booto` then `mount -o ro /dev/mapper/booto /mnt` reads the reports.
-3. **Change the passphrase:** in the root shell, `cryptsetup luksChangeKey /dev/sdXN`, where `sdXN` is the partition labelled `BOOTO_DATA` in `lsblk -o NAME,PARTLABEL` (partition 4 after `dd`, 2 with booto-writer). It works while the storage is unlocked; only the key slot changes, not the reports.
-4. **Resize or remove encryption:** `booto-storage delete` (it erases every report; copy them off first), then create it again with the new size or answer `n`.
+2. **Unlock at the next boot:** the passphrase box appears when Bootle starts; `Esc` skips it and `F4` asks again later. On another Linux computer, `cryptsetup open /dev/sdXN bootle` then `mount -o ro /dev/mapper/bootle /mnt` reads the reports.
+3. **Change the passphrase:** in the root shell, `cryptsetup luksChangeKey /dev/sdXN`, where `sdXN` is the partition labelled `BOOTLE_DATA` in `lsblk -o NAME,PARTLABEL` (partition 4 after `dd`, 2 with bootle-writer). It works while the storage is unlocked; only the key slot changes, not the reports.
+4. **Resize or remove encryption:** `bootle-storage delete` (it erases every report; copy them off first), then create it again with the new size or answer `n`.
 
 The Reports pane shows `Storage on USB, N MiB free` when reports will be saved to the stick.
 
@@ -162,7 +162,7 @@ The Reports pane shows `Storage on USB, N MiB free` when reports will be saved t
 
 In the TUI:
 
-1. Move to the target disk with the arrow keys and press `Space` to mark it as the target. Booto only ever mounts it read-only.
+1. Move to the target disk with the arrow keys and press `Space` to mark it as the target. Bootle only ever mounts it read-only.
 2. For an encrypted target, press `F3` and enter its passphrase (for BitLocker, its password or 48-digit recovery key, with or without the dashes). It is unlocked read-only.
 3. Optionally turn engines on or off in the module list with `Space`.
 4. Press `F5` to scan. The result is `CLEAN`, `THREATS` (a HIGH or CRITICAL finding), `SUSPICIOUS` (only MEDIUM or lower findings: check each against what the owner installed) or `INCOMPLETE` (an engine could not run, so the disk is not proven clean).
@@ -172,26 +172,26 @@ In the TUI:
 Without the TUI (from the root shell):
 
 ```bash
-booto -c -t /dev/nvme0n1p2 -p /persistence/cases   # exit code 0 CLEAN, 1 THREATS, 2 INCOMPLETE, 3 SUSPICIOUS
-booto -c -t /dev/nvme0n1p2 -d                      # dry run: show the plan, touch nothing
-booto -c -t /dev/nvme0n1p3 --undelete /persistence/cases/recovered   # NTFS: copy deleted files out, read-only
+bootle -c -t /dev/nvme0n1p2 -p /persistence/cases   # exit code 0 CLEAN, 1 THREATS, 2 INCOMPLETE, 3 SUSPICIOUS
+bootle -c -t /dev/nvme0n1p2 -d                      # dry run: show the plan, touch nothing
+bootle -c -t /dev/nvme0n1p3 --undelete /persistence/cases/recovered   # NTFS: copy deleted files out, read-only
 ```
 
 ### Step 6: Finish and check the reports
 
-1. Press `F10`, then `p` to power off. Booto unmounts and locks the report partition first, so reports are safe to carry away.
+1. Press `F10`, then `p` to power off. Bootle unmounts and locks the report partition first, so reports are safe to carry away.
 2. On your own computer, open the stick's second partition (enter the passphrase if it has one) and check that no report was changed:
    ```bash
    cd /path/to/mounted/cases && sha256sum -c case_*.sha256
    ```
    Each report has a `.json` (one line, for tools) and a `.md` (for people) file. The `.sha256` files only catch accidental changes; the `.sig` files prove the report came from this stick:
    ```bash
-   openssl pkeyutl -verify -pubin -inkey booto_report_key.pub -rawin -in case_X.json -sigfile case_X.json.sig
+   openssl pkeyutl -verify -pubin -inkey bootle_report_key.pub -rawin -in case_X.json -sigfile case_X.json.sig
    ```
-   It must print `Signature Verified Successfully`. Each stick makes its own Ed25519 key on first export and keeps the private half in `keys/` on the report partition, outside `cases/`; keep a copy of `booto_report_key.pub` from a known-good run, because anyone who can write the partition can also replace the key. Record its fingerprint with `openssl pkey -pubin -in booto_report_key.pub -outform DER | sha256sum` and compare it on each case. On a partition made without a passphrase the private key sits unencrypted, so anyone who holds the stick can sign a forged report; a signature you trust needs the encrypted partition.
+   It must print `Signature Verified Successfully`. Each stick makes its own Ed25519 key on first export and keeps the private half in `keys/` on the report partition, outside `cases/`; keep a copy of `bootle_report_key.pub` from a known-good run, because anyone who can write the partition can also replace the key. Record its fingerprint with `openssl pkey -pubin -in bootle_report_key.pub -outform DER | sha256sum` and compare it on each case. On a partition made without a passphrase the private key sits unencrypted, so anyone who holds the stick can sign a forged report; a signature you trust needs the encrypted partition.
 
 ## 4. Limits
 
 - The package check trusts the package lists on the suspect disk; an attacker with root access can rewrite them.
-- Booto examines the disk only. It cannot see malware that lives only in the suspect machine's RAM, because that machine is powered off before Booto boots; capture memory first if you need it (see the optional step above).
-- On an older or unrecognised Intel chipset, `booto -c -t <disk>` prints three commands whose output helps confirm the chipset; paste it in a [GitHub issue](https://github.com/Dellrall/Booto/issues).
+- Bootle examines the disk only. It cannot see malware that lives only in the suspect machine's RAM, because that machine is powered off before Bootle boots; capture memory first if you need it (see the optional step above).
+- On an older or unrecognised Intel chipset, `bootle -c -t <disk>` prints three commands whose output helps confirm the chipset; paste it in a [GitHub issue](https://github.com/Dellrall/Bootle/issues).

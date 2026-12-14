@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Bootle TUI
+Comment=The Bootle console interface in a terminal window
+Exec=xfce4-terminal --maximize --title=Bootle -x /usr/local/bin/bootle
+Icon=utilities-terminal
+Terminal=false
+Categories=System;Security;

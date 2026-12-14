@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Booto Automated QEMU Virtual Machine Testbed
+# Bootle Automated QEMU Virtual Machine Testbed
 # Boots the Live ISO with a synthetic rootkit-infected target disk attached.
 # ==============================================================================
 set -euo pipefail
@@ -14,13 +14,13 @@ if [ -z "${1:-}" ]; then
     if [ -n "${LATEST_ISO}" ]; then
         ISO_PATH="${LATEST_ISO}"
     else
-        ISO_PATH="${REPO_ROOT}/dist/booto-live-amd64.iso"
+        ISO_PATH="${REPO_ROOT}/dist/bootle-live-amd64.iso"
     fi
 else
     ISO_PATH="$1"
 fi
 
-DISK_IMG="/tmp/booto_mock_target.img"
+DISK_IMG="/tmp/bootle_mock_target.img"
 
 echo "======================================================================"
 echo "          BOOT TO FORENSICS (BOOT) - QEMU VM TESTBED                  "
@@ -74,7 +74,7 @@ elif [ -f /usr/share/ovmf/OVMF.fd ]; then
     echo "[+] UEFI (OVMF) firmware detected."
 fi
 
-echo "[+] Launching Booto VM (RAM: 2048 MB, Cores: 2)..."
+echo "[+] Launching Bootle VM (RAM: 2048 MB, Cores: 2)..."
 echo "[+] Primary Boot:  ${ISO_PATH}"
 echo "[+] Target Drive:  ${DISK_IMG} (/dev/sda)"
 echo "======================================================================"

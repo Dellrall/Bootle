@@ -1,6 +1,6 @@
 /**
  * @file main.c
- * @brief Booto main entry point and CLI / TUI option dispatcher.
+ * @brief Bootle main entry point and CLI / TUI option dispatcher.
  */
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
@@ -9,7 +9,7 @@
 #define _DEFAULT_SOURCE
 #endif
 
-#include "booto.h"
+#include "bootle.h"
 #include "logger.h"
 #include "version.h"
 #include "persistence_mgr.h"
@@ -40,10 +40,10 @@
 #define EXIT_INCOMPLETE 2
 #define EXIT_SUSPICIOUS 3
 
-void booto_context_init(booto_context_t *ctx) {
+void bootle_context_init(bootle_context_t *ctx) {
     if (!ctx) return;
     memset(ctx, 0, sizeof(*ctx));
-    ctx->mode = BOOTO_MODE_TUI;
+    ctx->mode = BOOTLE_MODE_TUI;
 }
 static void print_banner(void) {
     static const char *const logo[] = {
@@ -53,7 +53,7 @@ static void print_banner(void) {
         "##   ##  ##   ##  ##   ##     ##     ##   ##",
         "######    #####    #####      ##      ##### ",
     };
-    const char *ascii = getenv("BOOTO_ASCII");
+    const char *ascii = getenv("BOOTLE_ASCII");
     const char *block = (ascii && ascii[0] == '1') ? "#" : "\u2588"; // full block, also in the console's CP437 font
     int color = logger_use_color(stdout);
     if (color) printf("\033[1m"); // bold in the terminal's own text color: white on dark themes, still readable on light ones
@@ -65,7 +65,7 @@ static void print_banner(void) {
     if (color) printf("\033[0m");
     printf(" Live Linux Forensic Rootkit & Bootkit Detection Suite\n");
     printf(" Version: %s (Git: %s, Built: %s)\n\n",
-           BOOTO_VERSION_STRING, BOOTO_GIT_HASH, BOOTO_BUILD_TIMESTAMP);
+           BOOTLE_VERSION_STRING, BOOTLE_GIT_HASH, BOOTLE_BUILD_TIMESTAMP);
 }
 
 static void print_help(const char *prog_name) {
@@ -78,10 +78,10 @@ static void print_help(const char *prog_name) {
     printf("  -d, --dry-run              Print the planned scan and exit without touching any disk\n");
     printf("  -m, --mock-drives          Inject virtual mock drives for TUI testing\n");
     printf("      --no-mouse             TUI: keyboard only; no mouse tracking, so the terminal's own text\n");
-    printf("                             selection works (also BOOTO_NO_MOUSE=1)\n");
+    printf("                             selection works (also BOOTLE_NO_MOUSE=1)\n");
     printf("      --expert               TUI: open in the Expert view (engines, log, pane layout)\n");
     printf("      --list-drives          Print the drives as one JSON object on stdout and exit (with -m: mock drives)\n");
-    printf("      --storage-status       Print the report storage (BOOTO_DATA) state as one JSON object and exit\n");
+    printf("      --storage-status       Print the report storage (BOOTLE_DATA) state as one JSON object and exit\n");
     printf("      --storage-unlock       As root: mount the report storage at /persistence (an encrypted one reads\n");
     printf("                             its passphrase as one line on stdin), then print its state as JSON\n");
     printf("      --storage-lock         As root: unmount /persistence and close its LUKS mapping, print the state\n");
@@ -128,7 +128,7 @@ static void print_help(const char *prog_name) {
     printf("  3  SUSPICIOUS  findings, all MEDIUM or lower: check them against what the owner installed\n\n");
 }
 
-#define STORAGE_HELPER "/usr/local/sbin/booto-storage"
+#define STORAGE_HELPER "/usr/local/sbin/bootle-storage"
 #define PASSPHRASE_MAX 512
 
 /* One line from stdin, never argv, so the passphrase stays out of ps and shell history. False if too long. */
@@ -153,17 +153,17 @@ static bool read_passphrase(char *buf, size_t len) {
 /* --storage-status / --storage-unlock / --storage-lock: stdout carries only the JSON, errors go to stderr. */
 static int run_storage(int action) {
     persistence_mgr_t p;
-    if (persistence_init(&p, NULL) != BOOTO_OK) return 1;
-    booto_error_t e = BOOTO_OK;
+    if (persistence_init(&p, NULL) != BOOTLE_OK) return 1;
+    bootle_error_t e = BOOTLE_OK;
     if (action == 'U' && p.state == PERSISTENCE_STATE_ABSENT) {
-        fprintf(stderr, "booto: no %s partition on the boot USB (create one with booto-storage)\n", PERSISTENCE_PART_LABEL);
+        fprintf(stderr, "bootle: no %s partition on the boot USB (create one with bootle-storage)\n", PERSISTENCE_PART_LABEL);
         return 1;
     }
     if (action == 'U' && p.state == PERSISTENCE_STATE_LOCKED) {
         char pass[PASSPHRASE_MAX + 1] = "";
         if (p.encrypted && !read_passphrase(pass, sizeof(pass))) {
             explicit_bzero(pass, sizeof(pass));
-            fprintf(stderr, "booto: cannot read the passphrase from stdin (one line, at most %d bytes)\n", PASSPHRASE_MAX);
+            fprintf(stderr, "bootle: cannot read the passphrase from stdin (one line, at most %d bytes)\n", PASSPHRASE_MAX);
             return 1;
         }
         e = persistence_unlock(&p, p.encrypted ? pass : NULL);
@@ -171,27 +171,27 @@ static int run_storage(int action) {
     } else if (action == 'K') {
         e = persistence_lock(&p);
     }
-    if (e != BOOTO_OK) {
-        fprintf(stderr, "booto: cannot %s report storage on %s: %s\n", action == 'U' ? "unlock" : "lock", p.dev_path,
-                e == BOOTO_ERR_PERMISSION_DENIED ? (geteuid() ? "needs root" : "wrong passphrase")
+    if (e != BOOTLE_OK) {
+        fprintf(stderr, "bootle: cannot %s report storage on %s: %s\n", action == 'U' ? "unlock" : "lock", p.dev_path,
+                e == BOOTLE_ERR_PERMISSION_DENIED ? (geteuid() ? "needs root" : "wrong passphrase")
                                                  : "mount or cryptsetup failed (busy?), see the log above");
         return 1;
     }
     char disk[PATH_MAX];
     bool can_create = p.state == PERSISTENCE_STATE_ABSENT && access(STORAGE_HELPER, X_OK) == 0 &&
-                      persistence_find_boot_disk("/proc/self/mountinfo", "/sys", disk, sizeof(disk)) == BOOTO_OK;
+                      persistence_find_boot_disk("/proc/self/mountinfo", "/sys", disk, sizeof(disk)) == BOOTLE_OK;
     persistence_write_status_json(stdout, &p, can_create);
     return fflush(stdout) == 0 ? 0 : 1;
 }
 
-/* --inspect-file: the Binary Inspector view of one file for booto-gui; read-only, JSON on stdout. */
+/* --inspect-file: the Binary Inspector view of one file for bootle-gui; read-only, JSON on stdout. */
 static int run_inspect_file(const char *path, uint64_t offset) {
     inspect_sample_t *s = malloc(sizeof(*s));
     // Hash as far as a scan does, so sha256 matches the finding's hash; only the first 256 KiB are kept.
-    booto_error_t e = s ? inspect_capture_at(NULL, path, offset, QUARANTINE_MAX_ITEM, s) : BOOTO_ERR_OUT_OF_MEMORY;
-    if (e != BOOTO_OK) {
-        fprintf(stderr, "booto: cannot inspect %s: %s\n", path,
-                e == BOOTO_ERR_IO ? "not a readable regular file or block device" : "out of memory or bad path");
+    bootle_error_t e = s ? inspect_capture_at(NULL, path, offset, QUARANTINE_MAX_ITEM, s) : BOOTLE_ERR_OUT_OF_MEMORY;
+    if (e != BOOTLE_OK) {
+        fprintf(stderr, "bootle: cannot inspect %s: %s\n", path,
+                e == BOOTLE_ERR_IO ? "not a readable regular file or block device" : "out of memory or bad path");
         free(s);
         return 1;
     }
@@ -209,19 +209,19 @@ static unsigned long parse_range(const char *s, unsigned long lo, unsigned long 
     return v;
 }
 
-/* --disk-map / --ram-map: the block health grid for booto-gui; JSON on stdout, reasons on stderr. */
+/* --disk-map / --ram-map: the block health grid for bootle-gui; JSON on stdout, reasons on stderr. */
 static int run_health_map(const char *disk, const char *ram, const char *cells_arg, bool full) {
     unsigned long cells = HEALTH_MAP_CELLS_DEFAULT;
     if (disk && ram) {
-        fprintf(stderr, "booto: give --disk-map or --ram-map, not both\n");
+        fprintf(stderr, "bootle: give --disk-map or --ram-map, not both\n");
         return 1;
     }
     if (full && !disk) {
-        fprintf(stderr, "booto: --map-full needs --disk-map\n");
+        fprintf(stderr, "bootle: --map-full needs --disk-map\n");
         return 1;
     }
     if (cells_arg && !(cells = parse_range(cells_arg, HEALTH_MAP_CELLS_MIN, HEALTH_MAP_CELLS_MAX))) {
-        fprintf(stderr, "booto: --map-cells: not a number in 16..1024: %s\n", cells_arg);
+        fprintf(stderr, "bootle: --map-cells: not a number in 16..1024: %s\n", cells_arg);
         return 1;
     }
     int rc = 1;
@@ -231,7 +231,7 @@ static int run_health_map(const char *disk, const char *ram, const char *cells_a
             health_map_disk_write_json(m, disk, full, stdout);
             rc = 0;
         } else {
-            fprintf(stderr, "booto: --disk-map %s: %s\n", disk,
+            fprintf(stderr, "bootle: --disk-map %s: %s\n", disk,
                     errno == EINVAL ? "not a regular file or block device" : strerror(errno));
         }
         free(m);
@@ -239,12 +239,12 @@ static int run_health_map(const char *disk, const char *ram, const char *cells_a
         unsigned long mib = parse_range(ram, HEALTH_MAP_RAM_MIB_MIN, HEALTH_MAP_RAM_MIB_MAX);
         health_ram_map_t *m = mib ? malloc(sizeof(*m)) : NULL;
         if (!mib) {
-            fprintf(stderr, "booto: --ram-map: not a number of MiB in 4..2048: %s\n", ram);
+            fprintf(stderr, "bootle: --ram-map: not a number of MiB in 4..2048: %s\n", ram);
         } else if (m && health_map_ram_scan(mib, (unsigned)cells, NULL, NULL, m) == 0) {
             health_map_ram_write_json(m, stdout);
             rc = 0;
         } else {
-            fprintf(stderr, "booto: --ram-map: %s\n", strerror(errno));
+            fprintf(stderr, "bootle: --ram-map: %s\n", strerror(errno));
         }
         free(m);
     }
@@ -257,12 +257,12 @@ static void scan_progress(int step, int total, const char *msg, void *user) {
 }
 
 /* Pick the target: -t, else -s alone, else the first auto-discovered partition marked is_target. */
-static bool resolve_target(booto_context_t *ctx) {
+static bool resolve_target(bootle_context_t *ctx) {
     if (ctx->target_dev[0] || ctx->target_rootfs[0]) return true;
     disk_discovery_result_t *res = calloc(1, sizeof(*res));
     if (!res) return false;
     bool found = false;
-    if (disk_discover_partitions(res, ctx->mock_drives) == BOOTO_OK) {
+    if (disk_discover_partitions(res, ctx->mock_drives) == BOOTLE_OK) {
         for (int i = 0; i < res->count; i++) {
             if (res->partitions[i].is_target) {
                 snprintf(ctx->target_dev, sizeof(ctx->target_dev), "%.127s", res->partitions[i].dev_path);
@@ -276,7 +276,7 @@ static bool resolve_target(booto_context_t *ctx) {
 }
 
 /* vol: rows from ingest_volatility (-1 unreadable), ignored without --volatility. */
-static void write_reports(const booto_context_t *ctx, const forensic_scan_report_t *rep, const char *dir, int vol) {
+static void write_reports(const bootle_context_t *ctx, const forensic_scan_report_t *rep, const char *dir, int vol) {
     forensic_case_summary_t sum;
     forensic_scan_fill_case_summary(rep, ctx->case_id[0] ? ctx->case_id : NULL, ctx->examiner[0] ? ctx->examiner : NULL, &sum);
     snprintf(sum.evidence_number, sizeof(sum.evidence_number), "%s", ctx->evidence_number);
@@ -290,14 +290,14 @@ static void write_reports(const booto_context_t *ctx, const forensic_scan_report
     }
 
     char path[512];
-    booto_error_t e = case_report_generate_json(&sum, dir, path, sizeof(path));
-    if (e == BOOTO_OK) printf("JSON report:     %s\n", path);
+    bootle_error_t e = case_report_generate_json(&sum, dir, path, sizeof(path));
+    if (e == BOOTLE_OK) printf("JSON report:     %s\n", path);
     else fprintf(stderr, "Failed to write JSON report to %s (error %d)\n", dir, e);
     e = case_report_generate_markdown(&sum, dir, path, sizeof(path));
-    if (e == BOOTO_OK) printf("Markdown report: %s\n", path);
+    if (e == BOOTLE_OK) printf("Markdown report: %s\n", path);
     else fprintf(stderr, "Failed to write Markdown report to %s (error %d)\n", dir, e);
     e = case_report_generate_html(&sum, dir, path, sizeof(path));
-    if (e == BOOTO_OK) printf("HTML report:     %s\n", path);
+    if (e == BOOTLE_OK) printf("HTML report:     %s\n", path);
     else fprintf(stderr, "Failed to write HTML report to %s (error %d)\n", dir, e);
 }
 
@@ -314,7 +314,7 @@ static int ingest_volatility(const char *path) {
     if (fp) fclose(fp);
     volatility_row_t rows[VOL_SHOW];
     int n = 0;
-    if (bad || rules_parse_volatility(buf, len, rows, VOL_SHOW, &n) != BOOTO_OK) {
+    if (bad || rules_parse_volatility(buf, len, rows, VOL_SHOW, &n) != BOOTLE_OK) {
         free(buf);
         fprintf(stderr, "Cannot read %s as Volatility 3 JSON (run vol with -r json)\n", path);
         return -1;
@@ -339,7 +339,7 @@ static void run_expert_firmware(const char *dir) {
         break;
     case FW_HV_HIDDEN:
         printf("Hypervisor: SUSPICIOUS (medium): none announced, but CPUID takes %u ticks (bare metal stays under %u); "
-               "a firmware implant may be running Booto inside a hidden hypervisor. Re-run to confirm\n",
+               "a firmware implant may be running Bootle inside a hidden hypervisor. Re-run to confirm\n",
                hv.cpuid_ticks, FW_HV_SLOW_TICKS);
         break;
     case FW_HV_NONE:
@@ -352,7 +352,7 @@ static void run_expert_firmware(const char *dir) {
         LOG_ERROR("Out of memory allocating NVRAM report");
         return;
     }
-    if (firmware_nvram_scan(NULL, nv) != BOOTO_OK) {
+    if (firmware_nvram_scan(NULL, nv) != BOOTLE_OK) {
         printf("NVRAM: no UEFI variables to scan (BIOS boot, or efivarfs not mounted)\n");
     } else {
         printf("NVRAM: %d variable(s) read, %d unreadable, %d suspicious\n", nv->vars_scanned, nv->unreadable, nv->count);
@@ -364,13 +364,13 @@ static void run_expert_firmware(const char *dir) {
     char image[600], hex[65];
     snprintf(image, sizeof(image), "%s/spi_flash.bin", dir[0] ? dir : "/tmp");
     bool bios_only = false;
-    booto_error_t e = firmware_spi_dump(image, hex, &bios_only);
-    if (e == BOOTO_OK)
+    bootle_error_t e = firmware_spi_dump(image, hex, &bios_only);
+    if (e == BOOTLE_OK)
         printf("SPI flash: saved %s%s\n  SHA-256 %s\n  Compare it with the vendor's firmware image for this model.\n", image,
                bios_only ? " (BIOS region only: the chipset locks the rest)" : "", hex);
-    if (e == BOOTO_OK) {
+    if (e == BOOTLE_OK) {
         fw_spi_report_t spi;
-        if (firmware_spi_analyze(image, &spi) == BOOTO_OK) {
+        if (firmware_spi_analyze(image, &spi) == BOOTLE_OK) {
             printf("  %d firmware volume(s), %d/%d LZMA section(s) inflated, %d PE image(s)\n", spi.volumes,
                    spi.lzma_inflated, spi.lzma_sections, spi.pe_images);
             if (spi.windows_pe)
@@ -382,26 +382,26 @@ static void run_expert_firmware(const char *dir) {
             else if (spi.descriptor_writable == 0)
                 printf("  Flash descriptor is read-only to the host CPU\n");
             for (int i = 0; i < spi.yara_count; i++)
-                printf("  %s (%s): %s\n", spi.yara[i].rule, booto_severity_str(spi.yara[i].severity),
+                printf("  %s (%s): %s\n", spi.yara[i].rule, bootle_severity_str(spi.yara[i].severity),
                        spi.yara[i].description);
         }
     }
-    else if (e == BOOTO_ERR_NOT_FOUND)
+    else if (e == BOOTLE_ERR_NOT_FOUND)
         printf("SPI flash: flashrom is not installed\n");
     else
         printf("SPI flash: flashrom could not read the chip (needs root and iomem=relaxed; some chipsets block reads)\n");
 }
 
-static int run_cli(booto_context_t *ctx) {
-    LOG_INFO("Booto CLI Mode initialized (Version: %s)", BOOTO_VERSION_STRING);
+static int run_cli(bootle_context_t *ctx) {
+    LOG_INFO("Bootle CLI Mode initialized (Version: %s)", BOOTLE_VERSION_STRING);
     if (ctx->acquire_out[0]) {  // image before the scan mounts anything
         if (!ctx->target_dev[0]) {
             LOG_ERROR("--acquire needs -t <dev>: the device to image");
             return EXIT_INCOMPLETE;
         }
         disk_image_result_t img;
-        booto_error_t ie = disk_image_acquire(ctx->target_dev, ctx->acquire_out, &img);
-        if (ie != BOOTO_OK) {
+        bootle_error_t ie = disk_image_acquire(ctx->target_dev, ctx->acquire_out, &img);
+        if (ie != BOOTLE_OK) {
             LOG_ERROR("Imaging %s to %s failed (%d); an existing image is never overwritten", ctx->target_dev,
                       ctx->acquire_out, ie);
             return EXIT_INCOMPLETE;
@@ -413,8 +413,8 @@ static int run_cli(booto_context_t *ctx) {
     }
     if (ctx->undelete_out[0]) {  // raw MFT read, before any mount
         ntfs_undelete_result_t ur;
-        booto_error_t ue = ctx->target_dev[0] ? ntfs_undelete(ctx->target_dev, ctx->undelete_out, &ur) : BOOTO_ERR_INVALID_ARG;
-        if (ue == BOOTO_OK)
+        bootle_error_t ue = ctx->target_dev[0] ? ntfs_undelete(ctx->target_dev, ctx->undelete_out, &ur) : BOOTLE_ERR_INVALID_ARG;
+        if (ue == BOOTLE_OK)
             printf("Undelete: %llu MFT records, %llu deleted files, %llu recovered to %s, %llu skipped\n",
                    (unsigned long long)ur.records, (unsigned long long)ur.deleted, (unsigned long long)ur.recovered,
                    ctx->undelete_out, (unsigned long long)ur.skipped);
@@ -432,7 +432,7 @@ static int run_cli(booto_context_t *ctx) {
             return EXIT_INCOMPLETE;
         }
         snprintf(qdir, sizeof(qdir), "%s/quarantine", ctx->persistence_dir);
-        if (disk_ensure_report_dir(qdir) != BOOTO_OK) {
+        if (disk_ensure_report_dir(qdir) != BOOTLE_OK) {
             LOG_ERROR("Unsafe or unusable quarantine directory %s", qdir);
             return EXIT_INCOMPLETE;
         }
@@ -447,10 +447,10 @@ static int run_cli(booto_context_t *ctx) {
         return EXIT_INCOMPLETE;
     }
     if (old) {
-        booto_error_t le = baseline_load(ctx->baseline_in, old);
-        if (le != BOOTO_OK) {
+        bootle_error_t le = baseline_load(ctx->baseline_in, old);
+        if (le != BOOTLE_OK) {
             LOG_ERROR("Cannot read baseline %s: %s", ctx->baseline_in,
-                      le == BOOTO_ERR_CORRUPT_DATA ? "not a Booto baseline file" : "unreadable");
+                      le == BOOTLE_ERR_CORRUPT_DATA ? "not a Bootle baseline file" : "unreadable");
             free(rep), free(cur), free(old);
             return EXIT_INCOMPLETE;
         }
@@ -458,13 +458,13 @@ static int run_cli(booto_context_t *ctx) {
     forensic_scan_set_baseline(cur);
     forensic_scan_set_bodyfile(ctx->bodyfile_out[0] ? ctx->bodyfile_out : NULL);
     forensic_scan_set_hashlist(ctx->hashlist_out[0] ? ctx->hashlist_out : NULL);
-    booto_error_t e = forensic_scan_run(ctx->target_dev[0] ? ctx->target_dev : NULL,
+    bootle_error_t e = forensic_scan_run(ctx->target_dev[0] ? ctx->target_dev : NULL,
                                         ctx->target_rootfs[0] ? ctx->target_rootfs : NULL,
                                         NULL, qdir[0] ? qdir : NULL, scan_progress, NULL, rep);
     forensic_scan_set_baseline(NULL);
     forensic_scan_set_bodyfile(NULL);
     forensic_scan_set_hashlist(NULL);
-    if (e != BOOTO_OK) {
+    if (e != BOOTLE_OK) {
         LOG_ERROR("Scan could not run (error %d)", e);
         free(rep), free(cur), free(old);
         return EXIT_INCOMPLETE;
@@ -501,7 +501,7 @@ static int run_cli(booto_context_t *ctx) {
 
     if (cur && cur->truncated) printf("\nBaseline: more than %d boot files; the rest were not hashed\n", BASELINE_MAX);
     if (ctx->baseline_out[0]) {
-        if (baseline_write(cur, ctx->baseline_out) == BOOTO_OK)
+        if (baseline_write(cur, ctx->baseline_out) == BOOTLE_OK)
             printf("\nBaseline: %d boot file hash(es) written to %s\n", cur->count, ctx->baseline_out);
         else
             fprintf(stderr, "Failed to write baseline %s\n", ctx->baseline_out);
@@ -543,15 +543,15 @@ static int run_cli(booto_context_t *ctx) {
     return code;
 }
 
-static void print_dry_run(const booto_context_t *ctx) {
+static void print_dry_run(const bootle_context_t *ctx) {
     printf("Dry-run: no disk will be touched.\n");
     if (ctx->target_dev[0]) printf("  Target device : %s\n", ctx->target_dev);
     else if (ctx->target_rootfs[0]) printf("  Target device : (none, rootfs only)\n");
     else printf("  Target device : auto-discover first target partition%s\n", ctx->mock_drives ? " (mock drives included)" : "");
     if (ctx->target_rootfs[0]) printf("  Rootfs        : %s\n", ctx->target_rootfs);
-    else printf("  Rootfs        : device mounted read-only at /tmp/booto_scan_target\n");
-    printf("  ESP           : %s/boot/efi, else auto-discover on the target's disk (mounted read-only at /tmp/booto_esp_target)\n",
-           ctx->target_rootfs[0] ? ctx->target_rootfs : "/tmp/booto_scan_target");
+    else printf("  Rootfs        : device mounted read-only at /tmp/bootle_scan_target\n");
+    printf("  ESP           : %s/boot/efi, else auto-discover on the target's disk (mounted read-only at /tmp/bootle_esp_target)\n",
+           ctx->target_rootfs[0] ? ctx->target_rootfs : "/tmp/bootle_scan_target");
     printf("  Modules       :");
     for (int i = 0; i < SCAN_MOD_COUNT; i++) printf(" %s%s", forensic_scan_module_name((scan_module_id_t)i), i + 1 < SCAN_MOD_COUNT ? "," : "\n");
     printf("  Firmware      : Secure Boot keys, dbx and DMA protection of this machine (device mode only)\n");
@@ -561,9 +561,9 @@ static void print_dry_run(const booto_context_t *ctx) {
 }
 
 int main(int argc, char *argv[]) {
-    booto_context_t ctx;
-    booto_context_init(&ctx);
-    const char *no_mouse = getenv("BOOTO_NO_MOUSE");
+    bootle_context_t ctx;
+    bootle_context_init(&ctx);
+    const char *no_mouse = getenv("BOOTLE_NO_MOUSE");
     ctx.no_mouse = no_mouse && strcmp(no_mouse, "1") == 0;
     bool list_drives = false;
     int storage = 0;
@@ -621,15 +621,15 @@ int main(int argc, char *argv[]) {
                 print_help(argv[0]);
                 return 0;
             case 'v':
-                printf("Booto version %s (commit %s, built %s)\n",
-                       BOOTO_VERSION_STRING, BOOTO_GIT_HASH, BOOTO_BUILD_TIMESTAMP);
+                printf("Bootle version %s (commit %s, built %s)\n",
+                       BOOTLE_VERSION_STRING, BOOTLE_GIT_HASH, BOOTLE_BUILD_TIMESTAMP);
                 return 0;
             case 'u':
                 logger_init(LOG_LEVEL_INFO, NULL);
-                LOG_INFO("Triggering Booto forensic rules and DBX updater...");
+                LOG_INFO("Triggering Bootle forensic rules and DBX updater...");
                 /* The generator and its sources live in the source tree, not on the live USB. */
                 if (access("./scripts/update_rules.sh", X_OK) != 0) {
-                    fprintf(stderr, "booto: --update-rules needs the Booto source tree: run it from the repository root.\n"
+                    fprintf(stderr, "bootle: --update-rules needs the Bootle source tree: run it from the repository root.\n"
                                     "On the live USB, copy new rule files and their .sig signatures to /persistence/rules instead.\n");
                     logger_shutdown();
                     return 1;
@@ -639,10 +639,10 @@ int main(int argc, char *argv[]) {
                 if (res == -1 || !WIFEXITED(res)) return 1;
                 return WEXITSTATUS(res);
             case 'c':
-                if (ctx.mode != BOOTO_MODE_DRY_RUN) ctx.mode = BOOTO_MODE_CLI;   /* dry-run must never be upgraded */
+                if (ctx.mode != BOOTLE_MODE_DRY_RUN) ctx.mode = BOOTLE_MODE_CLI;   /* dry-run must never be upgraded */
                 break;
             case 'd':
-                ctx.mode = BOOTO_MODE_DRY_RUN;
+                ctx.mode = BOOTLE_MODE_DRY_RUN;
                 break;
             case 'm':
                 ctx.mock_drives = true;
@@ -736,10 +736,10 @@ int main(int argc, char *argv[]) {
         }
     }
 
-    if (list_drives) { /* for booto-gui: stdout carries only the JSON, logs go to stderr */
+    if (list_drives) { /* for bootle-gui: stdout carries only the JSON, logs go to stderr */
         disk_discovery_result_t *res = calloc(1, sizeof(*res));
         if (!res) return 2;
-        if (disk_discover_partitions(res, ctx.mock_drives) != BOOTO_OK) res->count = 0;
+        if (disk_discover_partitions(res, ctx.mock_drives) != BOOTLE_OK) res->count = 0;
         pane_write_drives_json(stdout, res);
         free(res);
         return fflush(stdout) == 0 ? 0 : 2;
@@ -747,12 +747,12 @@ int main(int argc, char *argv[]) {
 
     if (disk_map || ram_map) return run_health_map(disk_map, ram_map, map_cells, map_full);
     if (map_full || map_cells) {
-        fprintf(stderr, "booto: --map-full and --map-cells need --disk-map or --ram-map\n");
+        fprintf(stderr, "bootle: --map-full and --map-cells need --disk-map or --ram-map\n");
         return 1;
     }
     if (storage) return run_storage(storage);
     if (inspect_offset && !inspect_file) {
-        fprintf(stderr, "booto: --inspect-offset needs --inspect-file\n");
+        fprintf(stderr, "bootle: --inspect-offset needs --inspect-file\n");
         return 1;
     }
     if (inspect_file) {
@@ -763,7 +763,7 @@ int main(int argc, char *argv[]) {
             unsigned long long v = strtoull(inspect_offset, &rest, 0);
             // strtoull takes "-1" as ULLONG_MAX and skips spaces: only digits are an offset.
             if (!isdigit((unsigned char)inspect_offset[0]) || *rest || errno == ERANGE) {
-                fprintf(stderr, "booto: --inspect-offset: not a byte offset: %s\n", inspect_offset);
+                fprintf(stderr, "bootle: --inspect-offset: not a byte offset: %s\n", inspect_offset);
                 return 1;
             }
             offset = v;
@@ -773,14 +773,14 @@ int main(int argc, char *argv[]) {
 
     logger_init(ctx.verbose ? LOG_LEVEL_DEBUG : LOG_LEVEL_INFO, NULL);
     // On the report partition when it is mounted (also after a later F4 unlock), else in RAM.
-    logger_install_crash_handler(BOOTO_VERSION_STRING " (" BOOTO_GIT_HASH ")",
-                                 DEFAULT_PERSISTENCE_MOUNT "/logs/booto-crash.txt", "/tmp/booto-crash.txt");
+    logger_install_crash_handler(BOOTLE_VERSION_STRING " (" BOOTLE_GIT_HASH ")",
+                                 DEFAULT_PERSISTENCE_MOUNT "/logs/bootle-crash.txt", "/tmp/bootle-crash.txt");
     int rc;
-    if (ctx.mode == BOOTO_MODE_DRY_RUN) {
-        LOG_INFO("Booto Engine initialized (Version: %s, Mode: Dry-Run)", BOOTO_VERSION_STRING);
+    if (ctx.mode == BOOTLE_MODE_DRY_RUN) {
+        LOG_INFO("Bootle Engine initialized (Version: %s, Mode: Dry-Run)", BOOTLE_VERSION_STRING);
         print_dry_run(&ctx);
         rc = 0;
-    } else if (ctx.mode == BOOTO_MODE_CLI) {
+    } else if (ctx.mode == BOOTLE_MODE_CLI) {
         rc = run_cli(&ctx);
     } else {
         rc = tui_app_run(&ctx);

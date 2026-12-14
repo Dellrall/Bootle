@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Booto TUI
-Comment=The Booto console interface in a terminal window
-Exec=xfce4-terminal --maximize --title=Booto -x /usr/local/bin/booto
-Icon=utilities-terminal
-Terminal=false
-Categories=System;Security;

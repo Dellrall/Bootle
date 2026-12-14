@@ -1,11 +1,14 @@
 # Changelog
 
-All notable changes to the **Booto** forensic rootkit & bootkit detection framework will be documented in this file.
+All notable changes to the **Bootle** (formerly Booto) forensic rootkit & bootkit detection framework will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Changed
+- **Full rebrand from Booto to Bootle**: renamed binaries (`bootle`, `bootle-gui`, `bootle-splash`, `bootle-storage`, `bootle-desktop`, `bootle-reports`, `bootle-ro`), man pages (`bootle.1`, `bootle-checks.7`), ISO/USB labels (`BOOTLE_LIVE`, `BOOTLE_DATA` with legacy `BOOTO_DATA` read compatibility, `bootle-vX.Y.Z-amd64.iso`, `bootle.mode=tui`), C headers/identifiers (`include/bootle.h`, `BOOTLE_*`), Plymouth splash logo (`BOOTLE`), GUI/TUI branding & screenshots, WebAssembly demo (`bootle_wasm`), GitHub release workflows, and documentation URLs (`Dellrall/Bootle`). Signed `rules/bootkits.yar` keeps existing `BOOTO_YARA_*` rule IDs and `// booto_rules_version:` compatibility so shipped Ed25519 signatures remain valid without re-signing.
 
 ## [1.15.0] - 2026-12-03
 

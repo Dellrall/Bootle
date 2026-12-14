@@ -52,15 +52,15 @@ static void test_pe_map_and_hashes(void) {
     TEST_START("test_pe_map_and_hashes");
     static uint8_t b[0x1600];
     size_t n = make_pe(b, sizeof(b));
-    char path[] = "/tmp/booto_inspect_pe_XXXXXX";
+    char path[] = "/tmp/bootle_inspect_pe_XXXXXX";
     int fd = mkstemp(path);
     ASSERT_TRUE(fd >= 0 && write_file(path, b, n), "write PE fixture");
     close(fd);
-    booto_error_t e = inspect_capture(NULL, path, 1u << 20, &g_s);
+    bootle_error_t e = inspect_capture(NULL, path, 1u << 20, &g_s);
     char want[65];
     sha256_buffer_hex(b, n, want);
     unlink(path);
-    ASSERT_INT_EQ(e, BOOTO_OK, "capture succeeds");
+    ASSERT_INT_EQ(e, BOOTLE_OK, "capture succeeds");
     ASSERT_STR_EQ(g_s.format, "PE32+ x86-64", "format");
     ASSERT_TRUE(g_s.len == n && g_s.file_size == n && g_s.hashed_len == n, "whole file kept and hashed");
     ASSERT_STR_EQ(g_s.sha256, want, "SHA-256 matches");
@@ -85,7 +85,7 @@ static void test_hex_row(void) {
 
 static void test_elf_and_mbr(void) {
     TEST_START("test_elf_and_mbr");
-    ASSERT_INT_EQ(inspect_capture(NULL, "/proc/self/exe", 1u << 20, &g_s), BOOTO_OK, "capture own binary");
+    ASSERT_INT_EQ(inspect_capture(NULL, "/proc/self/exe", 1u << 20, &g_s), BOOTLE_OK, "capture own binary");
     ASSERT_TRUE(strncmp(g_s.format, "ELF64", 5) == 0, "ELF format");
     bool code = false;
     for (int i = 0; i < g_s.region_count; i++) code |= strcmp(g_s.regions[i].name, ".text") == 0 && g_s.regions[i].exec;
@@ -94,13 +94,13 @@ static void test_elf_and_mbr(void) {
     static uint8_t m[4096];
     memset(m, 0, sizeof(m));
     m[510] = 0x55; m[511] = 0xAA;
-    char path[] = "/tmp/booto_inspect_mbr_XXXXXX";
+    char path[] = "/tmp/bootle_inspect_mbr_XXXXXX";
     int fd = mkstemp(path);
     ASSERT_TRUE(fd >= 0 && write_file(path, m, sizeof(m)), "write MBR fixture");
     close(fd);
-    booto_error_t e = inspect_capture(NULL, path, sizeof(m), &g_s);
+    bootle_error_t e = inspect_capture(NULL, path, sizeof(m), &g_s);
     unlink(path);
-    ASSERT_INT_EQ(e, BOOTO_OK, "capture MBR");
+    ASSERT_INT_EQ(e, BOOTLE_OK, "capture MBR");
     ASSERT_STR_EQ(g_s.format, "MBR boot sector", "MBR format");
     ASSERT_INT_EQ(g_s.region_count, 4, "boot code, table, signature, gap");
     TEST_PASS("test_elf_and_mbr");
@@ -108,24 +108,24 @@ static void test_elf_and_mbr(void) {
 
 static void test_symlink_escape_refused(void) {
     TEST_START("test_symlink_escape_refused");
-    char dir[] = "/tmp/booto_inspect_root_XXXXXX";
+    char dir[] = "/tmp/bootle_inspect_root_XXXXXX";
     ASSERT_TRUE(mkdtemp(dir) != NULL, "make root");
     char link[64];
     snprintf(link, sizeof(link), "%s/evil", dir);
     ASSERT_TRUE(symlink("/etc/hostname", link) == 0, "plant symlink");
-    booto_error_t e = inspect_capture(dir, link, 4096, &g_s);
+    bootle_error_t e = inspect_capture(dir, link, 4096, &g_s);
     unlink(link);
     rmdir(dir);
-    ASSERT_INT_EQ(e, BOOTO_ERR_PERMISSION_DENIED, "symlink out of the target is refused");
+    ASSERT_INT_EQ(e, BOOTLE_ERR_PERMISSION_DENIED, "symlink out of the target is refused");
     TEST_PASS("test_symlink_escape_refused");
 }
 
 static void test_read_error_leaves_slot_free(void) {
     TEST_START("test_read_error_leaves_slot_free");
     /* /proc/self/mem is a regular file whose page 0 is unmapped: pread fails with EIO. */
-    ASSERT_INT_EQ(inspect_capture(NULL, "/proc/self/mem", 4096, &g_s), BOOTO_ERR_IO, "unreadable file fails");
+    ASSERT_INT_EQ(inspect_capture(NULL, "/proc/self/mem", 4096, &g_s), BOOTLE_ERR_IO, "unreadable file fails");
     ASSERT_TRUE(g_s.path[0] == '\0', "failed capture leaves no path behind");
-    ASSERT_INT_EQ(inspect_capture(NULL, "/proc/self/exe", 4096, &g_s), BOOTO_OK, "next file still captured");
+    ASSERT_INT_EQ(inspect_capture(NULL, "/proc/self/exe", 4096, &g_s), BOOTLE_OK, "next file still captured");
     ASSERT_STR_EQ(g_s.path, "/proc/self/exe", "slot holds the readable file");
     TEST_PASS("test_read_error_leaves_slot_free");
 }
@@ -134,7 +134,7 @@ static void test_read_error_leaves_slot_free(void) {
 static void test_truncated_pe(void) {
     TEST_START("test_truncated_pe");
     static uint8_t b[0x1600];
-    char path[] = "/tmp/booto_inspect_cut_XXXXXX";
+    char path[] = "/tmp/bootle_inspect_cut_XXXXXX";
     int fd = mkstemp(path);
     ASSERT_TRUE(fd >= 0, "temp file");
     close(fd);
@@ -144,7 +144,7 @@ static void test_truncated_pe(void) {
         if (variant == 2) put32(b + 0x3c, 0xfffffff0u);
         for (size_t cut = 0; cut <= 0x300; cut += 3) {
             ASSERT_TRUE(write_file(path, b, cut < n ? cut : n), "write cut");
-            ASSERT_INT_EQ(inspect_capture(NULL, path, 1u << 20, &g_s), BOOTO_OK, "capture never fails on bad headers");
+            ASSERT_INT_EQ(inspect_capture(NULL, path, 1u << 20, &g_s), BOOTLE_OK, "capture never fails on bad headers");
             ASSERT_TRUE(g_s.region_count <= INSPECT_MAX_REGIONS, "region cap holds");
         }
     }
@@ -182,13 +182,13 @@ static void test_json(void) {
     TEST_START("test_json");
     static uint8_t b[0x1600];
     size_t n = make_pe(b, sizeof(b));
-    char path[] = "/tmp/booto_inspect_json_XXXXXX";
+    char path[] = "/tmp/bootle_inspect_json_XXXXXX";
     int fd = mkstemp(path);
     ASSERT_TRUE(fd >= 0 && write_file(path, b, n), "write PE fixture");
     close(fd);
-    booto_error_t e = inspect_capture(NULL, path, 1u << 20, &g_s);
+    bootle_error_t e = inspect_capture(NULL, path, 1u << 20, &g_s);
     unlink(path);
-    ASSERT_INT_EQ(e, BOOTO_OK, "capture PE");
+    ASSERT_INT_EQ(e, BOOTLE_OK, "capture PE");
     snprintf(g_s.path, sizeof(g_s.path), "/esp/a\"b\\c\x01\xff.efi");
     char *j = to_json(&g_s);
     ASSERT_TRUE(j != NULL, "serialize");
@@ -206,7 +206,7 @@ static void test_json(void) {
         if (*p < 0x20 && p[1]) ASSERT_TRUE(false, "no raw control byte before the final newline");
     free(j);
 
-    ASSERT_INT_EQ(inspect_capture(NULL, "/proc/self/exe", 1u << 20, &g_s), BOOTO_OK, "capture ELF");
+    ASSERT_INT_EQ(inspect_capture(NULL, "/proc/self/exe", 1u << 20, &g_s), BOOTLE_OK, "capture ELF");
     j = to_json(&g_s);
     ASSERT_TRUE(j && strstr(j, "\"format\":\"ELF64") && strstr(j, "\"name\":\".text\""), "ELF format and sections");
     ASSERT_TRUE(j && g_s.len == INSPECT_MAX_BYTES && b64_round_trips(j, &g_s), "a full 256 KiB sample round-trips");
@@ -243,11 +243,11 @@ static void test_pe_meta(void) {
     TEST_START("test_pe_meta");
     static uint8_t b[0x600];
     size_t n = ifx_pe_imports(b, sizeof(b));
-    char path[] = "/tmp/booto_inspect_imp_XXXXXX";
+    char path[] = "/tmp/bootle_inspect_imp_XXXXXX";
     ASSERT_TRUE(write_temp(path, b, n), "write PE fixture");
-    booto_error_t e = inspect_capture(NULL, path, 1u << 20, &g_s);
+    bootle_error_t e = inspect_capture(NULL, path, 1u << 20, &g_s);
     unlink(path);
-    ASSERT_INT_EQ(e, BOOTO_OK, "capture PE");
+    ASSERT_INT_EQ(e, BOOTLE_OK, "capture PE");
     ASSERT_STR_EQ(g_s.arch, "x86_64", "arch");
     ASSERT_TRUE(g_s.entry_offset == 0x210, "entry RVA 0x1010 is file offset 0x210");
     ASSERT_TRUE(g_s.import_count == 2 && g_s.imports_total == 2, "two imports");
@@ -279,7 +279,7 @@ static void test_elf_meta(void) {
         ASSERT_STR_EQ(g_s.imports[1], "puts", "undefined symbol; defined main left out");
     }
     /* max_bytes bounds the metadata read too: an ASan build keeps its dynamic tables past 1 MiB. */
-    ASSERT_INT_EQ(inspect_capture(NULL, "/proc/self/exe", 64u << 20, &g_s), BOOTO_OK, "capture own binary");
+    ASSERT_INT_EQ(inspect_capture(NULL, "/proc/self/exe", 64u << 20, &g_s), BOOTLE_OK, "capture own binary");
     ASSERT_TRUE(strcmp(g_s.arch, "") != 0 && g_s.entry_offset > 0 && g_s.import_count > 0, "own binary has metadata");
 
     static uint8_t m[512];
@@ -297,12 +297,12 @@ static void test_signer(void) {
     TEST_START("test_signer");
     static uint8_t b[0x1000];
     size_t n = sign_pe(b, sizeof(b));
-    char path[] = "/tmp/booto_inspect_sig_XXXXXX";
+    char path[] = "/tmp/bootle_inspect_sig_XXXXXX";
     ASSERT_TRUE(n > 0 && write_temp(path, b, n), "write signed PE");
-    booto_error_t e = inspect_capture(NULL, path, 1u << 20, &g_s);
+    bootle_error_t e = inspect_capture(NULL, path, 1u << 20, &g_s);
     unlink(path);
-    ASSERT_INT_EQ(e, BOOTO_OK, "capture signed PE");
-    ASSERT_STR_EQ(g_s.signer, "CN=Booto Test", "signer subject");
+    ASSERT_INT_EQ(e, BOOTLE_OK, "capture signed PE");
+    ASSERT_STR_EQ(g_s.signer, "CN=Bootle Test", "signer subject");
     memset(b + 0x308, 0xC5, n - 0x308);
     inspect_parse_meta(b, n, &g_s);
     ASSERT_STR_EQ(g_s.signer, "", "garbage signature has no signer");
@@ -316,14 +316,14 @@ static void test_paging(void) {
     static uint8_t b[SZ];
     for (size_t i = 0; i < SZ; i++) b[i] = (uint8_t)(i * 7 + (i >> 10));
     ifx_pe_imports(b, 0x600);
-    char path[] = "/tmp/booto_inspect_page_XXXXXX";
+    char path[] = "/tmp/bootle_inspect_page_XXXXXX";
     ASSERT_TRUE(write_temp(path, b, SZ), "write paged fixture");
 
-    ASSERT_INT_EQ(inspect_capture_at(NULL, path, 0, 1u << 20, &g_s), BOOTO_OK, "page 0");
+    ASSERT_INT_EQ(inspect_capture_at(NULL, path, 0, 1u << 20, &g_s), BOOTLE_OK, "page 0");
     ASSERT_TRUE(g_s.sample_offset == 0 && g_s.len == INSPECT_MAX_BYTES && g_s.hashed_len == SZ && g_s.sha256[0],
                 "page 0 is today's capture");
 
-    ASSERT_INT_EQ(inspect_capture_at(NULL, path, 0x1000, 1u << 20, &g_s), BOOTO_OK, "mid-file page");
+    ASSERT_INT_EQ(inspect_capture_at(NULL, path, 0x1000, 1u << 20, &g_s), BOOTLE_OK, "mid-file page");
     ASSERT_TRUE(g_s.sample_offset == 0x1000 && g_s.len == INSPECT_MAX_BYTES && memcmp(g_s.data, b + 0x1000, g_s.len) == 0,
                 "256 KiB from the offset");
     ASSERT_TRUE(g_s.hashed_len == 0 && g_s.sha256[0] == '\0' && g_s.md5[0] == '\0' && g_s.file_size == SZ, "no hashes");
@@ -333,11 +333,11 @@ static void test_paging(void) {
     inspect_hex_row(&g_s, 16, row, sizeof(row));
     ASSERT_TRUE(strncmp(row, "00001010  ", 10) == 0, "hex rows show file offsets");
 
-    ASSERT_INT_EQ(inspect_capture_at(NULL, path, SZ - 100, 1u << 20, &g_s), BOOTO_OK, "last page");
+    ASSERT_INT_EQ(inspect_capture_at(NULL, path, SZ - 100, 1u << 20, &g_s), BOOTLE_OK, "last page");
     ASSERT_TRUE(g_s.len == 100 && memcmp(g_s.data, b + SZ - 100, 100) == 0, "short tail");
     for (int k = 0; k < 2; k++) {
         uint64_t off = k ? UINT64_MAX : SZ;
-        ASSERT_INT_EQ(inspect_capture_at(NULL, path, off, 1u << 20, &g_s), BOOTO_OK, "page past the end");
+        ASSERT_INT_EQ(inspect_capture_at(NULL, path, off, 1u << 20, &g_s), BOOTLE_OK, "page past the end");
         ASSERT_TRUE(g_s.len == 0 && g_s.sample_offset == off && g_s.file_size == SZ, "empty page, sizes kept");
         ASSERT_STR_EQ(g_s.format, "PE32+ x86-64", "format past the end");
     }

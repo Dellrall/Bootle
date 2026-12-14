@@ -11,7 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static char g_root[] = "/tmp/test_booto_scan_XXXXXX";
+static char g_root[] = "/tmp/test_bootle_scan_XXXXXX";
 
 static void mk(const char *rel) {
     char p[256];
@@ -34,8 +34,8 @@ static void build_rootfs(void) {
 static void test_rootfs_dir_scan(void) {
     TEST_START("test_rootfs_dir_scan");
     forensic_scan_report_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTO_OK, "Scan must run");
-    ASSERT_INT_EQ(r->mount_err, BOOTO_OK, "rootfs_dir needs no mount");
+    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTLE_OK, "Scan must run");
+    ASSERT_INT_EQ(r->mount_err, BOOTLE_OK, "rootfs_dir needs no mount");
     ASSERT_TRUE(!r->mounted, "rootfs_dir must not be mounted");
     ASSERT_INT_EQ(r->status[SCAN_MOD_MBR], SCAN_STATUS_SKIPPED, "MBR skipped without raw device");
     ASSERT_INT_EQ(r->status[SCAN_MOD_INITRAMFS], SCAN_STATUS_NA, "Initramfs n/a when absent");
@@ -97,7 +97,7 @@ static void test_rootfs_esp_used(void) {
     ASSERT_TRUE(wr == len, "Write BOOTX64.EFI");
 
     forensic_scan_report_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTO_OK, "Scan must run");
+    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTLE_OK, "Scan must run");
     ASSERT_INT_EQ(r->status[SCAN_MOD_UEFI], SCAN_STATUS_OK, "UEFI runs on the rootfs ESP");
     ASSERT_INT_EQ(r->uefi.efi_files_scanned, 1, "One EFI file scanned");
     size_t n = strlen(r->esp_dev);
@@ -110,7 +110,7 @@ static void test_rootfs_esp_used(void) {
 /* A target /boot/efi -> <outside dir> is resolved inside the root, so files outside the target are never scanned. */
 static void test_rootfs_esp_symlink_escape(void) {
     TEST_START("test_rootfs_esp_symlink_escape");
-    char out[] = "/tmp/test_booto_outesp_XXXXXX";
+    char out[] = "/tmp/test_bootle_outesp_XXXXXX";
     ASSERT_TRUE(mkdtemp(out) != NULL, "Create outside ESP");
     char p[256], efi[300], link[300];
     snprintf(p, sizeof(p), "%s/EFI", out);
@@ -128,7 +128,7 @@ static void test_rootfs_esp_symlink_escape(void) {
     ASSERT_TRUE(symlink(out, link) == 0, "Plant /boot/efi -> outside");
 
     forensic_scan_report_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTO_OK, "Scan must run");
+    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTLE_OK, "Scan must run");
     ASSERT_INT_EQ(r->uefi.efi_files_scanned, 0, "Outside EFI file not scanned");
     ASSERT_INT_EQ(r->status[SCAN_MOD_UEFI], SCAN_STATUS_NA, "Escaping /boot/efi: no ESP");
     ASSERT_STR_EQ(r->esp_dev, "", "No ESP recorded");
@@ -157,7 +157,7 @@ static void test_long_root_esp_dev(void) {
     fclose(fp);
 
     forensic_scan_report_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(forensic_scan_run(NULL, root, NULL, NULL, NULL, NULL, r), BOOTO_OK, "Scan must run");
+    ASSERT_INT_EQ(forensic_scan_run(NULL, root, NULL, NULL, NULL, NULL, r), BOOTLE_OK, "Scan must run");
     char want[512];
     snprintf(want, sizeof(want), "%s/boot/efi", root);
     ASSERT_TRUE(strlen(want) > 118, "Root is past the old cut");
@@ -172,7 +172,7 @@ static void test_long_root_esp_dev(void) {
 static void test_unreadable_partition_table(void) {
     TEST_START("test_unreadable_partition_table");
     forensic_scan_report_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(forensic_scan_run("/nonexistent/disk", NULL, NULL, NULL, NULL, NULL, r), BOOTO_OK, "Scan must run");
+    ASSERT_INT_EQ(forensic_scan_run("/nonexistent/disk", NULL, NULL, NULL, NULL, NULL, r), BOOTLE_OK, "Scan must run");
     ASSERT_INT_EQ(r->status[SCAN_MOD_UEFI], SCAN_STATUS_ERROR, "Unreadable partition table: UEFI error");
     ASSERT_TRUE(strncmp(r->note[SCAN_MOD_UEFI], "cannot read partition table:", 28) == 0, "UEFI error reason");
     ASSERT_INT_EQ(r->verdict, SCAN_VERDICT_INCOMPLETE, "UEFI error must be INCOMPLETE");
@@ -192,7 +192,7 @@ static void test_head_hash_unchanged(void) {
     fputs("not a filesystem", fp);
     fclose(fp);
     forensic_scan_report_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(forensic_scan_run(img, NULL, NULL, NULL, NULL, NULL, r), BOOTO_OK, "Scan must run");
+    ASSERT_INT_EQ(forensic_scan_run(img, NULL, NULL, NULL, NULL, NULL, r), BOOTLE_OK, "Scan must run");
     ASSERT_INT_EQ((int)strlen(r->head_before), 64, "Hashed before the scan");
     ASSERT_STR_EQ(r->head_after, r->head_before, "Scan must not change the first 1 MiB");
     forensic_case_summary_t sum;
@@ -205,8 +205,8 @@ static void test_head_hash_unchanged(void) {
 static void test_mount_failure_never_clean(void) {
     TEST_START("test_mount_failure_never_clean");
     forensic_scan_report_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(forensic_scan_run("/nonexistent/dev", NULL, NULL, NULL, NULL, NULL, r), BOOTO_OK, "Scan must run");
-    ASSERT_TRUE(r->mount_err != BOOTO_OK, "Mounting a nonexistent device must fail");
+    ASSERT_INT_EQ(forensic_scan_run("/nonexistent/dev", NULL, NULL, NULL, NULL, NULL, r), BOOTLE_OK, "Scan must run");
+    ASSERT_TRUE(r->mount_err != BOOTLE_OK, "Mounting a nonexistent device must fail");
     ASSERT_TRUE(!r->mounted, "Nothing mounted");
     ASSERT_INT_EQ(r->status[SCAN_MOD_UEFI], SCAN_STATUS_ERROR, "UEFI error without rootfs");
     ASSERT_INT_EQ(r->status[SCAN_MOD_KERNEL], SCAN_STATUS_ERROR, "Kernel error without rootfs");
@@ -222,7 +222,7 @@ static void test_all_disabled(void) {
     TEST_START("test_all_disabled");
     bool enabled[SCAN_MOD_COUNT] = {false};
     forensic_scan_report_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, enabled, NULL, NULL, NULL, r), BOOTO_OK, "Scan must run");
+    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, enabled, NULL, NULL, NULL, r), BOOTLE_OK, "Scan must run");
     for (int i = 0; i < SCAN_MOD_COUNT; i++) {
         ASSERT_INT_EQ(r->status[i], SCAN_STATUS_SKIPPED, "Disabled module must be SKIPPED");
     }
@@ -354,8 +354,8 @@ static void test_finding_list(void) {
 static void test_invalid_args(void) {
     TEST_START("test_invalid_args");
     forensic_scan_report_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(forensic_scan_run(NULL, NULL, NULL, NULL, NULL, NULL, r), BOOTO_ERR_INVALID_ARG, "No target is invalid");
-    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, NULL), BOOTO_ERR_INVALID_ARG, "NULL out is invalid");
+    ASSERT_INT_EQ(forensic_scan_run(NULL, NULL, NULL, NULL, NULL, NULL, r), BOOTLE_ERR_INVALID_ARG, "No target is invalid");
+    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, NULL), BOOTLE_ERR_INVALID_ARG, "NULL out is invalid");
     free(r);
     TEST_PASS("test_invalid_args");
 }
@@ -377,11 +377,11 @@ static void test_quarantine_export(void) {
     mkdir(qdir, 0700);
 
     forensic_scan_report_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTO_OK, "Scan without quarantine");
+    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTLE_OK, "Scan without quarantine");
     ASSERT_TRUE(r->preload.threats_detected > 0, "Preload entry is a threat");
     ASSERT_STR_EQ(r->quarantine_zip, "", "Quarantine off by default");
     ASSERT_TRUE(r->inspect.len == 7 && memcmp(r->inspect.data, "payload", 7) == 0, "Flagged file captured for Inspect");
-    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, qdir, NULL, NULL, r), BOOTO_OK, "Scan with quarantine");
+    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, qdir, NULL, NULL, r), BOOTLE_OK, "Scan with quarantine");
     ASSERT_INT_EQ(r->quarantined, 1, "Flagged library exported");
     struct stat st;
     ASSERT_TRUE(stat(r->quarantine_zip, &st) == 0 && (st.st_mode & 0777) == 0400, "Read-only archive written");
@@ -441,7 +441,7 @@ static void test_initramfs_discovery(void) {
     ASSERT_INT_EQ(symlink("boot/initrd.img-6.1.0-18-amd64", link), 0, "root-level initrd.img symlink");
 
     forensic_scan_report_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTO_OK, "Scan must run");
+    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTLE_OK, "Scan must run");
     ASSERT_INT_EQ(r->status[SCAN_MOD_INITRAMFS], SCAN_STATUS_OK, "Initramfs engine ran");
     ASSERT_INT_EQ(r->initramfs.images_audited, 4, "Four distinct images; symlinks deduplicated");
     ASSERT_INT_EQ(r->initramfs.images_skipped, 0, "None past the cap");
@@ -458,7 +458,7 @@ static void test_initramfs_discovery(void) {
         snprintf(name, sizeof(name), "initramfs-5.%d.img", i);
         write_initrd(name, BENIGN);
     }
-    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTO_OK, "Scan must run");
+    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTLE_OK, "Scan must run");
     ASSERT_INT_EQ(r->initramfs.images_audited, 8, "Cap of 8 images");
     ASSERT_INT_EQ(r->initramfs.images_skipped, 1, "Ninth image counted as skipped");
     ASSERT_STR_EQ(r->note[SCAN_MOD_INITRAMFS], "8 of 9 images audited", "Note shows the gap");
@@ -485,7 +485,7 @@ static void test_initramfs_symlink_escape(void) {
     snprintf(link, sizeof(link), "%s/boot/initramfs-escape.img", g_root);
     ASSERT_INT_EQ(symlink("/etc/passwd", link), 0, "Absolute symlink out of root");
     forensic_scan_report_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTO_OK, "Scan must run");
+    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTLE_OK, "Scan must run");
     ASSERT_INT_EQ(r->status[SCAN_MOD_INITRAMFS], SCAN_STATUS_NA, "Escape not followed: no initramfs");
     free(r);
     unlink(link);
@@ -495,7 +495,7 @@ static void test_initramfs_symlink_escape(void) {
 /* Fedora (root/) and Ubuntu/Arch (@/) Btrfs subvolumes: descend into real subvol dir, never follow symlink. */
 static void test_btrfs_subvol_root_descent(void) {
     TEST_START("test_btrfs_subvol_root_descent");
-    char top[] = "/tmp/test_booto_btrfs_XXXXXX";
+    char top[] = "/tmp/test_bootle_btrfs_XXXXXX";
     ASSERT_TRUE(mkdtemp(top) != NULL, "Create btrfs top-level dir");
     char p[512];
     snprintf(p, sizeof(p), "%s/root", top);
@@ -513,7 +513,7 @@ static void test_btrfs_subvol_root_descent(void) {
     fclose(fp);
 
     forensic_scan_report_t *r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(forensic_scan_run(NULL, top, NULL, NULL, NULL, NULL, r), BOOTO_OK, "Btrfs subvol scan runs");
+    ASSERT_INT_EQ(forensic_scan_run(NULL, top, NULL, NULL, NULL, NULL, r), BOOTLE_OK, "Btrfs subvol scan runs");
     size_t n = strlen(r->scan_root);
     ASSERT_TRUE(n >= 5 && strcmp(r->scan_root + n - 5, "/root") == 0, "scan_root descended into /root subvol");
     ASSERT_INT_EQ(r->preload.threats_detected, 1, "Preload scanner found hook inside Btrfs root subvol");
@@ -521,12 +521,12 @@ static void test_btrfs_subvol_root_descent(void) {
     free(r);
 
     /* Symlinked subvol name must NOT be followed. */
-    char symtop[] = "/tmp/test_booto_btrsym_XXXXXX";
+    char symtop[] = "/tmp/test_bootle_btrsym_XXXXXX";
     ASSERT_TRUE(mkdtemp(symtop) != NULL, "Create symlink btrfs top dir");
     snprintf(p, sizeof(p), "%s/root", symtop);
     ASSERT_INT_EQ(symlink("/", p), 0, "Plant root -> / symlink");
     r = calloc(1, sizeof(*r));
-    ASSERT_INT_EQ(forensic_scan_run(NULL, symtop, NULL, NULL, NULL, NULL, r), BOOTO_OK, "Symlink subvol scan runs");
+    ASSERT_INT_EQ(forensic_scan_run(NULL, symtop, NULL, NULL, NULL, NULL, r), BOOTLE_OK, "Symlink subvol scan runs");
     ASSERT_STR_EQ(r->scan_root, symtop, "Symlinked Btrfs subvol must not be followed");
     free(r);
 

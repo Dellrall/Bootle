@@ -1,6 +1,0 @@
-#!/bin/sh
-# Opens the Booto case reports in Thunar: the persistence partition when it is mounted, else the RAM folder.
-dir=/tmp/booto-reports
-[ -d /persistence/cases ] && dir=/persistence/cases
-mkdir -p "$dir"
-exec thunar "$dir"

@@ -45,7 +45,7 @@ static struct sigaction g_old_winch_sa;
 static int g_rows = 24;
 static int g_cols = 80;
 
-/* Cells hold Unicode codepoints; term_present() encodes them as UTF-8 (or ASCII with BOOTO_ASCII=1). */
+/* Cells hold Unicode codepoints; term_present() encodes them as UTF-8 (or ASCII with BOOTLE_ASCII=1). */
 static uint32_t *g_front_chars = NULL;
 static uint32_t *g_front_attrs = NULL;
 static uint32_t *g_back_chars = NULL;
@@ -58,7 +58,7 @@ static term_abs_ptr_t g_abs[MAX_ABS_PTRS];
 static int g_abs_count = 0;
 static int g_ptr_x = -1, g_ptr_y = -1; /* last cell any mouse report named; -1 = unknown */
 static int g_ptr_held = 0;              /* left button down on any evdev device */
-static bool g_ptr_drawn = false;        /* evdev pointer: Booto draws it (reverse video); a terminal or gpm draws its own */
+static bool g_ptr_drawn = false;        /* evdev pointer: Bootle draws it (reverse video); a terminal or gpm draws its own */
 static uint32_t g_ptr_glyph = 0;        /* shape drawn at the pointer instead of the cell's char; 0 = none */
 static bool g_ptr_moves = false;        /* pointer reports motion (evdev or mode 1003), so hover highlights track it */
 
@@ -207,7 +207,7 @@ int term_init(void) {
         return -1;
     }
     g_raw_active = true;
-    const char *ascii = getenv("BOOTO_ASCII");
+    const char *ascii = getenv("BOOTLE_ASCII");
     g_ascii_only = ascii && ascii[0] == '1';
     g_tty_dirty = 1;
     g_pending_len = 0;
@@ -439,7 +439,7 @@ void term_draw_box(int x, int y, int w, int h, const char *title, uint32_t borde
     }
 }
 
-/* ASCII stand-ins for terminals without box-drawing glyphs (BOOTO_ASCII=1). */
+/* ASCII stand-ins for terminals without box-drawing glyphs (BOOTLE_ASCII=1). */
 static char ascii_for(uint32_t cp) {
     if (cp < 0x80) return (char)cp;
     unsigned m = line_mask_of(cp);

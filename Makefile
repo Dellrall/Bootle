@@ -48,7 +48,7 @@ OBJECTS = $(patsubst $(SRCDIR)/%.c, $(BUILDDIR)/%.o, $(SOURCES))
 TEST_SOURCES = $(wildcard $(TESTDIR)/*.c)
 TEST_BINS = $(patsubst $(TESTDIR)/%.c, $(BUILDDIR)/%, $(TEST_SOURCES))
 
-TARGET = $(BINDIR)/booto
+TARGET = $(BINDIR)/bootle
 
 .PHONY: all clean test test-gui run version iso dry-run asan fuzz coverage zoo
 

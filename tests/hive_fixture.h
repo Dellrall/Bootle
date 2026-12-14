@@ -4,8 +4,8 @@
  *
  * Build bottom-up: values and child keys first, then their parent, then hv_root on the top key.
  */
-#ifndef BOOTO_HIVE_FIXTURE_H
-#define BOOTO_HIVE_FIXTURE_H
+#ifndef BOOTLE_HIVE_FIXTURE_H
+#define BOOTLE_HIVE_FIXTURE_H
 
 #include <stdint.h>
 #include <stdio.h>
@@ -122,4 +122,4 @@ static size_t hv_root(hv_t *h, uint32_t key) {
     return 0x1000u + h->next;
 }
 
-#endif /* BOOTO_HIVE_FIXTURE_H */
+#endif /* BOOTLE_HIVE_FIXTURE_H */

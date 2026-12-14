@@ -24,7 +24,7 @@ typedef struct {
     const char *threat_name;
     const char *description;
     bool needs_shell_pipe; /* also needs "| sh" / "| bash" on the line: a download alone is normal (dracut livenet) */
-    booto_severity_t severity;
+    bootle_severity_t severity;
 } script_audit_rule_t;
 
 static const script_audit_rule_t G_SCRIPT_RULES[] = {
@@ -96,7 +96,7 @@ static bool mem_contains(const char *hay, size_t hay_len, const char *needle) {
 }
 
 static void add_initramfs_threat(initramfs_scan_result_t *result,
-                                booto_severity_t severity,
+                                bootle_severity_t severity,
                                 const char *file_path,
                                 const char *threat_name,
                                 const char *pattern,
@@ -169,24 +169,24 @@ static size_t align4(size_t v) {
 }
 
 /* Parse one newc archive starting at buf up to and including TRAILER!!!; *consumed gets its padded length. */
-static booto_error_t parse_cpio_archive(const uint8_t *buf, size_t len, size_t base, initramfs_scan_result_t *result, size_t *consumed) {
+static bootle_error_t parse_cpio_archive(const uint8_t *buf, size_t len, size_t base, initramfs_scan_result_t *result, size_t *consumed) {
     size_t off = 0;
     for (;;) {
         if (len - off < CPIO_HDR_LEN) {
             LOG_ERROR("Truncated CPIO archive (no TRAILER!!!) at offset %zu", base + off);
-            return BOOTO_ERR_CORRUPT_DATA;
+            return BOOTLE_ERR_CORRUPT_DATA;
         }
         const char *hdr = (const char *)(buf + off);
         if (memcmp(hdr, "070701", 6) != 0 && memcmp(hdr, "070702", 6) != 0) {
             LOG_ERROR("Invalid CPIO header magic at offset %zu", base + off);
-            return BOOTO_ERR_CORRUPT_DATA;
+            return BOOTLE_ERR_CORRUPT_DATA;
         }
 
         uint32_t fields[13];
         for (int i = 0; i < 13; i++) {
             if (!parse_hex8(hdr + 6 + 8 * i, &fields[i])) {
                 LOG_ERROR("Malformed CPIO header field at offset %zu", base + off);
-                return BOOTO_ERR_CORRUPT_DATA;
+                return BOOTLE_ERR_CORRUPT_DATA;
             }
         }
         uint32_t filesize = fields[6];
@@ -195,21 +195,21 @@ static booto_error_t parse_cpio_archive(const uint8_t *buf, size_t len, size_t b
         size_t avail = len - off - CPIO_HDR_LEN;
         if (namesize == 0 || namesize > avail || hdr[(size_t)CPIO_HDR_LEN + namesize - 1] != '\0') {
             LOG_ERROR("Invalid CPIO name field at offset %zu", base + off);
-            return BOOTO_ERR_CORRUPT_DATA;
+            return BOOTLE_ERR_CORRUPT_DATA;
         }
         const char *file_name = hdr + CPIO_HDR_LEN;
 
         size_t data_offset = align4(off + CPIO_HDR_LEN + namesize);
         if (data_offset > len || filesize > len - data_offset) {
             LOG_ERROR("Truncated CPIO file entry '%s' at offset %zu", file_name, base + off);
-            return BOOTO_ERR_CORRUPT_DATA;
+            return BOOTLE_ERR_CORRUPT_DATA;
         }
         size_t next = align4(data_offset + filesize);
         if (next > len) next = len;
 
         if (strcmp(file_name, "TRAILER!!!") == 0) {
             *consumed = next;
-            return BOOTO_OK;
+            return BOOTLE_OK;
         }
 
         result->files_extracted++;
@@ -230,7 +230,7 @@ static booto_error_t parse_cpio_archive(const uint8_t *buf, size_t len, size_t b
 }
 
 /* Walk concatenated segments: newc archives, zero padding, and a trailing compressed archive (as the kernel does). */
-static booto_error_t audit_segments(const uint8_t *buf, size_t len, int depth, initramfs_scan_result_t *result) {
+static bootle_error_t audit_segments(const uint8_t *buf, size_t len, int depth, initramfs_scan_result_t *result) {
     size_t off = 0;
     while (off < len) {
         if (buf[off] == 0) {
@@ -241,15 +241,15 @@ static booto_error_t audit_segments(const uint8_t *buf, size_t len, int depth, i
         if (len - off >= 6 && (memcmp(buf + off, "070701", 6) == 0 || memcmp(buf + off, "070702", 6) == 0)) {
             if ((off & 3U) != 0) {
                 LOG_ERROR("Misaligned CPIO archive at offset %zu", off);
-                return BOOTO_ERR_CORRUPT_DATA;
+                return BOOTLE_ERR_CORRUPT_DATA;
             }
             if (result->segments_parsed >= CPIO_MAX_SEGMENTS) {
                 LOG_ERROR("Initramfs exceeds %d CPIO segments", CPIO_MAX_SEGMENTS);
-                return BOOTO_ERR_CORRUPT_DATA;
+                return BOOTLE_ERR_CORRUPT_DATA;
             }
             size_t consumed = 0;
-            booto_error_t err = parse_cpio_archive(buf + off, len - off, off, result, &consumed);
-            if (err != BOOTO_OK) return err;
+            bootle_error_t err = parse_cpio_archive(buf + off, len - off, off, result, &consumed);
+            if (err != BOOTLE_OK) return err;
             result->segments_parsed++;
             off += consumed;
             continue;
@@ -264,22 +264,22 @@ static booto_error_t audit_segments(const uint8_t *buf, size_t len, int depth, i
         }
         if (!codec) {
             LOG_ERROR("Unrecognised initramfs data at offset %zu (neither CPIO nor known compression)", off);
-            return BOOTO_ERR_CORRUPT_DATA;
+            return BOOTLE_ERR_CORRUPT_DATA;
         }
         if (depth >= CPIO_MAX_DECOMP_DEPTH) {
             LOG_ERROR("Initramfs segment at offset %zu is compressed twice; the kernel cannot boot it", off);
-            return BOOTO_ERR_CORRUPT_DATA;
+            return BOOTLE_ERR_CORRUPT_DATA;
         }
 
         // shortcut: the decompressor consumes the whole remainder, so segments after a compressed one are not split out; upgrade if such images appear.
         uint8_t *plain = NULL;
         size_t plain_len = 0;
-        booto_error_t err = disk_exec_capture(codec->argv, buf + off, len - off, &plain, &plain_len, INITRD_DECOMP_CAP);
-        if (err == BOOTO_ERR_NOT_FOUND) {
+        bootle_error_t err = disk_exec_capture(codec->argv, buf + off, len - off, &plain, &plain_len, INITRD_DECOMP_CAP);
+        if (err == BOOTLE_ERR_NOT_FOUND) {
             LOG_ERROR("Decompressor '%s' not available; cannot audit %s-compressed initramfs segment", codec->argv[0], codec->name);
             return err;
         }
-        if (err != BOOTO_OK) {
+        if (err != BOOTLE_OK) {
             LOG_ERROR("Failed to decompress %s initramfs segment at offset %zu (err: %d)", codec->name, off, err);
             return err;
         }
@@ -288,36 +288,36 @@ static booto_error_t audit_segments(const uint8_t *buf, size_t len, int depth, i
         free(plain);
         return err;
     }
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-booto_error_t initramfs_audit_buffer(const uint8_t *buf, size_t len, initramfs_scan_result_t *result) {
-    if (!buf || !result) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t initramfs_audit_buffer(const uint8_t *buf, size_t len, initramfs_scan_result_t *result) {
+    if (!buf || !result) return BOOTLE_ERR_INVALID_ARG;
 
     memset(result, 0, sizeof(*result));
     snprintf(result->compression, sizeof(result->compression), "none");
 
-    booto_error_t err = yara_rules_status();
-    if (err != BOOTO_OK) return err;
+    bootle_error_t err = yara_rules_status();
+    if (err != BOOTLE_OK) return err;
     err = audit_segments(buf, len, 0, result);
-    if (err != BOOTO_OK) return err;
+    if (err != BOOTLE_OK) return err;
     if (result->segments_parsed == 0) {
         LOG_ERROR("Initramfs image contains no CPIO archive");
-        return BOOTO_ERR_CORRUPT_DATA;
+        return BOOTLE_ERR_CORRUPT_DATA;
     }
 
     LOG_INFO("Initramfs audit complete: %d CPIO segments (compression: %s), %d files unpacked in RAM, %d scripts analyzed, %d threats found",
              result->segments_parsed, result->compression, result->files_extracted, result->scripts_audited, result->threats_detected);
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-booto_error_t initramfs_audit_file(const char *initrd_path, initramfs_scan_result_t *result) {
-    if (!initrd_path || !result) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t initramfs_audit_file(const char *initrd_path, initramfs_scan_result_t *result) {
+    if (!initrd_path || !result) return BOOTLE_ERR_INVALID_ARG;
 
     LOG_INFO("Auditing in-memory initramfs image: %s", initrd_path);
 
     FILE *fp = fopen(initrd_path, "rb");
-    if (!fp) return BOOTO_ERR_IO;
+    if (!fp) return BOOTLE_ERR_IO;
 
     fseek(fp, 0, SEEK_END);
     long fsize = ftell(fp);
@@ -325,13 +325,13 @@ booto_error_t initramfs_audit_file(const char *initrd_path, initramfs_scan_resul
 
     if (fsize <= 0 || fsize > INITRD_FILE_CAP) {
         fclose(fp);
-        return BOOTO_ERR_CORRUPT_DATA;
+        return BOOTLE_ERR_CORRUPT_DATA;
     }
 
     uint8_t *buf = (uint8_t *)malloc((size_t)fsize);
     if (!buf) {
         fclose(fp);
-        return BOOTO_ERR_OUT_OF_MEMORY;
+        return BOOTLE_ERR_OUT_OF_MEMORY;
     }
 
     size_t r = fread(buf, 1, (size_t)fsize, fp);
@@ -339,10 +339,10 @@ booto_error_t initramfs_audit_file(const char *initrd_path, initramfs_scan_resul
 
     if (r != (size_t)fsize) {
         free(buf);
-        return BOOTO_ERR_IO;
+        return BOOTLE_ERR_IO;
     }
 
-    booto_error_t ret = initramfs_audit_buffer(buf, (size_t)fsize, result);
+    bootle_error_t ret = initramfs_audit_buffer(buf, (size_t)fsize, result);
     free(buf);
     return ret;
 }

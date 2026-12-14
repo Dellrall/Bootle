@@ -3,10 +3,10 @@
  * @brief Offline package integrity check: re-hashes packaged system files against dpkg's md5sums lists
  *        (<root>/var/lib/dpkg/info) and pacman's mtree sha256 digests (<root>/var/lib/pacman/local).
  */
-#ifndef BOOTO_PKG_INTEGRITY_H
-#define BOOTO_PKG_INTEGRITY_H
+#ifndef BOOTLE_PKG_INTEGRITY_H
+#define BOOTLE_PKG_INTEGRITY_H
 
-#include "booto.h"
+#include "bootle.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,7 +20,7 @@ typedef struct {
     char expected_hash[65]; /**< MD5 (dpkg, 32 hex) or SHA-256 (pacman, 64 hex) recorded by the package manager */
     char actual_hash[65];   /**< Same algorithm, on disk; "" when the file is no longer a regular file */
     char reason[48];
-    booto_severity_t severity; /**< CRITICAL for a changed program or library; MEDIUM for a config file */
+    bootle_severity_t severity; /**< CRITICAL for a changed program or library; MEDIUM for a config file */
 } pkg_finding_t;
 
 typedef struct {
@@ -38,13 +38,13 @@ typedef struct {
  *        Paths resolve inside target_rootfs only (openat2 RESOLVE_IN_ROOT), so planted absolute symlinks cannot
  *        point the check at the live system. Diverted files (<root>/var/lib/dpkg/diversions) are skipped.
  *        Limit: trusts the package database on the target; an attacker with root can rewrite it.
- * @return BOOTO_OK; BOOTO_ERR_NOT_FOUND if the root has neither a dpkg nor a pacman database; BOOTO_ERR_IO if any
+ * @return BOOTLE_OK; BOOTLE_ERR_NOT_FOUND if the root has neither a dpkg nor a pacman database; BOOTLE_ERR_IO if any
  *         listed system file or pacman mtree could not be read (findings are still filled in).
  */
-booto_error_t pkg_integrity_scan_rootfs(const char *target_rootfs, pkg_scan_result_t *result);
+bootle_error_t pkg_integrity_scan_rootfs(const char *target_rootfs, pkg_scan_result_t *result);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* BOOTO_PKG_INTEGRITY_H */
+#endif /* BOOTLE_PKG_INTEGRITY_H */

@@ -29,8 +29,8 @@ static void test_sha256_known_vector(void) {
 static void test_elf_parser_on_binary(void) {
     TEST_START("test_elf_parser_on_binary");
     elf_binary_info_t info;
-    booto_error_t err = elf_parse_file("/proc/self/exe", &info);
-    ASSERT_INT_EQ(err, BOOTO_OK, "Parsing valid ELF binary must succeed");
+    bootle_error_t err = elf_parse_file("/proc/self/exe", &info);
+    ASSERT_INT_EQ(err, BOOTLE_OK, "Parsing valid ELF binary must succeed");
     ASSERT_TRUE(info.is_64bit, "Target ELF binary must be 64-bit");
     ASSERT_TRUE(info.is_little_endian, "Target ELF binary must be Little Endian");
     ASSERT_TRUE(info.section_count > 0, "ELF section count must be > 0");
@@ -58,13 +58,13 @@ static void test_rootkit_lkm_detection(void) {
     kernel_scan_result_t res;
     memset(&res, 0, sizeof(res));
 
-    booto_error_t err = kernel_inspect_lkm_file("/tmp/mock_lkm_test/fake_diamorphine.ko", &res);
+    bootle_error_t err = kernel_inspect_lkm_file("/tmp/mock_lkm_test/fake_diamorphine.ko", &res);
     (void)err;
 
     kernel_inspect_directory(NULL, "/tmp/mock_lkm_test", &res);
     kernel_inspect_vmlinuz("/tmp/mock_lkm_test/vmlinuz", &res);
 
-    const char *sev_str = booto_severity_str(SEVERITY_CRITICAL);
+    const char *sev_str = bootle_severity_str(SEVERITY_CRITICAL);
     ASSERT_TRUE(sev_str != NULL, "Severity string must not be null");
 
     ASSERT_TRUE(system("rm -rf /tmp/mock_lkm_test") == 0, "cleanup failed");
@@ -82,7 +82,7 @@ static void test_elf_wrapping_shoff_rejected(void) {
     eh->e_shnum = 4;
     eh->e_shoff = UINT64_MAX - 0xFF; // e_shoff + 4*64 wraps to a small value
     elf_binary_info_t info;
-    ASSERT_INT_EQ(elf_parse_buffer(buf, sizeof(buf), &info), BOOTO_ERR_CORRUPT_DATA, "Wrapping e_shoff must be rejected");
+    ASSERT_INT_EQ(elf_parse_buffer(buf, sizeof(buf), &info), BOOTLE_ERR_CORRUPT_DATA, "Wrapping e_shoff must be rejected");
     elf_free_info(&info);
     TEST_PASS("test_elf_wrapping_shoff_rejected");
 }
@@ -107,18 +107,18 @@ static void test_elf_unterminated_shstrtab(void) {
     memcpy(buf + len - 4, "AAAA", 4);
 
     elf_binary_info_t info;
-    booto_error_t err = elf_parse_buffer(buf, len, &info);
+    bootle_error_t err = elf_parse_buffer(buf, len, &info);
     free(buf);
-    ASSERT_INT_EQ(err, BOOTO_OK, "Unterminated string table must parse without over-read");
+    ASSERT_INT_EQ(err, BOOTLE_OK, "Unterminated string table must parse without over-read");
     ASSERT_STR_EQ(info.sections[0].name, "AAAA", "Name must be bounded by the table size");
     elf_free_info(&info);
     TEST_PASS("test_elf_unterminated_shstrtab");
 }
 
-/* A compressed module is read by Booto and piped to the sandboxed decompressor, so a 0600 file still scans. */
+/* A compressed module is read by Bootle and piped to the sandboxed decompressor, so a 0600 file still scans. */
 static void test_compressed_lkm_piped(void) {
     TEST_START("test_compressed_lkm_piped");
-    char dir[] = "/tmp/booto_lkm_gz_XXXXXX";
+    char dir[] = "/tmp/bootle_lkm_gz_XXXXXX";
     ASSERT_TRUE(mkdtemp(dir) != NULL, "mkdtemp");
     char cmd[256];
     /* /bin/true plus a .modinfo without license= : parsing it yields LKM_MISSING_LICENSE. */
@@ -167,7 +167,7 @@ static int unsigned_severity(const kernel_scan_result_t *r, const char *frag) {
 /* Unsigned modules count only when the kernel signs its modules: a self-built kernel signs none. */
 static void test_unsigned_lkm_flagged(void) {
     TEST_START("test_unsigned_lkm_flagged");
-    char dir[] = "/tmp/booto_lkm_sig_XXXXXX";
+    char dir[] = "/tmp/bootle_lkm_sig_XXXXXX";
     ASSERT_TRUE(mkdtemp(dir) != NULL, "mkdtemp");
     char cmd[512];
     snprintf(cmd, sizeof(cmd),
@@ -213,7 +213,7 @@ static void test_unsigned_lkm_flagged(void) {
 /* Each /lib/modules/<kver>/ is judged alone; out-of-tree dirs right under <kver>/ are MEDIUM, in-tree stays HIGH. */
 static void test_unsigned_lkm_per_kver(void) {
     TEST_START("test_unsigned_lkm_per_kver");
-    char dir[] = "/tmp/booto_lkm_kver_XXXXXX";
+    char dir[] = "/tmp/bootle_lkm_kver_XXXXXX";
     ASSERT_TRUE(mkdtemp(dir) != NULL, "mkdtemp");
     char cmd[1024];
     // 6.1-distro: signed in-tree module plus unsigned ones; 6.9-custom: a self-built kernel, nothing signed.
@@ -256,7 +256,7 @@ static void test_unsigned_lkm_per_kver(void) {
 /* Real modules sit 7-9 levels under /lib/modules/<kver>/ (brcmfmac/wcc); a rootkit planted there is still read. */
 static void test_deep_lkm_scanned(void) {
     TEST_START("test_deep_lkm_scanned");
-    char dir[] = "/tmp/booto_lkm_deep_XXXXXX";
+    char dir[] = "/tmp/bootle_lkm_deep_XXXXXX";
     ASSERT_TRUE(mkdtemp(dir) != NULL, "mkdtemp");
     char cmd[512];
     snprintf(cmd, sizeof(cmd),
@@ -280,7 +280,7 @@ static void test_deep_lkm_scanned(void) {
 /* An absolute module symlink resolves inside the target, as its own kernel would, not on the live system. */
 static void test_lkm_symlink_in_root(void) {
     TEST_START("test_lkm_symlink_in_root");
-    char dir[] = "/tmp/booto_lkm_link_XXXXXX";
+    char dir[] = "/tmp/bootle_lkm_link_XXXXXX";
     ASSERT_TRUE(mkdtemp(dir) != NULL, "mkdtemp");
     char cmd[512], mods[96];
     snprintf(cmd, sizeof(cmd),
@@ -312,7 +312,7 @@ static void test_lkm_symlink_in_root(void) {
 /* A target symlink to /dev/zero or a FIFO must be refused, not read forever. */
 static void test_fopen_regular_refuses_special(void) {
     TEST_START("test_fopen_regular_refuses_special");
-    char dir[] = "/tmp/booto_fopenreg_XXXXXX";
+    char dir[] = "/tmp/bootle_fopenreg_XXXXXX";
     ASSERT_TRUE(mkdtemp(dir) != NULL, "temp dir");
     char lnk[64], fifo[64], reg[64];
     snprintf(lnk, sizeof(lnk), "%s/zero", dir);
@@ -387,7 +387,7 @@ static void test_elf_tables_not_hidden(void) {
         uint8_t *b = build_big_ko(cases[c].nsec, cases[c].nsym, cases[c].strtab, &len);
         ASSERT_TRUE(b != NULL, "alloc");
         elf_binary_info_t info;
-        ASSERT_INT_EQ(elf_parse_buffer(b, len, &info), BOOTO_OK, "module parses");
+        ASSERT_INT_EQ(elf_parse_buffer(b, len, &info), BOOTLE_OK, "module parses");
         free(b);
         char last[16];
         snprintf(last, sizeof(last), "s%d", cases[c].nsym - 1);

@@ -1,17 +1,17 @@
 name: False Positive Report
-description: Report a legitimate binary, driver, or system configuration flagged by Booto
+description: Report a legitimate binary, driver, or system configuration flagged by Bootle
 title: "[False Positive]: "
 labels: ["false-positive"]
 body:
   - type: markdown
     attributes:
       value: |
-        False-positive reports from real-world clean systems directly improve Booto's detection rules. Please avoid pasting secrets or private personal data.
+        False-positive reports from real-world clean systems directly improve Bootle's detection rules. Please avoid pasting secrets or private personal data.
 
   - type: input
     id: version
     attributes:
-      label: Booto Version
+      label: Bootle Version
       placeholder: v1.14.1
     validations:
       required: true
@@ -37,7 +37,7 @@ body:
     id: finding_detail
     attributes:
       label: Flagged Path, Hash & Finding Detail
-      description: Copy the finding entry from the JSON/Markdown case report (or `booto --inspect-file <path>` output if available).
+      description: Copy the finding entry from the JSON/Markdown case report (or `bootle --inspect-file <path>` output if available).
       render: text
     validations:
       required: true

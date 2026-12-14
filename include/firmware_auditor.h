@@ -3,12 +3,12 @@
  * @brief Read-only audit of the host machine's firmware: Secure Boot key state
  *        (efivars), PKfail test keys, dbx presence, DMA protection (ACPI DMAR/IVRS,
  *        Thunderbolt) and silicon locks (SMM lock, SMRAM range, BIOS write protection).
- *        Describes the machine Booto booted on, not the scanned disk.
+ *        Describes the machine Bootle booted on, not the scanned disk.
  */
-#ifndef BOOTO_FIRMWARE_AUDITOR_H
-#define BOOTO_FIRMWARE_AUDITOR_H
+#ifndef BOOTLE_FIRMWARE_AUDITOR_H
+#define BOOTLE_FIRMWARE_AUDITOR_H
 
-#include "booto.h"
+#include "bootle.h"
 #include "yara_scan.h"
 
 #ifdef __cplusplus
@@ -57,11 +57,11 @@ typedef struct {
 
 /* What to send so a chipset can be confirmed; commands exist on the live ISO (no lspci, no sudo). */
 #define FW_CHIPSET_HELP \
-    "Booto has not been confirmed on this chipset. To help, run as root:\n" \
+    "Bootle has not been confirmed on this chipset. To help, run as root:\n" \
     "  od -A x -t x1 /sys/bus/pci/devices/0000:00:00.0/config\n" \
     "  od -A x -t x1 /sys/bus/pci/devices/0000:00:1f.0/config\n" \
     "  grep -m2 -E '^(cpu family|model)[[:space:]]*:' /proc/cpuinfo\n" \
-    "and paste the output in an issue at https://github.com/Dellrall/Booto/issues\n"
+    "and paste the output in an issue at https://github.com/Dellrall/Bootle/issues\n"
 
 typedef struct {
     const char *efivars_dir;
@@ -82,10 +82,10 @@ typedef struct {
  *              /sys/bus/thunderbolt/devices, /proc/cpuinfo, /dev/cpu, /sys/bus/pci/devices,
  *              /sys/class/tpm/tpm0, /sys/kernel/security/tpm0/binary_bios_measurements,
  *              /sys/class/mei/mei0, /sys/bus/pci/drivers/ccp.
- * @return BOOTO_OK whenever out != NULL (unreadable checks carry UNKNOWN);
- *         BOOTO_ERR_INVALID_ARG if out is NULL.
+ * @return BOOTLE_OK whenever out != NULL (unreadable checks carry UNKNOWN);
+ *         BOOTLE_ERR_INVALID_ARG if out is NULL.
  */
-booto_error_t firmware_audit(const firmware_paths_t *paths, firmware_report_t *out);
+bootle_error_t firmware_audit(const firmware_paths_t *paths, firmware_report_t *out);
 
 /* Crypto-agile TCG event log (untrusted bytes): copies the SHA-256 digest of each EFI application the firmware
  * loaded (EV_EFI_BOOT_SERVICES_APPLICATION, the image's Authenticode hash) into apps, at most max_apps.
@@ -111,17 +111,17 @@ typedef struct {
  * @brief Flag UEFI variables that hide code: a PE or ELF image anywhere in the data, or a large
  *        high-entropy blob that is not a signature database. Read-only.
  * @param efivars_dir NULL = /sys/firmware/efi/efivars.
- * @return BOOTO_OK; BOOTO_ERR_NOT_FOUND if the directory cannot be opened; BOOTO_ERR_INVALID_ARG if out is NULL.
+ * @return BOOTLE_OK; BOOTLE_ERR_NOT_FOUND if the directory cannot be opened; BOOTLE_ERR_INVALID_ARG if out is NULL.
  */
-booto_error_t firmware_nvram_scan(const char *efivars_dir, fw_nvram_report_t *out);
+bootle_error_t firmware_nvram_scan(const char *efivars_dir, fw_nvram_report_t *out);
 
 /**
  * @brief Read the SPI flash with `flashrom -p internal -r out_path` (never writes the chip) and hash the image.
  *        If the full read fails (locked ME region), retries with `--ifd -i bios` and sets *bios_only.
- * @return BOOTO_OK with sha256_hex set; BOOTO_ERR_NOT_FOUND if flashrom is not installed;
- *         BOOTO_ERR_IO if flashrom failed (not root, or chipset locked) or the image cannot be hashed.
+ * @return BOOTLE_OK with sha256_hex set; BOOTLE_ERR_NOT_FOUND if flashrom is not installed;
+ *         BOOTLE_ERR_IO if flashrom failed (not root, or chipset locked) or the image cannot be hashed.
  */
-booto_error_t firmware_spi_dump(const char *out_path, char sha256_hex[65], bool *bios_only);
+bootle_error_t firmware_spi_dump(const char *out_path, char sha256_hex[65], bool *bios_only);
 
 typedef struct {
     int volumes;          /* UEFI firmware volumes (_FVH) */
@@ -145,9 +145,9 @@ int firmware_ifd_descriptor_writable(const uint8_t *d, size_t len);
  * @brief Walk a dumped SPI image: count firmware volumes, inflate LZMA sections with the sandboxed
  *        `xz --format=lzma`, count PE images and match the signed YARA rules against both. A Windows PE inside firmware is how WPBT-style and
  *        MosaicRegressor-style implants drop a payload into the OS (some vendor tools do this too).
- * @return BOOTO_OK; BOOTO_ERR_IO if the image cannot be read; BOOTO_ERR_INVALID_ARG on NULL.
+ * @return BOOTLE_OK; BOOTLE_ERR_IO if the image cannot be read; BOOTLE_ERR_INVALID_ARG on NULL.
  */
-booto_error_t firmware_spi_analyze(const char *image_path, fw_spi_report_t *out);
+bootle_error_t firmware_spi_analyze(const char *image_path, fw_spi_report_t *out);
 
 typedef enum {
     FW_HV_NONE,        /* no hypervisor seen */
@@ -165,13 +165,13 @@ typedef struct {
 } fw_hv_report_t;
 
 /**
- * @brief Look for a hypervisor under Booto: the CPUID hypervisor bit and vendor, /sys/hypervisor/type,
+ * @brief Look for a hypervisor under Bootle: the CPUID hypervisor bit and vendor, /sys/hypervisor/type,
  *        and how long CPUID takes (it always exits to a VT-x/AMD-V hypervisor). Read-only, about 0.1 s.
  *        A hypervisor can fake all of this, so a clean result proves nothing.
  * @param sys_type_path NULL = /sys/hypervisor/type.
- * @return BOOTO_OK; BOOTO_ERR_INVALID_ARG if out is NULL.
+ * @return BOOTLE_OK; BOOTLE_ERR_INVALID_ARG if out is NULL.
  */
-booto_error_t firmware_hv_probe(const char *sys_type_path, fw_hv_report_t *out);
+bootle_error_t firmware_hv_probe(const char *sys_type_path, fw_hv_report_t *out);
 fw_hv_state_t firmware_hv_classify(const fw_hv_report_t *r);
 
 const char *firmware_check_name(fw_check_id_t id);
@@ -181,4 +181,4 @@ const char *firmware_result_str(fw_result_t r);   /* "pass" "fail" "unknown" "n/
 }
 #endif
 
-#endif /* BOOTO_FIRMWARE_AUDITOR_H */
+#endif /* BOOTLE_FIRMWARE_AUDITOR_H */

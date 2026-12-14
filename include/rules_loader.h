@@ -2,17 +2,17 @@
  * @file rules_loader.h
  * @brief Sealed JSON detection rules (DBX, LKM, MBR, rootkit files) with built-in fallback tables.
  *
- * Each rules file is searched in: $BOOTO_RULES_DIR, /persistence/rules,
- * /usr/share/booto/rules, ./rules (first directory containing the file wins;
- * BOOTO_RULES_DIR_ONLY=1 restricts the search to $BOOTO_RULES_DIR).
+ * Each rules file is searched in: $BOOTLE_RULES_DIR, /persistence/rules,
+ * /usr/share/bootle/rules, ./rules (first directory containing the file wins;
+ * BOOTLE_RULES_DIR_ONLY=1 restricts the search to $BOOTLE_RULES_DIR).
  * A found file MUST have a matching "<file>.sha256" seal (sha256sum format; only
  * the hex digest is compared, the path column is ignored), otherwise loading fails
- * with BOOTO_ERR_CORRUPT_DATA. A file absent everywhere selects the built-in table.
+ * with BOOTLE_ERR_CORRUPT_DATA. A file absent everywhere selects the built-in table.
  */
-#ifndef BOOTO_RULES_LOADER_H
-#define BOOTO_RULES_LOADER_H
+#ifndef BOOTLE_RULES_LOADER_H
+#define BOOTLE_RULES_LOADER_H
 
-#include "booto.h"
+#include "bootle.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -113,15 +113,15 @@ typedef struct {
     rules_ioc_entry_t entries[RULES_MAX_ENTRIES];
 } rules_ioc_set_t;
 
-/* Lazily load once and cache (including a failed result). *out is never NULL on BOOTO_OK. */
-booto_error_t rules_get_dbx(const rules_dbx_set_t **out); /* uefi_dbx_revocations.json */
-booto_error_t rules_get_lkm(const rules_lkm_set_t **out); /* lkm_rootkit_signatures.json */
-booto_error_t rules_get_mbr(const rules_mbr_set_t **out); /* mbr_bootkit_signatures.json */
-booto_error_t rules_get_ioc(const rules_ioc_set_t **out); /* rootkit_file_iocs.json */
+/* Lazily load once and cache (including a failed result). *out is never NULL on BOOTLE_OK. */
+bootle_error_t rules_get_dbx(const rules_dbx_set_t **out); /* uefi_dbx_revocations.json */
+bootle_error_t rules_get_lkm(const rules_lkm_set_t **out); /* lkm_rootkit_signatures.json */
+bootle_error_t rules_get_mbr(const rules_mbr_set_t **out); /* mbr_bootkit_signatures.json */
+bootle_error_t rules_get_ioc(const rules_ioc_set_t **out); /* rootkit_file_iocs.json */
 
 /* Find `file` on the rules search path, read it (NUL-terminated, at most 1 MiB) and check its "<file>.sig".
- * BOOTO_ERR_NOT_FOUND when absent everywhere; BOOTO_ERR_CORRUPT_DATA when unsigned or altered. Caller frees *buf. */
-booto_error_t rules_read_signed(const char *file, char **buf, size_t *len, char *path, size_t path_cap);
+ * BOOTLE_ERR_NOT_FOUND when absent everywhere; BOOTLE_ERR_CORRUPT_DATA when unsigned or altered. Caller frees *buf. */
+bootle_error_t rules_read_signed(const char *file, char **buf, size_t *len, char *path, size_t path_cap);
 
 /* Version from the "// booto_rules_version: N" first line of bootkits.yar (untrusted bytes; only that line is read).
  * -1 when the line is missing or malformed. */
@@ -147,8 +147,8 @@ typedef struct {
  *        "__children" arrays hold more rows. A row with a "Handler Symbol" column (check_syscall,
  *        check_idt) is flagged only when that symbol is "UNKNOWN"; any other row is flagged, since the
  *        linux.malware.* plugins print only what they find. The first max rows go to out.
- * @return BOOTO_OK with *flagged set; BOOTO_ERR_CORRUPT_DATA if text is not such JSON.
+ * @return BOOTLE_OK with *flagged set; BOOTLE_ERR_CORRUPT_DATA if text is not such JSON.
  */
-booto_error_t rules_parse_volatility(const char *text, size_t len, volatility_row_t *out, int max, int *flagged);
+bootle_error_t rules_parse_volatility(const char *text, size_t len, volatility_row_t *out, int max, int *flagged);
 
-#endif /* BOOTO_RULES_LOADER_H */
+#endif /* BOOTLE_RULES_LOADER_H */

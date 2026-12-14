@@ -43,8 +43,8 @@ static void test_clean_grub2_mbr(void) {
     mbr_scan_result_t res;
     memset(&res, 0, sizeof(res));
 
-    booto_error_t err = mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res);
-    ASSERT_INT_EQ(err, BOOTO_OK, "MBR audit buffer must return OK");
+    bootle_error_t err = mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res);
+    ASSERT_INT_EQ(err, BOOTLE_OK, "MBR audit buffer must return OK");
     ASSERT_TRUE(res.mbr_info.has_valid_signature, "Boot signature 0x55AA must be valid");
     ASSERT_INT_EQ(res.mbr_info.detected_bootloader, BOOTLOADER_GRUB2, "Bootloader must be identified as GRUB2");
     ASSERT_INT_EQ(res.mbr_info.valid_partition_count, 2, "Must detect 2 valid partitions");
@@ -79,8 +79,8 @@ static void test_clean_windows_mbr(void) {
     mbr_scan_result_t res;
     memset(&res, 0, sizeof(res));
 
-    booto_error_t err = mbr_audit_buffer(mbr, sizeof(mbr), "/dev/nvme0n1", &res);
-    ASSERT_INT_EQ(err, BOOTO_OK, "MBR audit buffer must return OK");
+    bootle_error_t err = mbr_audit_buffer(mbr, sizeof(mbr), "/dev/nvme0n1", &res);
+    ASSERT_INT_EQ(err, BOOTLE_OK, "MBR audit buffer must return OK");
     ASSERT_INT_EQ(res.mbr_info.detected_bootloader, BOOTLOADER_WINDOWS_NT, "Must identify Windows NT bootloader");
     ASSERT_INT_EQ(res.threats_detected, 0, "Clean Windows MBR must have 0 threats");
 
@@ -109,8 +109,8 @@ static void test_rovnix_bootkit_detection(void) {
     mbr_scan_result_t res;
     memset(&res, 0, sizeof(res));
 
-    booto_error_t err = mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res);
-    ASSERT_INT_EQ(err, BOOTO_OK, "Audit buffer must succeed");
+    bootle_error_t err = mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res);
+    ASSERT_INT_EQ(err, BOOTLE_OK, "Audit buffer must succeed");
     ASSERT_TRUE(res.threats_detected > 0, "Rovnix bootkit must be detected");
     ASSERT_STR_EQ(res.findings[0].rule_id, "MBR_BOOTKIT_ROVNIX", "Must match MBR_BOOTKIT_ROVNIX rule");
     ASSERT_INT_EQ(res.findings[0].severity, SEVERITY_CRITICAL, "Rovnix severity must be CRITICAL");
@@ -197,8 +197,8 @@ static void test_mbr_gap_hidden_payload(void) {
     mbr_scan_result_t res;
     memset(&res, 0, sizeof(res));
 
-    booto_error_t err = mbr_audit_gap_buffer(gap, sizeof(gap), 1, "/dev/sda", &res);
-    ASSERT_INT_EQ(err, BOOTO_OK, "Gap buffer audit must succeed");
+    bootle_error_t err = mbr_audit_gap_buffer(gap, sizeof(gap), 1, "/dev/sda", &res);
+    ASSERT_INT_EQ(err, BOOTLE_OK, "Gap buffer audit must succeed");
     ASSERT_TRUE(res.threats_detected > 0, "Hidden gap payload must be detected");
     ASSERT_STR_EQ(res.findings[0].rule_id, "MBR_GAP_ANOMALOUS_PAYLOAD", "Must match MBR_GAP_ANOMALOUS_PAYLOAD");
     ASSERT_TRUE(res.mbr_info.has_mbr_gap_payload, "MBR gap payload flag must be set");
@@ -218,7 +218,7 @@ static void test_mbr_gap_grub_string_evasion(void) {
 
     mbr_scan_result_t res;
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_gap_buffer(gap, sizeof(gap), 1, "/dev/sda", &res), BOOTO_OK, "Gap audit must succeed");
+    ASSERT_INT_EQ(mbr_audit_gap_buffer(gap, sizeof(gap), 1, "/dev/sda", &res), BOOTLE_OK, "Gap audit must succeed");
     ASSERT_INT_EQ(res.threats_detected, 1, "Embedded loader strings must not suppress the packed-payload finding");
     ASSERT_STR_EQ(res.findings[0].rule_id, "MBR_GAP_ANOMALOUS_PAYLOAD", "Rule ID");
 
@@ -245,7 +245,7 @@ static void test_mbr_gap_grub_core_clean(void) {
 
     mbr_scan_result_t res;
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_gap_buffer(gap, sizeof(gap), 1, "/dev/sda", &res), BOOTO_OK, "Gap audit must succeed");
+    ASSERT_INT_EQ(mbr_audit_gap_buffer(gap, sizeof(gap), 1, "/dev/sda", &res), BOOTLE_OK, "Gap audit must succeed");
     ASSERT_INT_EQ(res.threats_detected, 0, "Structurally recognised GRUB core.img must not be flagged");
     ASSERT_TRUE(!res.mbr_info.has_mbr_gap_payload, "Payload flag must stay clear");
 
@@ -262,7 +262,7 @@ static void test_mbr_gap_jump_byte_text_clean(void) {
 
     mbr_scan_result_t res;
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_gap_buffer(gap, sizeof(gap), 1, "/dev/sda", &res), BOOTO_OK, "Gap audit must succeed");
+    ASSERT_INT_EQ(mbr_audit_gap_buffer(gap, sizeof(gap), 1, "/dev/sda", &res), BOOTLE_OK, "Gap audit must succeed");
     ASSERT_INT_EQ(res.threats_detected, 0, "Low-entropy data whose sectors start with 0xEB must not be flagged");
 
     TEST_PASS("test_mbr_gap_jump_byte_text_clean");
@@ -276,7 +276,7 @@ static void test_mbr_gap_all_zero_clean(void) {
 
     mbr_scan_result_t res;
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_gap_buffer(gap, sizeof(gap), 1, "/dev/sda", &res), BOOTO_OK, "Gap audit must succeed");
+    ASSERT_INT_EQ(mbr_audit_gap_buffer(gap, sizeof(gap), 1, "/dev/sda", &res), BOOTLE_OK, "Gap audit must succeed");
     ASSERT_INT_EQ(res.threats_detected, 0, "All-zero gap is clean");
     ASSERT_TRUE(!res.mbr_info.has_mbr_gap_payload, "Payload flag must stay clear");
 
@@ -299,8 +299,8 @@ static void test_vbr_gapz_detection(void) {
     mbr_scan_result_t res;
     memset(&res, 0, sizeof(res));
 
-    booto_error_t err = mbr_audit_vbr_buffer(vbr, sizeof(vbr), 2048, "/dev/sda1", &res);
-    ASSERT_INT_EQ(err, BOOTO_OK, "VBR audit must succeed");
+    bootle_error_t err = mbr_audit_vbr_buffer(vbr, sizeof(vbr), 2048, "/dev/sda1", &res);
+    ASSERT_INT_EQ(err, BOOTLE_OK, "VBR audit must succeed");
     ASSERT_TRUE(res.threats_detected > 0, "GAPZ VBR bootkit must be detected");
     ASSERT_STR_EQ(res.findings[0].rule_id, "VBR_BOOTKIT_GAPZ", "Must match VBR_BOOTKIT_GAPZ");
 
@@ -332,7 +332,7 @@ static void test_corrupt_signature_and_partitions(void) {
 static void test_device_open_failure_is_error(void) {
     TEST_START("test_device_open_failure_is_error");
     mbr_scan_result_t res;
-    ASSERT_INT_EQ(mbr_audit_device("/nonexistent/booto_disk", &res), BOOTO_ERR_NOT_FOUND,
+    ASSERT_INT_EQ(mbr_audit_device("/nonexistent/bootle_disk", &res), BOOTLE_ERR_NOT_FOUND,
                   "Unreadable device must fail instead of reporting a clean mock");
     ASSERT_INT_EQ(res.threats_detected, 0, "No findings may be fabricated");
     ASSERT_INT_EQ(res.sectors_scanned, 0, "No sectors were scanned");
@@ -364,19 +364,19 @@ static void write_gap_image(const char *path, long size) {
 
 static void test_device_deep_gap_and_short_read(void) {
     TEST_START("test_device_deep_gap_and_short_read");
-    char path[] = "/tmp/test_booto_mbr_XXXXXX";
+    char path[] = "/tmp/test_bootle_mbr_XXXXXX";
     int fd = mkstemp(path);
     ASSERT_TRUE(fd >= 0, "temp image created");
     close(fd);
     mbr_scan_result_t res;
 
     write_gap_image(path, 2049 * 512);
-    ASSERT_INT_EQ(mbr_audit_device(path, &res), BOOTO_OK, "Full image audits cleanly");
+    ASSERT_INT_EQ(mbr_audit_device(path, &res), BOOTLE_OK, "Full image audits cleanly");
     ASSERT_TRUE(res.threats_detected > 0, "Payload at LBA 500 must be found");
     ASSERT_STR_EQ(res.findings[0].rule_id, "MBR_GAP_ANOMALOUS_PAYLOAD", "Deep gap payload rule");
 
     write_gap_image(path, 2048 * 512); // VBR sector missing
-    ASSERT_INT_EQ(mbr_audit_device(path, &res), BOOTO_ERR_IO, "Unreadable VBR must be an error, never clean");
+    ASSERT_INT_EQ(mbr_audit_device(path, &res), BOOTLE_ERR_IO, "Unreadable VBR must be an error, never clean");
     ASSERT_TRUE(res.threats_detected > 0, "Findings from readable sectors are kept");
 
     unlink(path);
@@ -406,21 +406,21 @@ static void test_bootloader_classification(void) {
     mbr_with(mbr, legacy, sizeof(legacy));
     memcpy(&mbr[0x17C], grub_str, sizeof(grub_str));
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTO_OK, "audit");
+    ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTLE_OK, "audit");
     ASSERT_INT_EQ(res.mbr_info.detected_bootloader, BOOTLOADER_GRUB_LEGACY, "EB 48 90 + GRUB strings is GRUB Legacy");
 
     static const uint8_t grub2[] = { 0xEB, 0x63, 0x90 };
     mbr_with(mbr, grub2, sizeof(grub2));
     memcpy(&mbr[0x17C], grub_str, sizeof(grub_str));
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTO_OK, "audit");
+    ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTLE_OK, "audit");
     ASSERT_INT_EQ(res.mbr_info.detected_bootloader, BOOTLOADER_GRUB2, "GRUB 2 boot.img stays GRUB 2");
 
     // Benign: a custom loader with a standard prologue that only reads the disk (INT 13h AH=42h).
     static const uint8_t reader[] = { 0xFA, 0x33, 0xC0, 0x8E, 0xD0, 0xBC, 0x00, 0x7C, 0xB4, 0x42, 0xCD, 0x13 };
     mbr_with(mbr, reader, sizeof(reader));
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTO_OK, "audit");
+    ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTLE_OK, "audit");
     ASSERT_INT_EQ(res.mbr_info.detected_bootloader, BOOTLOADER_UNKNOWN, "Bare prologue is not a known loader");
     ASSERT_INT_EQ(res.threats_detected, 0, "A disk read is not flagged");
 
@@ -432,7 +432,7 @@ static void test_bootloader_classification(void) {
     for (int i = 0; i < 2; i++) {
         mbr_with(mbr, writers[i], wlen[i]);
         memset(&res, 0, sizeof(res));
-        ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTO_OK, "audit");
+        ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTLE_OK, "audit");
         ASSERT_TRUE(res.threats_detected > 0, "INT 13h write behind a bare prologue is flagged");
         ASSERT_STR_EQ(res.findings[0].rule_id, "MBR_HEURISTIC_DISK_WRITE", "disk write rule");
     }
@@ -440,7 +440,7 @@ static void test_bootloader_classification(void) {
     // A gap shorter than a sector at LBA 0 must not wrap the logged end LBA.
     static const uint8_t zero[100] = { 0 };
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_gap_buffer(zero, sizeof(zero), 0, "/dev/sda", &res), BOOTO_OK, "short gap");
+    ASSERT_INT_EQ(mbr_audit_gap_buffer(zero, sizeof(zero), 0, "/dev/sda", &res), BOOTLE_OK, "short gap");
     TEST_PASS("test_bootloader_classification");
 }
 
@@ -461,7 +461,7 @@ static void test_whole_disk_superfloppy(void) {
         disk[510] = 0x00;                                   // no 0x55AA: BIOS would not boot this sector
         memcpy(&disk[fs[i].off], fs[i].magic, fs[i].len);
         memset(&res, 0, sizeof(res));
-        ASSERT_INT_EQ(mbr_audit_buffer(disk, PROBE_LEN, "/dev/sdb", &res), BOOTO_OK, "audit");
+        ASSERT_INT_EQ(mbr_audit_buffer(disk, PROBE_LEN, "/dev/sdb", &res), BOOTLE_OK, "audit");
         ASSERT_TRUE(res.mbr_info.whole_disk_fs != NULL, "Whole-disk filesystem recognized");
         ASSERT_INT_EQ(res.threats_detected, 0, "Whole-disk filesystem is not an MBR bootkit");
     }
@@ -472,7 +472,7 @@ static void test_whole_disk_superfloppy(void) {
     memcpy(disk, "LUKS\xba\xbe", 6);
     disk[MBR_PARTITION_TABLE_OFFSET] = 0x42;
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_buffer(disk, PROBE_LEN, "/dev/sdb", &res), BOOTO_OK, "audit");
+    ASSERT_INT_EQ(mbr_audit_buffer(disk, PROBE_LEN, "/dev/sdb", &res), BOOTLE_OK, "audit");
     ASSERT_TRUE(res.mbr_info.whole_disk_fs == NULL, "Bootable sector 0 is never a superfloppy");
     ASSERT_STR_EQ(res.findings[0].rule_id, "MBR_CORRUPT_PARTITION_TABLE", "Corrupt table still flagged");
     ASSERT_INT_EQ(res.findings[0].severity, SEVERITY_HIGH, "and HIGH");
@@ -480,12 +480,12 @@ static void test_whole_disk_superfloppy(void) {
     // Device path: a whole-disk Btrfs image is read deep enough to see its magic; no gap or VBR reads follow.
     disk[510] = disk[511] = 0;
     memset(disk, 0, 8);
-    char path[] = "/tmp/test_booto_sfd_XXXXXX";
+    char path[] = "/tmp/test_bootle_sfd_XXXXXX";
     int fd = mkstemp(path);
     ASSERT_TRUE(fd >= 0, "temp image created");
     ASSERT_TRUE(write(fd, disk, PROBE_LEN) == PROBE_LEN, "image written");
     close(fd);
-    ASSERT_INT_EQ(mbr_audit_device(path, &res), BOOTO_OK, "Whole-disk Btrfs audits");
+    ASSERT_INT_EQ(mbr_audit_device(path, &res), BOOTLE_OK, "Whole-disk Btrfs audits");
     ASSERT_INT_EQ(res.threats_detected, 0, "Whole-disk Btrfs device is clean");
     ASSERT_INT_EQ(res.vbr_scanned, 0, "Noise is not read as partitions");
     unlink(path);
@@ -510,10 +510,10 @@ static void test_veracrypt_gap_medium(void) {
     for (int i = 0; i < 2; i++) {
         mbr_with(mbr, (const uint8_t *)loaders[i], strlen(loaders[i]));
         memset(&res, 0, sizeof(res));
-        ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTO_OK, "audit");
+        ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTLE_OK, "audit");
         ASSERT_INT_EQ(res.mbr_info.detected_bootloader, BOOTLOADER_VERACRYPT, "VeraCrypt/TrueCrypt loader recognized");
         ASSERT_INT_EQ(res.threats_detected, 0, "Loader MBR itself is clean");
-        ASSERT_INT_EQ(mbr_audit_gap_buffer(gap, sizeof(gap), 1, "/dev/sda", &res), BOOTO_OK, "gap audit");
+        ASSERT_INT_EQ(mbr_audit_gap_buffer(gap, sizeof(gap), 1, "/dev/sda", &res), BOOTLE_OK, "gap audit");
         ASSERT_INT_EQ(res.threats_detected, 1, "Gap payload still reported");
         ASSERT_INT_EQ(res.findings[0].severity, SEVERITY_MEDIUM, "Gap behind VeraCrypt MBR is MEDIUM");
     }
@@ -522,8 +522,8 @@ static void test_veracrypt_gap_medium(void) {
     static const uint8_t prologue[] = { 0xFA, 0x33, 0xC0, 0x8E, 0xD0 };
     mbr_with(mbr, prologue, sizeof(prologue));
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTO_OK, "audit");
-    ASSERT_INT_EQ(mbr_audit_gap_buffer(gap, sizeof(gap), 1, "/dev/sda", &res), BOOTO_OK, "gap audit");
+    ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTLE_OK, "audit");
+    ASSERT_INT_EQ(mbr_audit_gap_buffer(gap, sizeof(gap), 1, "/dev/sda", &res), BOOTLE_OK, "gap audit");
     ASSERT_INT_EQ(res.findings[res.threats_detected - 1].severity, SEVERITY_HIGH, "Gap behind unknown MBR is HIGH");
 
     // Malicious: a bootkit that carries the VeraCrypt string is still CRITICAL by its hook signature.
@@ -531,7 +531,7 @@ static void test_veracrypt_gap_medium(void) {
     mbr_with(mbr, rovnix, sizeof(rovnix));
     memcpy(&mbr[0x100], "VeraCrypt Boot Loader", 21);
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTO_OK, "audit");
+    ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTLE_OK, "audit");
     ASSERT_STR_EQ(res.findings[0].rule_id, "MBR_BOOTKIT_ROVNIX", "Bootkit signature still matches");
     ASSERT_INT_EQ(res.findings[0].severity, SEVERITY_CRITICAL, "and stays CRITICAL");
     TEST_PASS("test_veracrypt_gap_medium");
@@ -549,14 +549,14 @@ static void test_rovnix_prologue_unknown_only(void) {
     mbr_with(mbr, prologue, sizeof(prologue));
     memcpy(&mbr[0x100], "SYSLINUX", 8);
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTO_OK, "audit");
+    ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTLE_OK, "audit");
     ASSERT_INT_EQ(res.mbr_info.detected_bootloader, BOOTLOADER_SYSLINUX, "Syslinux recognized");
     ASSERT_INT_EQ(res.threats_detected, 0, "Prologue in a known loader is not Rovnix");
 
     // Malicious: the same prologue in unrecognized code.
     mbr_with(mbr, prologue, sizeof(prologue));
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTO_OK, "audit");
+    ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTLE_OK, "audit");
     ASSERT_STR_EQ(res.findings[0].rule_id, "MBR_BOOTKIT_ROVNIX", "Prologue in unknown code is Rovnix");
     ASSERT_INT_EQ(res.findings[0].severity, SEVERITY_CRITICAL, "CRITICAL");
 
@@ -564,7 +564,7 @@ static void test_rovnix_prologue_unknown_only(void) {
     mbr_with(mbr, hook, sizeof(hook));
     memcpy(&mbr[0x100], "SYSLINUX", 8);
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTO_OK, "audit");
+    ASSERT_INT_EQ(mbr_audit_buffer(mbr, sizeof(mbr), "/dev/sda", &res), BOOTLE_OK, "audit");
     ASSERT_INT_EQ(res.mbr_info.detected_bootloader, BOOTLOADER_SYSLINUX, "Syslinux recognized");
     ASSERT_STR_EQ(res.findings[0].rule_id, "MBR_BOOTKIT_ROVNIX", "Hook matches in any MBR");
     ASSERT_INT_EQ(res.findings[0].severity, SEVERITY_CRITICAL, "CRITICAL");

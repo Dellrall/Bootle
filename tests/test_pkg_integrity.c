@@ -41,7 +41,7 @@ static void put(const char *rel, const char *content) {
 }
 
 static void make_root(void) {
-    snprintf(g_root, sizeof(g_root), "/tmp/booto_pkg_XXXXXX");
+    snprintf(g_root, sizeof(g_root), "/tmp/bootle_pkg_XXXXXX");
     if (!mkdtemp(g_root)) {
         perror("mkdtemp");
         exit(1);
@@ -81,8 +81,8 @@ static void test_detects_modified_files(void) {
     put("var/lib/dpkg/diversions", "/usr/sbin/sshd\n/usr/sbin/sshd.distrib\nlocal\n");
 
     pkg_scan_result_t *res = calloc(1, sizeof(*res));
-    booto_error_t err = pkg_integrity_scan_rootfs(g_root, res);
-    ASSERT_INT_EQ(err, BOOTO_OK, "Scan succeeds");
+    bootle_error_t err = pkg_integrity_scan_rootfs(g_root, res);
+    ASSERT_INT_EQ(err, BOOTLE_OK, "Scan succeeds");
     ASSERT_INT_EQ(res->packages_checked, 1, "One md5sums list");
     ASSERT_INT_EQ(res->files_checked, 2, "ls and ps hashed; diverted, doc, symlink and missing are not");
     ASSERT_INT_EQ(res->files_missing, 1, "Removed file counted as missing, not a threat");
@@ -119,7 +119,7 @@ static void test_dpkg_usrmerge_diversion(void) {
                                    "/usr/bin/sud\n/usr/bin/sud.x\n:\n"
                                    "/usr/lib/libx.so.1\n/usr/lib/x\n:\n");
     pkg_scan_result_t *res = calloc(1, sizeof(*res));
-    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTO_OK, "Scan succeeds");
+    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTLE_OK, "Scan succeeds");
     ASSERT_INT_EQ(res->threats_detected, 2, "Diverted sh and ldconfig skipped across usr/; sudo and libx not");
     ASSERT_STR_EQ(res->findings[0].file_path, "/usr/bin/sudo", "A diversion of a prefix does not cover sudo");
     ASSERT_STR_EQ(res->findings[1].file_path, "/lib/libx.so", "A diversion of a longer name does not cover libx.so");
@@ -134,7 +134,7 @@ static void test_no_dpkg_database(void) {
     TEST_START("test_no_dpkg_database");
     make_root();
     pkg_scan_result_t *res = calloc(1, sizeof(*res));
-    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTO_ERR_NOT_FOUND, "No dpkg or pacman database -> NOT_FOUND");
+    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTLE_ERR_NOT_FOUND, "No dpkg or pacman database -> NOT_FOUND");
     free(res);
     TEST_PASS("test_no_dpkg_database");
 }
@@ -167,8 +167,8 @@ static void test_pacman_mtree(void) {
     ASSERT_INT_EQ(system(cmd), 0, "gzip mtree");
 
     pkg_scan_result_t *res = calloc(1, sizeof(*res));
-    booto_error_t err = pkg_integrity_scan_rootfs(g_root, res);
-    ASSERT_INT_EQ(err, BOOTO_OK, "Scan succeeds");
+    bootle_error_t err = pkg_integrity_scan_rootfs(g_root, res);
+    ASSERT_INT_EQ(err, BOOTLE_OK, "Scan succeeds");
     ASSERT_INT_EQ(res->packages_checked, 1, "One pacman package");
     ASSERT_INT_EQ(res->files_checked, 3, "bash, sudo and the escaped-name lib hashed");
     ASSERT_INT_EQ(res->files_missing, 1, "Removed file counted as missing");
@@ -207,7 +207,7 @@ static void test_pacman_backup(void) {
     ASSERT_INT_EQ(system(cmd), 0, "gzip mtree");
 
     pkg_scan_result_t *res = calloc(1, sizeof(*res));
-    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTO_OK, "Scan succeeds");
+    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTLE_OK, "Scan succeeds");
     ASSERT_INT_EQ(res->threats_detected, 3, "All three changed files reported");
     ASSERT_INT_EQ(res->findings[0].severity, SEVERITY_MEDIUM, "Backup config file MEDIUM");
     ASSERT_INT_EQ(res->findings[1].severity, SEVERITY_CRITICAL, "Prefix of a backup path is not a backup: CRITICAL");
@@ -218,7 +218,7 @@ static void test_pacman_backup(void) {
                                           "x\n%BACKUP%\n/boot/syslinux/syslinux.cfg\t"};
     for (size_t i = 0; i < sizeof(hostile) / sizeof(hostile[0]); i++) {
         put("var/lib/pacman/local/syslinux-6-1/desc", hostile[i]);
-        ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTO_OK, "Hostile desc scanned");
+        ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTLE_OK, "Hostile desc scanned");
         ASSERT_INT_EQ(res->findings[0].severity, i == 4 ? SEVERITY_MEDIUM : SEVERITY_CRITICAL,
                       "Only a tab-terminated backup path downgrades; a leading slash is accepted");
     }
@@ -308,7 +308,7 @@ static void test_rpm_sqlite(void) {
     write_rpmdb("usr/lib/sysimage/rpm/rpmdb.sqlite", blob, len);
 
     pkg_scan_result_t *res = calloc(1, sizeof(*res));
-    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTO_OK, "Scan succeeds");
+    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTLE_OK, "Scan succeeds");
     ASSERT_INT_EQ(res->packages_checked, 1, "One rpm package");
     ASSERT_INT_EQ(res->files_checked, 2, "sudo and ls hashed; digest-less doc skipped");
     ASSERT_INT_EQ(res->threats_detected, 1, "Trojaned sudo flagged");
@@ -318,7 +318,7 @@ static void test_rpm_sqlite(void) {
     ASSERT_INT_EQ(res->files_unreadable, 0, "SHA-256 package is fully verified");
 
     write_rpmdb("usr/lib/sysimage/rpm/rpmdb.sqlite", blob, sudo_header(blob, orig, good, 2));
-    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTO_ERR_IO, "SHA-1 package: engine error, scan INCOMPLETE");
+    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTLE_ERR_IO, "SHA-1 package: engine error, scan INCOMPLETE");
     ASSERT_INT_EQ(res->files_checked, 0, "SHA-1 digests are not compared");
     ASSERT_INT_EQ(res->files_unreadable, 1, "Unsupported digest counts unreadable");
     len = sudo_header(blob, orig, good, 8);
@@ -339,7 +339,7 @@ static void test_rpm_sqlite(void) {
     snprintf(cmd, sizeof(cmd), "rm -rf '%s/usr/lib/sysimage' && ln -s /usr/lib/sysimage '%s/usr/lib/sysimage'", g_root,
              g_root);
     ASSERT_INT_EQ(system(cmd), 0, "plant escaping symlink");
-    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTO_ERR_NOT_FOUND,
+    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTLE_ERR_NOT_FOUND,
                   "Absolute symlink out of the root is not followed to the live rpmdb");
     free(res);
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", g_root);
@@ -405,11 +405,11 @@ static void test_rpm_file_flags(void) {
     write_rpmdb("usr/lib/sysimage/rpm/rpmdb.sqlite", blob, len);
 
     pkg_scan_result_t *res = calloc(1, sizeof(*res));
-    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTO_OK, "Scan succeeds");
+    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTLE_OK, "Scan succeeds");
     ASSERT_INT_EQ(res->files_checked, 2, "sudo and the %config macros hashed; nothing else");
     ASSERT_INT_EQ(res->threats_detected, 4, "sudo, macros, cc1 and as flagged");
     const char *want[] = {"/usr/bin/sudo", "/usr/lib/rpm/redhat/macros", "/usr/bin/cc1", "/usr/bin/as"};
-    const booto_severity_t sev[] = {SEVERITY_CRITICAL, SEVERITY_MEDIUM, SEVERITY_CRITICAL, SEVERITY_CRITICAL};
+    const bootle_severity_t sev[] = {SEVERITY_CRITICAL, SEVERITY_MEDIUM, SEVERITY_CRITICAL, SEVERITY_CRITICAL};
     for (int i = 0; i < 4; i++) {
         ASSERT_STR_EQ(res->findings[i].file_path, want[i], "Finding in header order");
         ASSERT_INT_EQ(res->findings[i].severity, sev[i], "Trojan and temp-path symlinks CRITICAL, %config MEDIUM");
@@ -432,7 +432,7 @@ static void test_rpm_file_flags(void) {
     h.il -= 4;
     hdr_add(&h, 5011, 4, 1, algo, sizeof(algo));
     write_rpmdb("usr/lib/sysimage/rpm/rpmdb.sqlite", blob, hdr_blob(&h, blob));
-    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTO_OK, "Scan succeeds");
+    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTLE_OK, "Scan succeeds");
     ASSERT_INT_EQ(res->threats_detected, 8, "All eight files flagged");
     for (int i = 0; i < res->threats_detected && i < MAX_PKG_THREATS; i++)
         ASSERT_INT_EQ(res->findings[i].severity, SEVERITY_CRITICAL, "No flags: CRITICAL");
@@ -463,7 +463,7 @@ static void test_hostile_db_files(void) {
     ASSERT_INT_EQ(mkfifo(p, 0600), 0, "mkfifo rpmdb");
 
     pkg_scan_result_t *res = calloc(1, sizeof(*res));
-    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTO_ERR_IO, "FIFOs make the engine error, not hang");
+    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, res), BOOTLE_ERR_IO, "FIFOs make the engine error, not hang");
     ASSERT_INT_EQ(res->files_checked, 1, "Line after a 10000-byte line still checked");
     ASSERT_INT_EQ(res->threats_detected, 0, "Clean ls passes");
     ASSERT_INT_EQ(res->files_unreadable, 2, "FIFO md5sums and FIFO rpmdb counted unreadable");

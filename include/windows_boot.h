@@ -2,10 +2,10 @@
  * @file windows_boot.h
  * @brief Windows boot chain on a mounted NTFS root: Authenticode of the loader, kernel and boot drivers.
  */
-#ifndef BOOTO_WINDOWS_BOOT_H
-#define BOOTO_WINDOWS_BOOT_H
+#ifndef BOOTLE_WINDOWS_BOOT_H
+#define BOOTLE_WINDOWS_BOOT_H
 
-#include "booto.h"
+#include "bootle.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,7 +18,7 @@ typedef struct {
     char sha256[65];              /* whole file; "" when it could not be read */
     char reason[96];
     char rule_id[32];             /* WIN_* for persistence and ransomware findings; "" for boot chain findings */
-    booto_severity_t severity;
+    bootle_severity_t severity;
 } winboot_finding_t;
 
 typedef struct {
@@ -39,18 +39,18 @@ bool winboot_is_windows_root(const char *root);
 /* Core files (winload, winresume, ntoskrnl, hal, ci) must carry an intact signature chaining to Microsoft;
  * a driver in System32/drivers, or a boot-start driver (SYSTEM hive) elsewhere, is flagged when its embedded
  * signature is broken. */
-booto_error_t winboot_scan_rootfs(const char *root, winboot_scan_result_t *res);
+bootle_error_t winboot_scan_rootfs(const char *root, winboot_scan_result_t *res);
 /* Tests only: trust catalogs whose signer chains to ca_der (DER X.509) instead of Microsoft's roots; NULL restores
  * them. The bytes are not copied. */
 void winboot_set_catalog_ca(const uint8_t *ca_der, size_t ca_len);
 /* <esp>/EFI/Microsoft/Boot/BCD: flags testsigning, nointegritychecks, the boot and kernel debuggers, and a Windows
- * loader entry whose path is not winload. Findings are appended to res. BOOTO_ERR_NOT_FOUND: no BCD store. */
-booto_error_t winboot_check_bcd(const char *esp, winboot_scan_result_t *res);
+ * loader entry whose path is not winload. Findings are appended to res. BOOTLE_ERR_NOT_FOUND: no BCD store. */
+bootle_error_t winboot_check_bcd(const char *esp, winboot_scan_result_t *res);
 /* Calls fn with the path of each core file present (winload, winresume, ntoskrnl, hal, ci). */
 /* Newest TCG log Windows saved at boot under <root>/Windows/Logs/MeasuredBoot: *found = the Authenticode hash
- * (hex) is among the EFI applications that boot loaded. log_name gets the log's name. BOOTO_ERR_NOT_FOUND: no
- * log; BOOTO_ERR_CORRUPT_DATA: malformed log. */
-booto_error_t winboot_measured_has(const char *root, const char *authenticode_hex, bool *found, char *log_name,
+ * (hex) is among the EFI applications that boot loaded. log_name gets the log's name. BOOTLE_ERR_NOT_FOUND: no
+ * log; BOOTLE_ERR_CORRUPT_DATA: malformed log. */
+bootle_error_t winboot_measured_has(const char *root, const char *authenticode_hex, bool *found, char *log_name,
                                    size_t n);
 /* EVTX buffer: number of chunks holding a log-clear event (1102/104), -1 when it is not an EVTX file.
  * *records gets the event count summed over valid chunks; only bytes before a chunk's FreeSpaceOffset are searched. */
@@ -64,4 +64,4 @@ void winboot_each_core_file(const char *root, void (*fn)(const char *path, void 
 }
 #endif
 
-#endif /* BOOTO_WINDOWS_BOOT_H */
+#endif /* BOOTLE_WINDOWS_BOOT_H */

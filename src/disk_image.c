@@ -50,15 +50,15 @@ static void read_chunk(int fd, uint8_t *buf, size_t len, off_t off, FILE **log, 
     }
 }
 
-booto_error_t disk_image_acquire(const char *src, const char *dst, disk_image_result_t *res) {
-    if (!src || !dst || !res) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t disk_image_acquire(const char *src, const char *dst, disk_image_result_t *res) {
+    if (!src || !dst || !res) return BOOTLE_ERR_INVALID_ARG;
     memset(res, 0, sizeof(*res));
     int in = open(src, O_RDONLY | O_CLOEXEC | O_NONBLOCK);  // never O_RDWR: the evidence stays untouched
-    if (in < 0) return errno == EACCES ? BOOTO_ERR_PERMISSION_DENIED : BOOTO_ERR_NOT_FOUND;
+    if (in < 0) return errno == EACCES ? BOOTLE_ERR_PERMISSION_DENIED : BOOTLE_ERR_NOT_FOUND;
     struct stat st;  // a directory seeks to 8 EiB and a FIFO blocks: image only files and block devices
     if (fstat(in, &st) != 0 || !(S_ISREG(st.st_mode) || S_ISBLK(st.st_mode))) {
         close(in);
-        return BOOTO_ERR_INVALID_ARG;
+        return BOOTLE_ERR_INVALID_ARG;
     }
     off_t size = lseek(in, 0, SEEK_END);
     int out = size >= 0 ? open(dst, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600) : -1;  // never overwrite
@@ -66,7 +66,7 @@ booto_error_t disk_image_acquire(const char *src, const char *dst, disk_image_re
     if (!buf) {
         if (out >= 0) close(out), unlink(dst);
         close(in);
-        return out < 0 ? BOOTO_ERR_IO : BOOTO_ERR_OUT_OF_MEMORY;
+        return out < 0 ? BOOTLE_ERR_IO : BOOTLE_ERR_OUT_OF_MEMORY;
     }
     EVP_MD_CTX *sha = EVP_MD_CTX_new();
     if (!sha || EVP_DigestInit_ex(sha, EVP_sha256(), NULL) != 1) {
@@ -75,7 +75,7 @@ booto_error_t disk_image_acquire(const char *src, const char *dst, disk_image_re
         close(out);
         unlink(dst);
         close(in);
-        return BOOTO_ERR_OUT_OF_MEMORY;
+        return BOOTLE_ERR_OUT_OF_MEMORY;
     }
     FILE *log = NULL;
     bool ok = true, log_bad = false;
@@ -96,7 +96,7 @@ booto_error_t disk_image_acquire(const char *src, const char *dst, disk_image_re
     if (ok && !log_bad) ok = EVP_DigestFinal_ex(sha, digest, &dlen) == 1 && dlen == 32;
     EVP_MD_CTX_free(sha);
     // Zero-filled ranges the log does not name are indistinguishable from evidence, so the image fails too.
-    if (!ok || log_bad) return BOOTO_ERR_IO;  // partial image kept for the examiner, but no .sha256 vouches for it
+    if (!ok || log_bad) return BOOTLE_ERR_IO;  // partial image kept for the examiner, but no .sha256 vouches for it
 
     static const char HEX[] = "0123456789abcdef";
     for (int i = 0; i < 32; i++) {
@@ -110,5 +110,5 @@ booto_error_t disk_image_acquire(const char *src, const char *dst, disk_image_re
     const char *base = strrchr(dst, '/');
     ok = fp && fprintf(fp, "%s  %s\n", res->sha256, base ? base + 1 : dst) > 0;
     if (fp) ok = fclose(fp) == 0 && ok;
-    return ok ? BOOTO_OK : BOOTO_ERR_IO;
+    return ok ? BOOTLE_OK : BOOTLE_ERR_IO;
 }

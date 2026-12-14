@@ -72,9 +72,9 @@ static void test_gpt_esp_first(void) {
     ASSERT_TRUE(img != NULL, "alloc");
     uint32_t nums[DISK_MAX_ESP];
     int n = -1;
-    booto_error_t err = disk_parse_esp_partitions(img, len, 512, nums, DISK_MAX_ESP, &n);
+    bootle_error_t err = disk_parse_esp_partitions(img, len, 512, nums, DISK_MAX_ESP, &n);
     free(img);
-    ASSERT_INT_EQ(err, BOOTO_OK, "parse ok");
+    ASSERT_INT_EQ(err, BOOTLE_OK, "parse ok");
     ASSERT_INT_EQ(n, 1, "one ESP");
     ASSERT_INT_EQ(nums[0], 1, "ESP is partition 1");
     TEST_PASS("test_gpt_esp_first");
@@ -87,9 +87,9 @@ static void test_gpt_esp_third(void) {
     ASSERT_TRUE(img != NULL, "alloc");
     uint32_t nums[DISK_MAX_ESP];
     int n = -1;
-    booto_error_t err = disk_parse_esp_partitions(img, len, 512, nums, DISK_MAX_ESP, &n);
+    bootle_error_t err = disk_parse_esp_partitions(img, len, 512, nums, DISK_MAX_ESP, &n);
     free(img);
-    ASSERT_INT_EQ(err, BOOTO_OK, "parse ok");
+    ASSERT_INT_EQ(err, BOOTLE_OK, "parse ok");
     ASSERT_INT_EQ(n, 1, "one ESP");
     ASSERT_INT_EQ(nums[0], 3, "ESP is partition 3");
     TEST_PASS("test_gpt_esp_third");
@@ -103,9 +103,9 @@ static void test_gpt_header_crc_bad(void) {
     img[512 + 16] ^= 0xFF;
     uint32_t nums[DISK_MAX_ESP];
     int n;
-    booto_error_t err = disk_parse_esp_partitions(img, len, 512, nums, DISK_MAX_ESP, &n);
+    bootle_error_t err = disk_parse_esp_partitions(img, len, 512, nums, DISK_MAX_ESP, &n);
     free(img);
-    ASSERT_INT_EQ(err, BOOTO_ERR_CORRUPT_DATA, "header CRC mismatch");
+    ASSERT_INT_EQ(err, BOOTLE_ERR_CORRUPT_DATA, "header CRC mismatch");
     TEST_PASS("test_gpt_header_crc_bad");
 }
 
@@ -117,9 +117,9 @@ static void test_gpt_array_crc_bad(void) {
     img[1024 + ESIZE * 5] = 0x42; /* tamper an unused entry; header CRC still valid */
     uint32_t nums[DISK_MAX_ESP];
     int n;
-    booto_error_t err = disk_parse_esp_partitions(img, len, 512, nums, DISK_MAX_ESP, &n);
+    bootle_error_t err = disk_parse_esp_partitions(img, len, 512, nums, DISK_MAX_ESP, &n);
     free(img);
-    ASSERT_INT_EQ(err, BOOTO_ERR_CORRUPT_DATA, "entry array CRC mismatch");
+    ASSERT_INT_EQ(err, BOOTLE_ERR_CORRUPT_DATA, "entry array CRC mismatch");
     TEST_PASS("test_gpt_array_crc_bad");
 }
 
@@ -128,7 +128,7 @@ static void test_gpt_4096_file(void) {
     size_t len;
     uint8_t *img = build_gpt(4096, 2, 1, &len);
     ASSERT_TRUE(img != NULL, "alloc");
-    char path[] = "/tmp/booto_esp_XXXXXX";
+    char path[] = "/tmp/bootle_esp_XXXXXX";
     int fd = mkstemp(path);
     if (fd < 0) free(img);
     ASSERT_TRUE(fd >= 0, "mkstemp");
@@ -137,10 +137,10 @@ static void test_gpt_4096_file(void) {
     free(img);
     uint32_t nums[DISK_MAX_ESP];
     int n = -1;
-    booto_error_t err = disk_find_esp_partitions(path, nums, DISK_MAX_ESP, &n);
+    bootle_error_t err = disk_find_esp_partitions(path, nums, DISK_MAX_ESP, &n);
     unlink(path);
     ASSERT_TRUE(w == (ssize_t)len, "write image");
-    ASSERT_INT_EQ(err, BOOTO_OK, "find ok");
+    ASSERT_INT_EQ(err, BOOTLE_OK, "find ok");
     ASSERT_INT_EQ(n, 1, "one ESP");
     ASSERT_INT_EQ(nums[0], 2, "ESP is partition 2");
     TEST_PASS("test_gpt_4096_file");
@@ -155,7 +155,7 @@ static void test_mbr_esp(void) {
     mbr[511] = 0xAA;
     uint32_t nums[DISK_MAX_ESP];
     int n = -1;
-    ASSERT_INT_EQ(disk_parse_esp_partitions(mbr, sizeof(mbr), 512, nums, DISK_MAX_ESP, &n), BOOTO_OK, "parse ok");
+    ASSERT_INT_EQ(disk_parse_esp_partitions(mbr, sizeof(mbr), 512, nums, DISK_MAX_ESP, &n), BOOTLE_OK, "parse ok");
     ASSERT_INT_EQ(n, 1, "one ESP");
     ASSERT_INT_EQ(nums[0], 3, "ESP in slot 3");
     TEST_PASS("test_mbr_esp");
@@ -171,7 +171,7 @@ static void test_protective_without_gpt(void) {
     img[511] = 0xAA;
     uint32_t nums[DISK_MAX_ESP];
     int n;
-    ASSERT_INT_EQ(disk_parse_esp_partitions(img, sizeof(img), 512, nums, DISK_MAX_ESP, &n), BOOTO_ERR_CORRUPT_DATA,
+    ASSERT_INT_EQ(disk_parse_esp_partitions(img, sizeof(img), 512, nums, DISK_MAX_ESP, &n), BOOTLE_ERR_CORRUPT_DATA,
                   "protective MBR without GPT");
     TEST_PASS("test_protective_without_gpt");
 }
@@ -181,7 +181,7 @@ static void test_no_table(void) {
     uint8_t img[1024] = {0};
     uint32_t nums[DISK_MAX_ESP];
     int n = -1;
-    ASSERT_INT_EQ(disk_parse_esp_partitions(img, sizeof(img), 512, nums, DISK_MAX_ESP, &n), BOOTO_OK, "no table ok");
+    ASSERT_INT_EQ(disk_parse_esp_partitions(img, sizeof(img), 512, nums, DISK_MAX_ESP, &n), BOOTLE_OK, "no table ok");
     ASSERT_INT_EQ(n, 0, "no ESP");
     TEST_PASS("test_no_table");
 }
@@ -195,26 +195,26 @@ static void test_hostile_header(void) {
     int n;
     wr32(img + 512 + 80, 0xFFFFFFFFu);
     fix_header_crc(img, 512);
-    booto_error_t e1 = disk_parse_esp_partitions(img, len, 512, nums, DISK_MAX_ESP, &n);
+    bootle_error_t e1 = disk_parse_esp_partitions(img, len, 512, nums, DISK_MAX_ESP, &n);
     wr32(img + 512 + 80, ENTRIES);
     wr64(img + 512 + 72, 0xFFFFFFFFFFFFFF00ull);
     fix_header_crc(img, 512);
-    booto_error_t e2 = disk_parse_esp_partitions(img, len, 512, nums, DISK_MAX_ESP, &n);
+    bootle_error_t e2 = disk_parse_esp_partitions(img, len, 512, nums, DISK_MAX_ESP, &n);
     wr64(img + 512 + 72, 1000);
     fix_header_crc(img, 512);
-    booto_error_t e3 = disk_parse_esp_partitions(img, len, 512, nums, DISK_MAX_ESP, &n);
+    bootle_error_t e3 = disk_parse_esp_partitions(img, len, 512, nums, DISK_MAX_ESP, &n);
     free(img);
-    ASSERT_INT_EQ(e1, BOOTO_ERR_CORRUPT_DATA, "huge entry count");
-    ASSERT_INT_EQ(e2, BOOTO_ERR_CORRUPT_DATA, "overflowing entry LBA");
-    ASSERT_INT_EQ(e3, BOOTO_ERR_CORRUPT_DATA, "entry LBA past end");
+    ASSERT_INT_EQ(e1, BOOTLE_ERR_CORRUPT_DATA, "huge entry count");
+    ASSERT_INT_EQ(e2, BOOTLE_ERR_CORRUPT_DATA, "overflowing entry LBA");
+    ASSERT_INT_EQ(e3, BOOTLE_ERR_CORRUPT_DATA, "entry LBA past end");
     TEST_PASS("test_hostile_header");
 }
 
 static void test_sysfs_mapping(void) {
     TEST_START("test_sysfs_mapping");
     char out[256];
-    ASSERT_INT_EQ(disk_partition_parent("/dev/../etc", out, sizeof(out)), BOOTO_ERR_INVALID_ARG, "reject ..");
-    ASSERT_INT_EQ(disk_partition_parent("/dev/booto_nonexistent0p1", out, sizeof(out)), BOOTO_ERR_NOT_FOUND,
+    ASSERT_INT_EQ(disk_partition_parent("/dev/../etc", out, sizeof(out)), BOOTLE_ERR_INVALID_ARG, "reject ..");
+    ASSERT_INT_EQ(disk_partition_parent("/dev/bootle_nonexistent0p1", out, sizeof(out)), BOOTLE_ERR_NOT_FOUND,
                   "nonexistent");
 
     DIR *d = opendir("/sys/class/block");
@@ -242,8 +242,8 @@ static void test_sysfs_mapping(void) {
         return;
     }
     char parent[256], back[256];
-    ASSERT_INT_EQ(disk_partition_parent(part, parent, sizeof(parent)), BOOTO_OK, "parent lookup");
-    ASSERT_INT_EQ(disk_partition_by_number(parent, num, back, sizeof(back)), BOOTO_OK, "by_number lookup");
+    ASSERT_INT_EQ(disk_partition_parent(part, parent, sizeof(parent)), BOOTLE_OK, "parent lookup");
+    ASSERT_INT_EQ(disk_partition_by_number(parent, num, back, sizeof(back)), BOOTLE_OK, "by_number lookup");
     ASSERT_STR_EQ(back, part, "round-trip");
     printf("    %s -> %s #%u\n", part, parent, num);
     TEST_PASS("test_sysfs_mapping");

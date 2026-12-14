@@ -1,9 +1,9 @@
 '\" t
-.TH BOOTO 1 2026-11-09 "Booto" "User Commands"
+.TH BOOTLE 1 2026-11-09 "Bootle" "User Commands"
 .SH NAME
-booto \- live forensic scanner for Linux rootkits and bootkits
+bootle \- live forensic scanner for Linux rootkits and bootkits
 .SH SYNOPSIS
-.B booto
+.B bootle
 .RB [ \-c ]
 .RB [ \-t
 .IR dev ]
@@ -15,14 +15,14 @@ booto \- live forensic scanner for Linux rootkits and bootkits
 .RB [ \-x ]
 .RB [ \-V ]
 .br
-.B booto
+.B bootle
 .RB [ \-d | \-m | \-u | \-v | \-h ]
 .SH DESCRIPTION
-.B booto
+.B bootle
 inspects a suspect machine's disk from a separate, trusted live system.
 It never runs code from the target: block devices are mounted read-only,
 and every engine reads files and sectors as plain data.
-On the live USB a udev rule also sets every disk except the Booto USB
+On the live USB a udev rule also sets every disk except the Bootle USB
 read-only as soon as it appears
 .RB ( "blockdev \-\-setro" ;
 undo for one device with
@@ -32,7 +32,7 @@ scan, so they show the scan changed nothing there.
 .PP
 Without
 .BR \-c ,
-.B booto
+.B bootle
 starts the full-screen text interface (TUI). With
 .BR \-c ,
 it runs one headless scan and exits with a verdict code (see
@@ -40,7 +40,7 @@ it runs one headless scan and exits with a verdict code (see
 .PP
 A scan runs six engines on the target. Each finding they can report is
 listed by ID in
-.BR booto-checks (7).
+.BR bootle-checks (7).
 .TP
 .B MBR/VBR
 Sector 0, the gap before the first partition, and each partition's volume
@@ -73,7 +73,7 @@ Packaged system files are hashed and compared with the dpkg, rpm (4.16 and
 later, SQLite) or pacman database of the target.
 .PP
 When
-.B booto
+.B bootle
 scans a device (not a directory), it also audits the firmware of the machine
 it is running on: Secure Boot state, keys, IOMMU, SMM and BIOS write
 protection. That audit is reported separately and does not change the verdict.
@@ -102,10 +102,10 @@ without touching any disk.
 Show virtual drives in the TUI. For testing the interface without real disks.
 .TP
 .B \-\-no\-mouse
-TUI: keyboard only. Booto turns on no mouse tracking and opens no console
+TUI: keyboard only. Bootle turns on no mouse tracking and opens no console
 pointer device, so the terminal's own text selection keeps working; mouse
 reports that still arrive are ignored. Setting
-.B BOOTO_NO_MOUSE=1
+.B BOOTLE_NO_MOUSE=1
 in the environment does the same.
 .TP
 .B \-\-expert
@@ -114,8 +114,8 @@ Simple view.
 E switches between the two views.
 .TP
 .B \-\-list\-drives
-Print the drives Booto sees as one JSON object on standard output and exit 0,
-for front ends such as booto\-gui; with
+Print the drives Bootle sees as one JSON object on standard output and exit 0,
+for front ends such as bootle\-gui; with
 .B \-m
 the mock drives are listed too. Logs go to standard error. Each entry of
 .B drives
@@ -128,7 +128,7 @@ Text read from the disk is JSON\-escaped; bytes that are not UTF\-8 become U+FFF
 .TP
 .B \-\-storage\-status
 Print the state of the report storage (the
-.B BOOTO_DATA
+.B BOOTLE_DATA
 partition on the boot USB) as one JSON object on standard output and exit 0. Nothing is mounted.
 The keys are
 .B state
@@ -138,13 +138,13 @@ The keys are
 (where reports go:
 .I /persistence/cases
 when unlocked, else
-.IR /tmp/booto\-cases ,
+.IR /tmp/bootle\-cases ,
 lost at shutdown) and
 .BR can_create ,
-true when Booto runs from its live USB, that USB has no
-.B BOOTO_DATA
+true when Bootle runs from its live USB, that USB has no
+.B BOOTLE_DATA
 partition yet, and
-.B booto\-storage
+.B bootle\-storage
 is installed to make one.
 Storage mounted by an earlier
 .B \-\-storage\-unlock
@@ -329,7 +329,7 @@ data.
 The signing key is
 .IR /persistence/keys/report_ed25519.pem ,
 made on first use; its public half is written beside the reports as
-.IR booto_report_key.pub .
+.IR bootle_report_key.pub .
 Without that folder the report is sealed but not signed.
 On a report partition without a passphrase the key is stored unencrypted, so the signature only proves the report came from whoever held the stick.
 .TP
@@ -337,15 +337,15 @@ On a report partition without a passphrase the key is stored unencrypted, so the
 Regenerate the rule files by running
 .IR scripts/update_rules.sh .
 Nothing is fetched from the network. The script signs the files only when
-.B BOOTO_RULES_SIGNING_KEY
+.B BOOTLE_RULES_SIGNING_KEY
 names the release key. It works only from the root of the
-Booto source tree; on the live USB it exits 1 and tells you to copy new rule
+Bootle source tree; on the live USB it exits 1 and tells you to copy new rule
 files to
 .I /persistence/rules
 instead.
 .TP
 .BR \-x ", " \-\-expert\-firmware
-CLI mode, as root only. First look for a hypervisor under Booto: the CPUID
+CLI mode, as root only. First look for a hypervisor under Bootle: the CPUID
 hypervisor bit and vendor, and how long CPUID takes. An announced VM is normal;
 slow CPUID with no hypervisor announced is flagged as a possible hidden
 (firmware-implanted) hypervisor. A hypervisor can fake this, so a clean result
@@ -520,7 +520,7 @@ the file name, the row count and the same verdict go into the case reports.
 .BR \-V ", " \-\-verbose
 Show debug messages.
 .SH TUI
-At start a welcome box says what Booto does and lists the four steps; any key
+At start a welcome box says what Bootle does and lists the four steps; any key
 or click closes it. Row two shows the same steps on the right
 .RB ( "1 Pick a drive" ", " "2 Scan F5" ", " "3 Read findings" ", " "4 Save F6" ):
 the current step is highlighted and finished ones turn green. Click a step to
@@ -540,7 +540,7 @@ drive to mount or unlock it, or an engine to switch it on or off. A bar button
 or menu row under a moving pointer is underlined.
 .PP
 On the Linux console, run as root,
-.B booto
+.B bootle
 reads mice and VM tablets directly from
 .I /dev/input/event*
 and draws its own pointer, a reverse-video cell. It holds them while it runs
@@ -573,7 +573,7 @@ Show the Panes, Findings, Firmware or Evidence page.
 .TP
 .B Space
 In Storage, select the drive under the cursor as the scan target, or clear it.
-One drive is the target at a time; at start Booto preselects the installed
+One drive is the target at a time; at start Bootle preselects the installed
 system most likely to need a scan (a readable Linux or Windows root first, else
 a locked one). The Contents column names what each drive holds.
 .TP
@@ -606,9 +606,9 @@ password or PIN does not unlock it); see
 for where to find the recovery key.
 .TP
 .B F4
-Unlock the encrypted report partition on the Booto USB.
+Unlock the encrypted report partition on the Bootle USB.
 When the USB has none, run
-.B booto\-storage create
+.B bootle\-storage create
 to make one in its free space.
 .TP
 .BR F10 ", " q
@@ -620,7 +620,7 @@ reboot,
 .B S
 root shell (type
 .B exit
-to return to Booto),
+to return to Bootle),
 .B G
 graphical desktop (only on the live system booted as Console TUI Only, with no
 .B DISPLAY
@@ -731,7 +731,7 @@ and makes the verdict INCOMPLETE. The common ones:
 .TP
 .B Cannot open block device '\fIdev\fB'
 The device does not exist, or
-.B booto
+.B bootle
 is not running as root.
 .TP
 .B Cannot mount \fIdev\fB read-only
@@ -758,18 +758,18 @@ verified.
 A rule file has no
 .I .sig
 file, or its Ed25519 signature does not verify against the public key built into
-.BR booto .
-The file was changed or not signed by the Booto release key. The engine that needs it fails closed instead of scanning with altered
+.BR bootle .
+The file was changed or not signed by the Bootle release key. The engine that needs it fails closed instead of scanning with altered
 rules. Restore the file or run
-.BR "booto \-u" .
+.BR "bootle \-u" .
 .TP
 .B Rules file '\fIfile\fB' has version \fIN\fB, below the minimum \fIM\fB
 A correctly signed rule file is older than the oldest pack this
-.B booto
+.B bootle
 accepts, or carries no version. Older packs are refused so a rule that was
 narrowed or removed cannot be brought back by copying an old signed file; the
 engine that needs it fails closed. Install a current rule pack with
-.BR "booto \-u" .
+.BR "bootle \-u" .
 .TP
 .B Rootkit file indicators unavailable
 The IOC rule file could not be loaded; known install paths were not checked.
@@ -799,23 +799,23 @@ l l.
 .TE
 .SH ENVIRONMENT
 .TP
-.B BOOTO_RULES_DIR
+.B BOOTLE_RULES_DIR
 Look for rule files in this directory first.
 .TP
-.B BOOTO_RULES_DIR_ONLY
+.B BOOTLE_RULES_DIR_ONLY
 When set to
 .BR 1 ,
 look only in
-.BR BOOTO_RULES_DIR .
+.BR BOOTLE_RULES_DIR .
 .TP
-.B BOOTO_ASCII
+.B BOOTLE_ASCII
 When set to
 .BR 1 ,
 draw the banner with
 .B #
 instead of block characters.
 .TP
-.B BOOTO_NO_MOUSE
+.B BOOTLE_NO_MOUSE
 When set to
 .BR 1 ,
 run the TUI keyboard only, as with
@@ -828,7 +828,7 @@ When set, print no colors.
 Examiner name written into case reports.
 .SH FILES
 .TP
-.I /usr/share/booto/rules/
+.I /usr/share/bootle/rules/
 Signed rule files:
 .IR lkm_rootkit_signatures.json ,
 .IR mbr_bootkit_signatures.json ,
@@ -843,9 +843,9 @@ Each carries a rules version (a
 key, or a first line
 .B // booto_rules_version: \fIN\fB
 in the YARA file); a file below the minimum built into
-.B booto
+.B bootle
 is refused. Searched after
-.B BOOTO_RULES_DIR
+.B BOOTLE_RULES_DIR
 and
 .IR /persistence/rules ,
 before
@@ -853,8 +853,8 @@ before
 Built-in copies are used when no file is found.
 .TP
 .I /persistence/
-Report partition on the Booto USB (label
-.BR BOOTO_DATA ,
+Report partition on the Bootle USB (label
+.BR BOOTLE_DATA ,
 optionally LUKS-encrypted). It holds
 .I cases/
 (case reports and quarantine ZIPs),
@@ -866,31 +866,31 @@ A signed rule pack copied into
 replaces the ISO's rules at the next start; an unsigned or altered file there is refused.
 Without it, reports stay in RAM and are lost at power off.
 On a USB written raw from the ISO (dd, Rufus DD mode, caligula),
-.B booto\-storage create
+.B bootle\-storage create
 (or
 .B F4
 in the TUI) adds it in the free space after the live system, asking for size and passphrase first;
-.B booto\-storage delete
+.B bootle\-storage delete
 erases it.
 .SH EXAMPLES
 Scan a disk and save the report on the USB:
 .PP
 .RS
-.B booto \-c \-t /dev/nvme0n1 \-p /persistence/cases
+.B bootle \-c \-t /dev/nvme0n1 \-p /persistence/cases
 .RE
 .PP
 Same, also quarantining flagged files:
 .PP
 .RS
-.B booto \-c \-t /dev/sda \-p /persistence/cases \-q
+.B bootle \-c \-t /dev/sda \-p /persistence/cases \-q
 .RE
 .PP
 Scan a root file system you already mounted:
 .PP
 .RS
-.B booto \-c \-s /mnt/suspect
+.B bootle \-c \-s /mnt/suspect
 .RE
 .SH SEE ALSO
-.BR booto-checks (7),
+.BR bootle-checks (7),
 .BR cryptsetup (8),
 .BR flashrom (8)

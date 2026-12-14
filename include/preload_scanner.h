@@ -2,10 +2,10 @@
  * @file preload_scanner.h
  * @brief Offline forensic scanner for LD_PRELOAD rootkits and PAM interceptors.
  */
-#ifndef BOOTO_PRELOAD_SCANNER_H
-#define BOOTO_PRELOAD_SCANNER_H
+#ifndef BOOTLE_PRELOAD_SCANNER_H
+#define BOOTLE_PRELOAD_SCANNER_H
 
-#include "booto.h"
+#include "bootle.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -23,7 +23,7 @@ typedef struct {
     char sha256[65];
     char rule_id[64];
     char description[256];
-    booto_severity_t severity; /* CRITICAL, except YARA matches (their rule's severity) and ACCT_* rules */
+    bootle_severity_t severity; /* CRITICAL, except YARA matches (their rule's severity) and ACCT_* rules */
 } preload_finding_t;
 
 typedef struct {
@@ -49,13 +49,13 @@ typedef struct {
  *        account (ACCT_UID0_ALIAS), an empty shadow password (ACCT_EMPTY_PASSWORD), sudoers NOPASSWD: ALL
  *        (ACCT_SUDO_NOPASSWD_ALL), zeroed wtmp records (ACCT_WTMP_ZEROED) and shell history linked to /dev/null
  *        (ACCT_HISTORY_DEVNULL).
- * @param target_rootfs Path to mounted target rootfs (e.g. /tmp/booto_target_mnt).
+ * @param target_rootfs Path to mounted target rootfs (e.g. /tmp/bootle_target_mnt).
  * @param result Output structure to record findings.
- * @return BOOTO_OK on success; BOOTO_ERR_IO if a present preload/environment file or any audited config file cannot be
+ * @return BOOTLE_OK on success; BOOTLE_ERR_IO if a present preload/environment file or any audited config file cannot be
  *         read (files_unreadable counts the latter),
- *         BOOTO_ERR_CORRUPT_DATA if it exceeds 1 MiB or the IOC or YARA rules fail their seal, other negative codes on failure.
+ *         BOOTLE_ERR_CORRUPT_DATA if it exceeds 1 MiB or the IOC or YARA rules fail their seal, other negative codes on failure.
  */
-booto_error_t preload_scan_rootfs(const char *target_rootfs, preload_scan_result_t *result);
+bootle_error_t preload_scan_rootfs(const char *target_rootfs, preload_scan_result_t *result);
 
 typedef enum {
     PRELOAD_CONF_SYSTEMD,  /* unit or drop-in */
@@ -78,4 +78,4 @@ void preload_scan_conf_buffer(preload_conf_kind_t kind, const char *rootfs, cons
 }
 #endif
 
-#endif /* BOOTO_PRELOAD_SCANNER_H */
+#endif /* BOOTLE_PRELOAD_SCANNER_H */

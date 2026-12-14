@@ -449,7 +449,7 @@ static void check_dbx(fw_check_t *c, const efivar_t *dbx) {
 
     // Freshness: every x64 hash in Microsoft's latest list (the rules) should be in the host dbx.
     const rules_dbx_set_t *ms = NULL;
-    if (rules_get_dbx(&ms) != BOOTO_OK || !ms) {
+    if (rules_get_dbx(&ms) != BOOTLE_OK || !ms) {
         c->result = FW_RESULT_UNKNOWN;
         snprintf(c->detail, sizeof(c->detail), "%d revoked hashes; freshness not checked: the dbx rules did not load.",
                  st.sha256_count);
@@ -1383,8 +1383,8 @@ int firmware_tpm_log_apps(const uint8_t *log, size_t len, uint8_t (*apps)[32], i
     return tpm_replay(log, len, pcr, apps, max_apps, &n) == REPLAY_OK ? n : -1;
 }
 
-booto_error_t firmware_audit(const firmware_paths_t *paths, firmware_report_t *out) {
-    if (!out) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t firmware_audit(const firmware_paths_t *paths, firmware_report_t *out) {
+    if (!out) return BOOTLE_ERR_INVALID_ARG;
     memset(out, 0, sizeof(*out));
 
     const char *efi = (paths && paths->efivars_dir) ? paths->efivars_dir : "/sys/firmware/efi/efivars";
@@ -1442,7 +1442,7 @@ booto_error_t firmware_audit(const firmware_paths_t *paths, firmware_report_t *o
         if (ck[i].result == FW_RESULT_FAIL) out->fail_count++;
         else if (ck[i].result == FW_RESULT_UNKNOWN) out->unknown_count++;
     }
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 #define NVRAM_BLOB_MIN     4096u
@@ -1465,12 +1465,12 @@ static const char *nvram_suspect(const uint8_t *d, size_t len) {
     return entropy_bits(hist, len) > NVRAM_BLOB_ENTROPY ? "large packed or encrypted blob" : NULL;
 }
 
-booto_error_t firmware_nvram_scan(const char *efivars_dir, fw_nvram_report_t *out) {
-    if (!out) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t firmware_nvram_scan(const char *efivars_dir, fw_nvram_report_t *out) {
+    if (!out) return BOOTLE_ERR_INVALID_ARG;
     memset(out, 0, sizeof(*out));
     const char *dir = efivars_dir ? efivars_dir : "/sys/firmware/efi/efivars";
     DIR *dp = opendir(dir);
-    if (!dp) return BOOTO_ERR_NOT_FOUND;
+    if (!dp) return BOOTLE_ERR_NOT_FOUND;
     struct dirent *de;
     while ((de = readdir(dp)) != NULL) {
         if (de->d_name[0] == '.') continue;
@@ -1493,24 +1493,24 @@ booto_error_t firmware_nvram_scan(const char *efivars_dir, fw_nvram_report_t *ou
         free(buf);
     }
     closedir(dp);
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-booto_error_t firmware_spi_dump(const char *out_path, char sha256_hex[65], bool *bios_only) {
-    if (!out_path || !sha256_hex || !bios_only) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t firmware_spi_dump(const char *out_path, char sha256_hex[65], bool *bios_only) {
+    if (!out_path || !sha256_hex || !bios_only) return BOOTLE_ERR_INVALID_ARG;
     sha256_hex[0] = '\0';
     *bios_only = false;
     const char *const argv[] = { "flashrom", "-p", "internal", "-r", out_path, NULL };
     int status = 0;
-    booto_error_t e = disk_exec_argv(argv, NULL, 0, &status);
-    if (e == BOOTO_ERR_NOT_FOUND) return e;
-    if (e != BOOTO_OK) {
+    bootle_error_t e = disk_exec_argv(argv, NULL, 0, &status);
+    if (e == BOOTLE_ERR_NOT_FOUND) return e;
+    if (e != BOOTLE_OK) {
         /* Intel boards lock the ME region; the BIOS region (where UEFI lives) usually still reads. */
         const char *const bios[] = { "flashrom", "-p", "internal", "--ifd", "-i", "bios", "-r", out_path, NULL };
-        if (disk_exec_argv(bios, NULL, 0, &status) != BOOTO_OK) return BOOTO_ERR_IO;
+        if (disk_exec_argv(bios, NULL, 0, &status) != BOOTLE_OK) return BOOTLE_ERR_IO;
         *bios_only = true;
     }
-    return sha256_file_hex(out_path, sha256_hex) ? BOOTO_OK : BOOTO_ERR_IO;
+    return sha256_file_hex(out_path, sha256_hex) ? BOOTLE_OK : BOOTLE_ERR_IO;
 }
 
 #define SPI_IMAGE_CAP    (64u * 1024u * 1024u)
@@ -1536,7 +1536,7 @@ static void spi_count_pe(const uint8_t *d, size_t len, fw_spi_report_t *out) {
 static void spi_yara(const uint8_t *d, size_t len, fw_spi_report_t *out) {
     yara_match_t m[YARA_MAX_MATCHES];
     int n = 0;
-    if (yara_scan_buffer(d, len, m, YARA_MAX_MATCHES, &n) != BOOTO_OK) return;
+    if (yara_scan_buffer(d, len, m, YARA_MAX_MATCHES, &n) != BOOTLE_OK) return;
     for (int i = 0; i < n && out->yara_count < YARA_MAX_MATCHES; i++) {
         bool seen = false;
         for (int j = 0; j < out->yara_count && !seen; j++) seen = strcmp(out->yara[j].rule, m[i].rule) == 0;
@@ -1560,18 +1560,18 @@ int firmware_ifd_descriptor_writable(const uint8_t *d, size_t len) {
     return -1;
 }
 
-booto_error_t firmware_spi_analyze(const char *image_path, fw_spi_report_t *out) {
-    if (!image_path || !out) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t firmware_spi_analyze(const char *image_path, fw_spi_report_t *out) {
+    if (!image_path || !out) return BOOTLE_ERR_INVALID_ARG;
     memset(out, 0, sizeof(*out));
     FILE *fp = fopen(image_path, "rb");
-    if (!fp) return BOOTO_ERR_IO;
+    if (!fp) return BOOTLE_ERR_IO;
     uint8_t *img = malloc(SPI_IMAGE_CAP + 1);
     size_t len = img ? fread(img, 1, SPI_IMAGE_CAP + 1, fp) : 0;
     bool bad = !img || ferror(fp) || len > SPI_IMAGE_CAP;
     fclose(fp);
     if (bad) {
         free(img);
-        return BOOTO_ERR_IO;
+        return BOOTLE_ERR_IO;
     }
     out->descriptor_writable = firmware_ifd_descriptor_writable(img, len);
     for (size_t i = 40; i + 4 <= len; i++)
@@ -1589,7 +1589,7 @@ booto_error_t firmware_spi_analyze(const char *image_path, fw_spi_report_t *out)
         const char *const argv[] = { "xz", "--format=lzma", "-dc", NULL };
         uint8_t *raw = NULL;
         size_t raw_len = 0;
-        if (disk_exec_capture(argv, sec + data_off, sec_len - data_off, &raw, &raw_len, SPI_INFLATE_CAP) == BOOTO_OK) {
+        if (disk_exec_capture(argv, sec + data_off, sec_len - data_off, &raw, &raw_len, SPI_INFLATE_CAP) == BOOTLE_OK) {
             out->lzma_inflated++;
             spi_count_pe(raw, raw_len, out);
             spi_yara(raw, raw_len, out);
@@ -1597,7 +1597,7 @@ booto_error_t firmware_spi_analyze(const char *image_path, fw_spi_report_t *out)
         free(raw);
     }
     free(img);
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 const char *firmware_check_name(fw_check_id_t id) {
@@ -1650,8 +1650,8 @@ static uint32_t cpuid_median_ticks(void) {
 #endif
 
 /* shortcut: timing uses only the TSC, which a hypervisor can offset; add an HPET cross-check if this ever flags real machines */
-booto_error_t firmware_hv_probe(const char *sys_type_path, fw_hv_report_t *out) {
-    if (!out) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t firmware_hv_probe(const char *sys_type_path, fw_hv_report_t *out) {
+    if (!out) return BOOTLE_ERR_INVALID_ARG;
     memset(out, 0, sizeof(*out));
     FILE *f = fopen(sys_type_path ? sys_type_path : "/sys/hypervisor/type", "r");
     if (f) {
@@ -1672,7 +1672,7 @@ booto_error_t firmware_hv_probe(const char *sys_type_path, fw_hv_report_t *out) 
     }
     out->cpuid_ticks = cpuid_median_ticks();
 #endif
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 fw_hv_state_t firmware_hv_classify(const fw_hv_report_t *r) {

@@ -2,10 +2,10 @@
  * @file initramfs_auditor.h
  * @brief In-memory CPIO decompressor and early-boot script security auditor.
  */
-#ifndef BOOTO_INITRAMFS_AUDITOR_H
-#define BOOTO_INITRAMFS_AUDITOR_H
+#ifndef BOOTLE_INITRAMFS_AUDITOR_H
+#define BOOTLE_INITRAMFS_AUDITOR_H
 
-#include "booto.h"
+#include "bootle.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -23,7 +23,7 @@ typedef struct {
     char matched_pattern[64];
     uint32_t line_number;
     char description[256];
-    booto_severity_t severity;
+    bootle_severity_t severity;
 } initramfs_finding_t;
 
 typedef struct {
@@ -43,21 +43,21 @@ typedef struct {
  * @param buf Pointer to archive buffer.
  * @param len Buffer length in bytes.
  * @param result Output structure to record findings.
- * @return BOOTO_OK on success, BOOTO_ERR_NOT_FOUND if a needed decompressor is missing,
- *         BOOTO_ERR_CORRUPT_DATA on malformed/unknown data, other negative codes on failure.
+ * @return BOOTLE_OK on success, BOOTLE_ERR_NOT_FOUND if a needed decompressor is missing,
+ *         BOOTLE_ERR_CORRUPT_DATA on malformed/unknown data, other negative codes on failure.
  */
-booto_error_t initramfs_audit_buffer(const uint8_t *buf, size_t len, initramfs_scan_result_t *result);
+bootle_error_t initramfs_audit_buffer(const uint8_t *buf, size_t len, initramfs_scan_result_t *result);
 
 /**
  * @brief Audit an initramfs/initrd image file on disk.
  * @param initrd_path Path to the initrd image (e.g., /boot/initrd.img).
  * @param result Output structure to record findings.
- * @return BOOTO_OK on success, negative error code on failure.
+ * @return BOOTLE_OK on success, negative error code on failure.
  */
-booto_error_t initramfs_audit_file(const char *initrd_path, initramfs_scan_result_t *result);
+bootle_error_t initramfs_audit_file(const char *initrd_path, initramfs_scan_result_t *result);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* BOOTO_INITRAMFS_AUDITOR_H */
+#endif /* BOOTLE_INITRAMFS_AUDITOR_H */

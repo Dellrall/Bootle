@@ -1,6 +1,6 @@
 /**
  * @file test_framework.h
- * @brief Minimal, zero-dependency C11 unit test framework for Booto.
+ * @brief Minimal, zero-dependency C11 unit test framework for Bootle.
  */
 #ifndef TEST_FRAMEWORK_H
 #define TEST_FRAMEWORK_H

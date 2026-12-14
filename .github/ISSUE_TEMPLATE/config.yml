@@ -1,11 +1,11 @@
 blank_issues_enabled: true
 contact_links:
   - name: Security Vulnerability (Private Report)
-    url: https://github.com/Dellrall/Booto/blob/main/SECURITY.md
+    url: https://github.com/Dellrall/Bootle/blob/main/SECURITY.md
     about: Report a read-only violation or security bug privately instead of publicly.
   - name: Online Documentation & Rule Reference
-    url: https://dellrall.github.io/Booto/docs.html
+    url: https://dellrall.github.io/Bootle/docs.html
     about: Setup guide, FAQ, CLI flags, and all detection rule IDs.
   - name: Live WebAssembly Demo
-    url: https://dellrall.github.io/Booto/
-    about: Try Booto's C11 scan engines directly in your browser.
+    url: https://dellrall.github.io/Bootle/
+    about: Try Bootle's C11 scan engines directly in your browser.

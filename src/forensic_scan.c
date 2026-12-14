@@ -28,9 +28,9 @@
 #include <time.h>
 #include <unistd.h>
 
-#define SCAN_MOUNT_POINT "/tmp/booto_scan_target"
-#define ESP_MOUNT_POINT "/tmp/booto_esp_target"
-#define BOOT_MOUNT_POINT "/tmp/booto_boot_target"
+#define SCAN_MOUNT_POINT "/tmp/bootle_scan_target"
+#define ESP_MOUNT_POINT "/tmp/bootle_esp_target"
+#define BOOT_MOUNT_POINT "/tmp/bootle_boot_target"
 #define MAX_INITRAMFS_IMAGES 8
 #define INITRD_SCAN_NAMES 64
 #define MBR_EXPORT_BYTES (1024 * 1024)  /* MBR plus the post-MBR gap where bootkits hide their stage 2 */
@@ -62,18 +62,18 @@ static void add_core(const char *path, void *user) {
     baseline_add_file(c->b, label, path);
 }
 
-static const char *err_name(booto_error_t e) {
+static const char *err_name(bootle_error_t e) {
     switch (e) {
-        case BOOTO_OK:                    return "ok";
-        case BOOTO_ERR_INVALID_ARG:       return "invalid argument";
-        case BOOTO_ERR_OUT_OF_MEMORY:     return "out of memory";
-        case BOOTO_ERR_IO:                return "I/O error";
-        case BOOTO_ERR_MOUNT_FAILED:      return "mount failed";
-        case BOOTO_ERR_PERMISSION_DENIED: return "permission denied";
-        case BOOTO_ERR_NOT_FOUND:         return "not found";
-        case BOOTO_ERR_CORRUPT_DATA:      return "corrupt data";
-        case BOOTO_ERR_LUKS_LOCKED:       return "LUKS locked";
-        case BOOTO_ERR_CANCELLED:         return "cancelled";
+        case BOOTLE_OK:                    return "ok";
+        case BOOTLE_ERR_INVALID_ARG:       return "invalid argument";
+        case BOOTLE_ERR_OUT_OF_MEMORY:     return "out of memory";
+        case BOOTLE_ERR_IO:                return "I/O error";
+        case BOOTLE_ERR_MOUNT_FAILED:      return "mount failed";
+        case BOOTLE_ERR_PERMISSION_DENIED: return "permission denied";
+        case BOOTLE_ERR_NOT_FOUND:         return "not found";
+        case BOOTLE_ERR_CORRUPT_DATA:      return "corrupt data";
+        case BOOTLE_ERR_LUKS_LOCKED:       return "LUKS locked";
+        case BOOTLE_ERR_CANCELLED:         return "cancelled";
         default:                          return "generic error";
     }
 }
@@ -233,14 +233,14 @@ bool forensic_scan_finding(const forensic_scan_report_t *r, int i, scan_finding_
     return false;
 }
 
-static void set_status(forensic_scan_report_t *r, scan_module_id_t id, scan_status_t s, booto_error_t e, const char *note) {
+static void set_status(forensic_scan_report_t *r, scan_module_id_t id, scan_status_t s, bootle_error_t e, const char *note) {
     r->status[id] = s;
     r->err[id] = e;
     snprintf(r->note[id], sizeof(r->note[id]), "%.95s", note);
 }
 
-static void set_result(forensic_scan_report_t *r, scan_module_id_t id, booto_error_t e) {
-    if (e == BOOTO_OK) {
+static void set_result(forensic_scan_report_t *r, scan_module_id_t id, bootle_error_t e) {
+    if (e == BOOTLE_OK) {
         set_status(r, id, SCAN_STATUS_OK, e, "");
     } else {
         set_status(r, id, SCAN_STATUS_ERROR, e, err_name(e));
@@ -253,7 +253,7 @@ static bool begin(forensic_scan_report_t *r, scan_module_id_t id, const bool *en
                   forensic_scan_progress_cb cb, void *user) {
     if (cb) cb((int)id + 1, SCAN_MOD_COUNT, forensic_scan_module_name(id), user);
     if (enabled && !enabled[id]) {
-        set_status(r, id, SCAN_STATUS_SKIPPED, BOOTO_OK, "disabled");
+        set_status(r, id, SCAN_STATUS_SKIPPED, BOOTLE_OK, "disabled");
         return false;
     }
     return true;
@@ -265,12 +265,12 @@ static void export_file(forensic_scan_report_t *out, quarantine_t *q, const char
                         const char *path, uint64_t max) {
     if (!path[0]) return;
     if (!out->inspect.path[0]) {
-        booto_error_t ie = inspect_capture(root, path, max, &out->inspect);
-        if (ie != BOOTO_OK) LOG_WARN("Inspect: could not read %s: %s", path, err_name(ie));
+        bootle_error_t ie = inspect_capture(root, path, max, &out->inspect);
+        if (ie != BOOTLE_OK) LOG_WARN("Inspect: could not read %s: %s", path, err_name(ie));
     }
     if (!q) return;
-    booto_error_t e = quarantine_add(q, prefix, root, path, max);
-    if (e != BOOTO_OK) LOG_WARN("Quarantine: could not export %s: %s", path, err_name(e));
+    bootle_error_t e = quarantine_add(q, prefix, root, path, max);
+    if (e != BOOTLE_OK) LOG_WARN("Quarantine: could not export %s: %s", path, err_name(e));
 }
 
 /* Debian/Ubuntu initrd.img*, Fedora/RHEL/Arch initramfs-*, openSUSE initrd-*, Alpine initramfs-lts, initrd.gz. */
@@ -297,7 +297,7 @@ typedef struct {
  * the live system's initrd to the audit. */
 static void list_initramfs(const char *root, const char *dir, initrd_list_t *l) {
     char dpath[PATH_MAX];
-    if (disk_resolve_in_root(root, dir, S_IFDIR, dpath, sizeof(dpath)) != BOOTO_OK) return;
+    if (disk_resolve_in_root(root, dir, S_IFDIR, dpath, sizeof(dpath)) != BOOTLE_OK) return;
     DIR *d = opendir(dpath);
     if (!d) return;
     char names[INITRD_SCAN_NAMES][256];
@@ -314,7 +314,7 @@ static void list_initramfs(const char *root, const char *dir, initrd_list_t *l) 
         char rel[300], p[PATH_MAX];
         struct stat st;
         snprintf(rel, sizeof(rel), "%.32s/%.255s", strcmp(dir, "/") == 0 ? "" : dir, names[i]);
-        if (disk_resolve_in_root(root, rel, S_IFREG, p, sizeof(p)) != BOOTO_OK || stat(p, &st) != 0) continue;
+        if (disk_resolve_in_root(root, rel, S_IFREG, p, sizeof(p)) != BOOTLE_OK || stat(p, &st) != 0) continue;
         bool dup = false;
         for (int j = 0; j < l->seen && !dup; j++) dup = l->dev[j] == st.st_dev && l->ino[j] == st.st_ino;
         if (dup) continue;
@@ -332,16 +332,16 @@ static void audit_initramfs_list(forensic_scan_report_t *out, quarantine_t *q, c
                                  const char *where) {
     initramfs_scan_result_t *t = malloc(sizeof(*t));
     if (!t) {
-        set_result(out, SCAN_MOD_INITRAMFS, BOOTO_ERR_OUT_OF_MEMORY);
+        set_result(out, SCAN_MOD_INITRAMFS, BOOTLE_ERR_OUT_OF_MEMORY);
         return;
     }
     initramfs_scan_result_t *r = &out->initramfs;
-    booto_error_t first = BOOTO_OK;
+    bootle_error_t first = BOOTLE_OK;
     for (int i = 0; i < l->n; i++) {
-        booto_error_t e = initramfs_audit_file(l->path[i], t);
-        if (e != BOOTO_OK) {
+        bootle_error_t e = initramfs_audit_file(l->path[i], t);
+        if (e != BOOTLE_OK) {
             LOG_WARN("Initramfs %s not audited: %s", l->path[i], err_name(e));
-            if (first == BOOTO_OK) first = e;
+            if (first == BOOTLE_OK) first = e;
             continue;
         }
         const char *base = strrchr(l->path[i], '/');
@@ -361,49 +361,49 @@ static void audit_initramfs_list(forensic_scan_report_t *out, quarantine_t *q, c
     }
     free(t);
     r->images_skipped += l->total - l->n;
-    if (first != BOOTO_OK) {
+    if (first != BOOTLE_OK) {
         set_result(out, SCAN_MOD_INITRAMFS, first);
         return;
     }
     char note[96];
     if (r->images_skipped) snprintf(note, sizeof(note), "%d of %d images audited%.60s", r->images_audited, l->total, where);
     else snprintf(note, sizeof(note), "%d image(s) audited%.60s", r->images_audited, where);
-    set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_OK, BOOTO_OK, note);
+    set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_OK, BOOTLE_OK, note);
 }
 
 /* A separate /boot (Fedora, RHEL, LUKS root): an ext/xfs/btrfs partition on target_dev's disk, other than the
  * target and not itself a root (no /etc), holding initramfs images; mounted read-only, unmounted after. */
 static void run_boot_partition(forensic_scan_report_t *out, const char *target_dev, quarantine_t *q, initrd_list_t *l) {
     char disk[128], note[96];
-    booto_error_t e = disk_partition_parent(target_dev, disk, sizeof(disk));
-    if (e == BOOTO_ERR_NOT_FOUND) snprintf(disk, sizeof(disk), "%.127s", target_dev);  /* already a whole disk */
-    else if (e != BOOTO_OK) {
+    bootle_error_t e = disk_partition_parent(target_dev, disk, sizeof(disk));
+    if (e == BOOTLE_ERR_NOT_FOUND) snprintf(disk, sizeof(disk), "%.127s", target_dev);  /* already a whole disk */
+    else if (e != BOOTLE_OK) {
         snprintf(note, sizeof(note), "no initramfs in /boot; cannot resolve parent disk: %s", err_name(e));
         set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_ERROR, e, note);
         return;
     }
-    booto_error_t last_err = BOOTO_OK;
+    bootle_error_t last_err = BOOTLE_OK;
     char last_dev[64] = "";
     for (uint32_t num = 1; num <= 32; num++) {
         char dev[128], fs[32], etc[PATH_MAX];
-        if (disk_partition_by_number(disk, num, dev, sizeof(dev)) != BOOTO_OK || strcmp(dev, target_dev) == 0) continue;
-        if (disk_probe_fs_magic(dev, fs, sizeof(fs), NULL, 0) != BOOTO_OK) continue;
+        if (disk_partition_by_number(disk, num, dev, sizeof(dev)) != BOOTLE_OK || strcmp(dev, target_dev) == 0) continue;
+        if (disk_probe_fs_magic(dev, fs, sizeof(fs), NULL, 0) != BOOTLE_OK) continue;
         if (strncmp(fs, "ext", 3) != 0 && strcmp(fs, "xfs") != 0 && strcmp(fs, "btrfs") != 0) continue;
-        if ((e = disk_mount_ro(dev, BOOT_MOUNT_POINT, NULL)) != BOOTO_OK) {
+        if ((e = disk_mount_ro(dev, BOOT_MOUNT_POINT, NULL)) != BOOTLE_OK) {
             LOG_WARN("Cannot mount %s read-only to look for /boot: %s", dev, err_name(e));
             last_err = e;
             snprintf(last_dev, sizeof(last_dev), "%.63s", dev);
             continue;
         }
         memset(l, 0, sizeof(*l));
-        if (disk_resolve_in_root(BOOT_MOUNT_POINT, "/etc", S_IFDIR, etc, sizeof(etc)) != BOOTO_OK)
+        if (disk_resolve_in_root(BOOT_MOUNT_POINT, "/etc", S_IFDIR, etc, sizeof(etc)) != BOOTLE_OK)
             list_initramfs(BOOT_MOUNT_POINT, "/", l);
         if (l->total > 0) {
             snprintf(note, sizeof(note), " on %.40s", dev);
             audit_initramfs_list(out, q, BOOT_MOUNT_POINT, l, note);
         }
-        booto_error_t ue = disk_unmount(BOOT_MOUNT_POINT);
-        if (ue != BOOTO_OK) LOG_WARN("Failed to unmount %s: %s", BOOT_MOUNT_POINT, err_name(ue));
+        bootle_error_t ue = disk_unmount(BOOT_MOUNT_POINT);
+        if (ue != BOOTLE_OK) LOG_WARN("Failed to unmount %s: %s", BOOT_MOUNT_POINT, err_name(ue));
         if (l->total > 0) return;
     }
     if (last_dev[0]) {
@@ -411,7 +411,7 @@ static void run_boot_partition(forensic_scan_report_t *out, const char *target_d
         set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_ERROR, last_err, note);
         return;
     }
-    set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_NA, BOOTO_OK, "no initramfs found");
+    set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_NA, BOOTLE_OK, "no initramfs found");
 }
 
 static void export_uefi(forensic_scan_report_t *out, quarantine_t *q, const uefi_scan_result_t *u, const char *esp_root) {
@@ -425,14 +425,14 @@ static void check_measured(forensic_scan_report_t *out, const char *esp) {
     snprintf(path, sizeof(path), "%s/EFI/Microsoft/Boot/bootmgfw.efi", esp);
     pe_efi_info_t pe;
     memset(&pe, 0, sizeof(pe));
-    if (uefi_parse_pe_file(path, &pe) != BOOTO_OK || !pe.authenticode_sha256[0]) return;
+    if (uefi_parse_pe_file(path, &pe) != BOOTLE_OK || !pe.authenticode_sha256[0]) return;
     bool found = false;
-    booto_error_t e = winboot_measured_has(out->scan_root, pe.authenticode_sha256, &found, log, sizeof(log));
+    bootle_error_t e = winboot_measured_has(out->scan_root, pe.authenticode_sha256, &found, log, sizeof(log));
     char *m = out->measured_note;
     size_t n = sizeof(out->measured_note);
-    if (e == BOOTO_ERR_NOT_FOUND) snprintf(m, n, "no saved Windows boot log to compare bootmgfw.efi with");
-    else if (e == BOOTO_ERR_CORRUPT_DATA) snprintf(m, n, "Windows boot log %s is malformed", log);
-    else if (e != BOOTO_OK) snprintf(m, n, "Windows boot log %s unreadable: %s", log, err_name(e));
+    if (e == BOOTLE_ERR_NOT_FOUND) snprintf(m, n, "no saved Windows boot log to compare bootmgfw.efi with");
+    else if (e == BOOTLE_ERR_CORRUPT_DATA) snprintf(m, n, "Windows boot log %s is malformed", log);
+    else if (e != BOOTLE_OK) snprintf(m, n, "Windows boot log %s unreadable: %s", log, err_name(e));
     else if (found) snprintf(m, n, "bootmgfw.efi is what the last Windows boot (%s) ran", log);
     else snprintf(m, n, "bootmgfw.efi is NOT what the last Windows boot (%s) ran: changed since, by an update or tampering", log);
     LOG_INFO("Measured boot: %s", m);
@@ -449,9 +449,9 @@ static void run_uefi(forensic_scan_report_t *out, const char *target_dev, bool h
     char note[96];
     char path[PATH_MAX];
     /* Resolved inside the root: a planted /boot/efi -> /run/live/medium/EFI must not scan the live USB. */
-    if (have_root && disk_resolve_in_root(out->scan_root, "/boot/efi", S_IFDIR, path, sizeof(path)) == BOOTO_OK) {
-        booto_error_t e = uefi_inspect_esp_directory(path, &out->uefi);
-        if (e == BOOTO_OK && out->uefi.efi_files_scanned + out->uefi.files_unreadable > 0) {
+    if (have_root && disk_resolve_in_root(out->scan_root, "/boot/efi", S_IFDIR, path, sizeof(path)) == BOOTLE_OK) {
+        bootle_error_t e = uefi_inspect_esp_directory(path, &out->uefi);
+        if (e == BOOTLE_OK && out->uefi.efi_files_scanned + out->uefi.files_unreadable > 0) {
             export_uefi(out, q, &out->uefi, path);
             snprintf(out->esp_dev, sizeof(out->esp_dev), "%s", path);
             out->esp_is_dir = true;
@@ -459,20 +459,20 @@ static void run_uefi(forensic_scan_report_t *out, const char *target_dev, bool h
             set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_OK, e, note);
             return;
         }
-        if (e == BOOTO_ERR_CORRUPT_DATA) {
+        if (e == BOOTLE_ERR_CORRUPT_DATA) {
             set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_ERROR, e, "DBX or YARA rules refused (unsigned or altered)");
             return;
         }
     }
     if (!target_dev) {
-        set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_NA, BOOTO_OK, "no EFI system partition found");
+        set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_NA, BOOTLE_OK, "no EFI system partition found");
         return;
     }
 
     char disk[128];
-    booto_error_t e = disk_partition_parent(target_dev, disk, sizeof(disk));
-    if (e == BOOTO_ERR_NOT_FOUND) snprintf(disk, sizeof(disk), "%.127s", target_dev);  /* already a whole disk */
-    else if (e != BOOTO_OK) {
+    bootle_error_t e = disk_partition_parent(target_dev, disk, sizeof(disk));
+    if (e == BOOTLE_ERR_NOT_FOUND) snprintf(disk, sizeof(disk), "%.127s", target_dev);  /* already a whole disk */
+    else if (e != BOOTLE_OK) {
         snprintf(note, sizeof(note), "cannot resolve parent disk: %s", err_name(e));
         set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_ERROR, e, note);
         return;
@@ -481,33 +481,33 @@ static void run_uefi(forensic_scan_report_t *out, const char *target_dev, bool h
     uint32_t nums[DISK_MAX_ESP];
     int n = 0;
     e = disk_find_esp_partitions(disk, nums, DISK_MAX_ESP, &n);
-    if (e == BOOTO_ERR_CORRUPT_DATA) {
+    if (e == BOOTLE_ERR_CORRUPT_DATA) {
         set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_ERROR, e, "partition table corrupt (GPT checksum mismatch)");
         return;
     }
-    if (e != BOOTO_OK) {
+    if (e != BOOTLE_OK) {
         snprintf(note, sizeof(note), "cannot read partition table: %s", err_name(e));
         set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_ERROR, e, note);
         return;
     }
 
     /* Every ESP on the disk: a bootkit may sit on a second one the firmware boots from. */
-    booto_error_t last_err = BOOTO_OK, scan_err = BOOTO_OK;
+    bootle_error_t last_err = BOOTLE_OK, scan_err = BOOTLE_OK;
     char last_dev[64] = "", first[128] = "";
     int scanned = 0;
     memset(&out->uefi, 0, sizeof(out->uefi));
     for (int i = 0; i < n && i < DISK_MAX_ESP; i++) {
         char esp[128];
         e = disk_partition_by_number(disk, nums[i], esp, sizeof(esp));
-        if (e != BOOTO_OK) {
+        if (e != BOOTLE_OK) {
             last_err = e;
             snprintf(last_dev, sizeof(last_dev), "partition %" PRIu32, nums[i]);
             continue;
         }
-        /* The examiner pointed booto at the ESP itself: it is already mounted read-only at scan_root. */
+        /* The examiner pointed bootle at the ESP itself: it is already mounted read-only at scan_root. */
         bool direct = out->mounted && strcmp(esp, target_dev) == 0;
         const char *dir = direct ? out->scan_root : ESP_MOUNT_POINT;
-        if (!direct && (e = disk_mount_ro(esp, ESP_MOUNT_POINT, "vfat")) != BOOTO_OK) {
+        if (!direct && (e = disk_mount_ro(esp, ESP_MOUNT_POINT, "vfat")) != BOOTLE_OK) {
             LOG_WARN("Cannot mount ESP %s read-only: %s", esp, err_name(e));
             last_err = e;
             snprintf(last_dev, sizeof(last_dev), "%.63s", esp);
@@ -515,9 +515,9 @@ static void run_uefi(forensic_scan_report_t *out, const char *target_dev, bool h
         }
         int before = out->uefi.bootkits_detected;
         e = uefi_inspect_esp_directory(dir, &out->uefi);
-        for (int k = before; e == BOOTO_OK && k < out->uefi.bootkits_detected && k < MAX_UEFI_THREATS; k++)
+        for (int k = before; e == BOOTLE_OK && k < out->uefi.bootkits_detected && k < MAX_UEFI_THREATS; k++)
             export_file(out, q, "uefi", dir, out->uefi.findings[k].file_path, QUARANTINE_MAX_ITEM);
-        if (e != BOOTO_OK && scan_err == BOOTO_OK) scan_err = e;
+        if (e != BOOTLE_OK && scan_err == BOOTLE_OK) scan_err = e;
         if (g_baseline) baseline_add_tree(g_baseline, "esp", dir);
         /* The BCD check later remounts one ESP: the one holding Windows' BCD store, else the first scanned. */
         char bcd[PATH_MAX];
@@ -529,8 +529,8 @@ static void run_uefi(forensic_scan_report_t *out, const char *target_dev, bool h
         }
         if (!direct) {
             if (have_root && winboot_is_windows_root(out->scan_root)) check_measured(out, ESP_MOUNT_POINT);
-            booto_error_t ue = disk_unmount(ESP_MOUNT_POINT);
-            if (ue != BOOTO_OK) LOG_WARN("Failed to unmount %s: %s", ESP_MOUNT_POINT, err_name(ue));
+            bootle_error_t ue = disk_unmount(ESP_MOUNT_POINT);
+            if (ue != BOOTLE_OK) LOG_WARN("Failed to unmount %s: %s", ESP_MOUNT_POINT, err_name(ue));
         }
         scanned++;
     }
@@ -539,16 +539,16 @@ static void run_uefi(forensic_scan_report_t *out, const char *target_dev, bool h
         set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_ERROR, last_err, note);
         return;
     }
-    if (scan_err != BOOTO_OK) {
+    if (scan_err != BOOTLE_OK) {
         set_result(out, SCAN_MOD_UEFI, scan_err);
         return;
     }
     if (scanned > 0) {
         uefi_note(note, sizeof(note), &out->uefi, first, scanned > 1 ? " + other ESPs" : " (auto-discovered)");
-        set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_OK, BOOTO_OK, note);
+        set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_OK, BOOTLE_OK, note);
         return;
     }
-    set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_NA, BOOTO_OK, "no EFI system partition found");
+    set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_NA, BOOTLE_OK, "no EFI system partition found");
 }
 
 /* The BCD store on the ESP the UEFI engine found, mounted again read-only when it is a device. */
@@ -556,19 +556,19 @@ static void check_bcd(forensic_scan_report_t *out, quarantine_t *q) {
     if (!out->esp_dev[0]) return;
     bool dev = !out->esp_is_dir;
     const char *esp = dev ? ESP_MOUNT_POINT : out->esp_dev;
-    if (dev && disk_mount_ro(out->esp_dev, ESP_MOUNT_POINT, "vfat") != BOOTO_OK) {
+    if (dev && disk_mount_ro(out->esp_dev, ESP_MOUNT_POINT, "vfat") != BOOTLE_OK) {
         LOG_WARN("Windows boot: cannot mount %s again for its BCD store", out->esp_dev);
         out->winboot.not_checked++;
         return;
     }
     int before = out->winboot.threats_detected;
-    booto_error_t e = winboot_check_bcd(esp, &out->winboot);
-    if (e != BOOTO_OK && e != BOOTO_ERR_NOT_FOUND) out->winboot.not_checked++;
+    bootle_error_t e = winboot_check_bcd(esp, &out->winboot);
+    if (e != BOOTLE_OK && e != BOOTLE_ERR_NOT_FOUND) out->winboot.not_checked++;
     for (int i = before; i < out->winboot.threats_detected && i < MAX_WINBOOT_THREATS; i++)
         export_file(out, q, "windows", esp, out->winboot.findings[i].file_path, QUARANTINE_MAX_ITEM);
     if (dev) {
-        booto_error_t ue = disk_unmount(ESP_MOUNT_POINT);
-        if (ue != BOOTO_OK) LOG_WARN("Failed to unmount %s: %s", ESP_MOUNT_POINT, err_name(ue));
+        bootle_error_t ue = disk_unmount(ESP_MOUNT_POINT);
+        if (ue != BOOTLE_OK) LOG_WARN("Failed to unmount %s: %s", ESP_MOUNT_POINT, err_name(ue));
     }
 }
 
@@ -601,10 +601,10 @@ static bool resolve_btrfs_subvol_root(const char *base, char *out, size_t out_si
     return false;
 }
 
-booto_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir, const bool *enabled,
+bootle_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir, const bool *enabled,
                                 const char *quarantine_dir, forensic_scan_progress_cb cb, void *user,
                                 forensic_scan_report_t *out) {
-    if (!out || (!target_dev && !rootfs_dir)) return BOOTO_ERR_INVALID_ARG;
+    if (!out || (!target_dev && !rootfs_dir)) return BOOTLE_ERR_INVALID_ARG;
     memset(out, 0, sizeof(*out));
     if (target_dev) snprintf(out->target_dev, sizeof(out->target_dev), "%.127s", target_dev);
     int mount_errno = 0;
@@ -616,15 +616,15 @@ booto_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir, 
         if (!sha256_head_hex(target_dev, SCAN_HEAD_BYTES, out->head_before)) out->head_before[0] = '\0';
         out->mount_err = disk_mount_ro(target_dev, SCAN_MOUNT_POINT, NULL);
         mount_errno = errno;
-        out->mounted = (out->mount_err == BOOTO_OK);
+        out->mounted = (out->mount_err == BOOTLE_OK);
         if (!out->mounted) LOG_ERROR("Cannot mount %s read-only: %s", target_dev, err_name(out->mount_err));
     }
 
-    if (target_dev && disk_probe_fs_magic(target_dev, out->target_fs, sizeof(out->target_fs), NULL, 0) != BOOTO_OK)
+    if (target_dev && disk_probe_fs_magic(target_dev, out->target_fs, sizeof(out->target_fs), NULL, 0) != BOOTLE_OK)
         out->target_fs[0] = '\0';
     const char *fs = out->target_fs;
     char rootfs_note[96];
-    if (out->mount_err == BOOTO_ERR_MOUNT_FAILED && mount_errno)
+    if (out->mount_err == BOOTLE_ERR_MOUNT_FAILED && mount_errno)
         snprintf(rootfs_note, sizeof(rootfs_note), "rootfs not mounted: %s mount: %s", fs, strerror(mount_errno));
     else
         snprintf(rootfs_note, sizeof(rootfs_note), "rootfs not mounted: %s", err_name(out->mount_err));
@@ -636,7 +636,7 @@ booto_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir, 
         // ntfs3 refuses a volume left dirty by Fast Startup or hibernation, even read-only.
         snprintf(rootfs_note, sizeof(rootfs_note), "NTFS not mounted (%.24s): turn off Windows Fast Startup, shut down fully",
                  strerror(mount_errno));
-    bool have_root = (out->mount_err == BOOTO_OK);
+    bool have_root = (out->mount_err == BOOTLE_OK);
     if (have_root && (strcmp(fs, "btrfs") == 0 || rootfs_dir)) {
         char subroot[sizeof(out->scan_root)];
         if (resolve_btrfs_subvol_root(out->scan_root, subroot, sizeof(subroot)))
@@ -650,11 +650,11 @@ booto_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir, 
     if (quarantine_dir && !q) LOG_ERROR("Out of memory: quarantine export disabled");
 
     if (begin(out, SCAN_MOD_MBR, enabled, cb, user)) {
-        if (!target_dev) set_status(out, SCAN_MOD_MBR, SCAN_STATUS_SKIPPED, BOOTO_OK, "no raw device");
+        if (!target_dev) set_status(out, SCAN_MOD_MBR, SCAN_STATUS_SKIPPED, BOOTLE_OK, "no raw device");
         else {
             // Sector 0 of a partition or an unlocked LUKS mapping is not an MBR: audit the disk under it.
             char disk[128];
-            if (disk_partition_parent(target_dev, disk, sizeof(disk)) != BOOTO_OK) snprintf(disk, sizeof(disk), "%.127s", target_dev);
+            if (disk_partition_parent(target_dev, disk, sizeof(disk)) != BOOTLE_OK) snprintf(disk, sizeof(disk), "%.127s", target_dev);
             set_result(out, SCAN_MOD_MBR, mbr_audit_device(disk, &out->mbr));
             if (out->mbr.threats_detected > 0) export_file(out, q, "mbr", NULL, disk, MBR_EXPORT_BYTES);
         }
@@ -666,7 +666,7 @@ booto_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir, 
         if (!have_root) {
             set_status(out, SCAN_MOD_KERNEL, SCAN_STATUS_ERROR, out->mount_err, rootfs_note);
         } else if (windows) {
-            set_status(out, SCAN_MOD_KERNEL, SCAN_STATUS_NA, BOOTO_OK, WIN_NOTE);
+            set_status(out, SCAN_MOD_KERNEL, SCAN_STATUS_NA, BOOTLE_OK, WIN_NOTE);
         } else {
             /* An absolute /lib -> /usr/lib symlink must not walk the live system's modules; absent -> empty walk. */
             disk_resolve_in_root(root, "/lib/modules", S_IFDIR, path, sizeof(path));
@@ -680,17 +680,17 @@ booto_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir, 
         if (!have_root) {
             set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_ERROR, out->mount_err, rootfs_note);
         } else if (windows) {
-            set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_NA, BOOTO_OK, WIN_NOTE);
+            set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_NA, BOOTLE_OK, WIN_NOTE);
         } else {
             initrd_list_t *l = calloc(1, sizeof(*l));
             if (!l) {
-                set_result(out, SCAN_MOD_INITRAMFS, BOOTO_ERR_OUT_OF_MEMORY);
+                set_result(out, SCAN_MOD_INITRAMFS, BOOTLE_ERR_OUT_OF_MEMORY);
             } else {
                 list_initramfs(root, "/boot", l);
                 list_initramfs(root, "/", l);
                 if (l->total > 0) audit_initramfs_list(out, q, root, l, "");
                 else if (target_dev) run_boot_partition(out, target_dev, q, l);
-                else set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_NA, BOOTO_OK, "no initramfs found");
+                else set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_NA, BOOTLE_OK, "no initramfs found");
                 free(l);
             }
         }
@@ -698,7 +698,7 @@ booto_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir, 
 
     if (begin(out, SCAN_MOD_PRELOAD, enabled, cb, user)) {
         if (!have_root) set_status(out, SCAN_MOD_PRELOAD, SCAN_STATUS_ERROR, out->mount_err, rootfs_note);
-        else if (windows) set_status(out, SCAN_MOD_PRELOAD, SCAN_STATUS_NA, BOOTO_OK, WIN_NOTE);
+        else if (windows) set_status(out, SCAN_MOD_PRELOAD, SCAN_STATUS_NA, BOOTLE_OK, WIN_NOTE);
         else set_result(out, SCAN_MOD_PRELOAD, preload_scan_rootfs(root, &out->preload));
         for (int i = 0; i < out->preload.threats_detected && i < MAX_PRELOAD_THREATS; i++) {
             const char *lib = out->preload.findings[i].target_library;
@@ -711,12 +711,12 @@ booto_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir, 
         if (!have_root) {
             set_status(out, SCAN_MOD_PKG, SCAN_STATUS_ERROR, out->mount_err, rootfs_note);
         } else if (windows) {
-            set_status(out, SCAN_MOD_PKG, SCAN_STATUS_NA, BOOTO_OK, WIN_NOTE);
+            set_status(out, SCAN_MOD_PKG, SCAN_STATUS_NA, BOOTLE_OK, WIN_NOTE);
         } else {
-            booto_error_t e = pkg_integrity_scan_rootfs(root, &out->pkg);
-            if (e == BOOTO_ERR_NOT_FOUND) {
-                set_status(out, SCAN_MOD_PKG, SCAN_STATUS_SKIPPED, BOOTO_OK, "no dpkg, pacman or rpm database");
-            } else if (e == BOOTO_OK) {
+            bootle_error_t e = pkg_integrity_scan_rootfs(root, &out->pkg);
+            if (e == BOOTLE_ERR_NOT_FOUND) {
+                set_status(out, SCAN_MOD_PKG, SCAN_STATUS_SKIPPED, BOOTLE_OK, "no dpkg, pacman or rpm database");
+            } else if (e == BOOTLE_OK) {
                 for (int i = 0; i < out->pkg.threats_detected && i < MAX_PKG_THREATS; i++) {
                     snprintf(path, sizeof(path), "%.256s%.255s", root, out->pkg.findings[i].file_path);
                     export_file(out, q, "pkg", root, path, QUARANTINE_MAX_ITEM);
@@ -735,13 +735,13 @@ booto_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir, 
         if (!have_root) {
             set_status(out, SCAN_MOD_WINBOOT, SCAN_STATUS_ERROR, out->mount_err, rootfs_note);
         } else if (!windows) {
-            set_status(out, SCAN_MOD_WINBOOT, SCAN_STATUS_NA, BOOTO_OK, "not a Windows install");
+            set_status(out, SCAN_MOD_WINBOOT, SCAN_STATUS_NA, BOOTLE_OK, "not a Windows install");
         } else {
-            booto_error_t e = winboot_scan_rootfs(root, &out->winboot);
+            bootle_error_t e = winboot_scan_rootfs(root, &out->winboot);
             for (int i = 0; i < out->winboot.threats_detected && i < MAX_WINBOOT_THREATS; i++)
                 export_file(out, q, "windows", root, out->winboot.findings[i].file_path, QUARANTINE_MAX_ITEM);
-            if (e == BOOTO_OK) check_bcd(out, q);
-            if (e == BOOTO_OK) {
+            if (e == BOOTLE_OK) check_bcd(out, q);
+            if (e == BOOTLE_OK) {
                 char note[96];
                 // core unverified first: the 96-byte note truncates the tail
                 snprintf(note, sizeof(note), "%s%d files, %d boot-start; %d catalog-signed, %d unsigned, %d third-party",
@@ -765,14 +765,14 @@ booto_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir, 
         }
     }
 
-    if (g_bodyfile && have_root) out->bodyfile_written = bodyfile_write(root, g_bodyfile) == BOOTO_OK;
-    if (g_hashlist && have_root) out->hashlist_written = hashlist_write(root, g_hashlist) == BOOTO_OK;
+    if (g_bodyfile && have_root) out->bodyfile_written = bodyfile_write(root, g_bodyfile) == BOOTLE_OK;
+    if (g_hashlist && have_root) out->hashlist_written = hashlist_write(root, g_hashlist) == BOOTLE_OK;
 
     if (q) out->quarantined = quarantine_close(q, out->quarantine_zip, sizeof(out->quarantine_zip));
 
     if (out->mounted) {
-        booto_error_t ue = disk_unmount(SCAN_MOUNT_POINT);
-        if (ue != BOOTO_OK) LOG_WARN("Failed to unmount %s: %s", SCAN_MOUNT_POINT, err_name(ue));
+        bootle_error_t ue = disk_unmount(SCAN_MOUNT_POINT);
+        if (ue != BOOTLE_OK) LOG_WARN("Failed to unmount %s: %s", SCAN_MOUNT_POINT, err_name(ue));
     }
     if (out->head_before[0] && !sha256_head_hex(target_dev, SCAN_HEAD_BYTES, out->head_after)) out->head_after[0] = '\0';
 
@@ -781,18 +781,18 @@ booto_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir, 
         out->firmware_ran = true;
         LOG_INFO("Firmware: %d issue(s), %d unknown", out->firmware.fail_count, out->firmware.unknown_count);
         if (out->firmware.chipset_unconfirmed)
-            LOG_INFO("Firmware: this chipset is not confirmed yet; run 'booto -c -t %s' for how to help", target_dev);
+            LOG_INFO("Firmware: this chipset is not confirmed yet; run 'bootle -c -t %s' for how to help", target_dev);
     }
 
     out->total_threats = 0;
     for (int i = 0; i < SCAN_MOD_COUNT; i++) out->total_threats += forensic_scan_module_threats(out, (scan_module_id_t)i);
 
     out->verdict = forensic_scan_verdict(out);
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-static booto_severity_t highest_severity(const forensic_scan_report_t *r) {
-    booto_severity_t max = SEVERITY_INFO;
+static bootle_severity_t highest_severity(const forensic_scan_report_t *r) {
+    bootle_severity_t max = SEVERITY_INFO;
     for (int i = 0; i < r->initramfs.threats_detected && i < MAX_INITRAMFS_THREATS; i++)
         if (r->initramfs.findings[i].severity > max) max = r->initramfs.findings[i].severity;
     for (int i = 0; i < r->pkg.threats_detected && i < MAX_PKG_THREATS; i++)
@@ -873,7 +873,7 @@ void forensic_scan_fill_case_summary(const forensic_scan_report_t *r, const char
         disk_attr(phys, "serial", 0, sum->target_serial, sizeof(sum->target_serial));  // NVMe
         if (!sum->target_serial[0]) disk_attr(phys, "vpd_pg80", 4, sum->target_serial, sizeof(sum->target_serial));
         if (!sum->target_model[0] && !sum->target_serial[0] &&
-            disk_partition_parent(r->target_dev, parent, sizeof(parent)) == BOOTO_OK) {
+            disk_partition_parent(r->target_dev, parent, sizeof(parent)) == BOOTLE_OK) {
             disk_attr(parent, "model", 0, sum->target_model, sizeof(sum->target_model));
             disk_attr(parent, "serial", 0, sum->target_serial, sizeof(sum->target_serial));
             if (!sum->target_serial[0]) disk_attr(parent, "vpd_pg80", 4, sum->target_serial, sizeof(sum->target_serial));
@@ -890,7 +890,7 @@ void forensic_scan_fill_case_summary(const forensic_scan_report_t *r, const char
     sum->pkg_threats_count = r->pkg.threats_detected;
     sum->winboot_threats_count = r->winboot.threats_detected;
     sum->total_threats = r->total_threats;
-    snprintf(sum->highest_severity, sizeof(sum->highest_severity), "%s", r->total_threats > 0 ? booto_severity_str(highest_severity(r)) : "NONE");
+    snprintf(sum->highest_severity, sizeof(sum->highest_severity), "%s", r->total_threats > 0 ? bootle_severity_str(highest_severity(r)) : "NONE");
     snprintf(sum->verdict, sizeof(sum->verdict), "%s", forensic_scan_verdict_str(r->verdict));
     for (int i = 0; i < SCAN_MOD_COUNT; i++) {
         snprintf(sum->module_status[i], sizeof(sum->module_status[i]), "%s", forensic_scan_status_str(r->status[i]));

@@ -41,7 +41,7 @@ static firmware_paths_t g_paths;
 static void write_file(const char *path, const void *data, size_t len);
 
 static void make_root(bool efi, bool acpi, bool tb) {
-    snprintf(g_root, sizeof(g_root), "/tmp/booto_fw_XXXXXX");
+    snprintf(g_root, sizeof(g_root), "/tmp/bootle_fw_XXXXXX");
     if (!mkdtemp(g_root)) {
         perror("mkdtemp");
         exit(1);
@@ -167,7 +167,7 @@ static void write_dbx(size_t hashes) {
 static void write_dbx_ms(void) {
     static uint8_t list[65536];
     const rules_dbx_set_t *ms = NULL;
-    if (rules_get_dbx(&ms) != BOOTO_OK) return;
+    if (rules_get_dbx(&ms) != BOOTLE_OK) return;
     size_t len = 0;
     for (int i = 0; i < ms->count; i++) {
         if (!strstr(ms->entries[i].description, "arch x64;")) continue;
@@ -404,10 +404,10 @@ static void test_good_machine(void) {
     TEST_START("test_good_machine");
     build_good_machine();
     firmware_report_t r;
-    booto_error_t err = firmware_audit(&g_paths, &r);
+    bootle_error_t err = firmware_audit(&g_paths, &r);
     remove_tree(g_root);
 
-    ASSERT_INT_EQ(err, BOOTO_OK, "audit returns OK");
+    ASSERT_INT_EQ(err, BOOTLE_OK, "audit returns OK");
     ASSERT_TRUE(r.uefi_boot, "efivars dir means UEFI boot");
     for (int i = 0; i < FW_CHECK_COUNT; i++)
         ASSERT_INT_EQ(r.checks[i].result, i == FW_CHECK_FLASH_REPLAY || i == FW_CHECK_ROLLBACK ? FW_RESULT_NA : FW_RESULT_PASS,
@@ -443,21 +443,21 @@ static void test_dbx_freshness_and_db_2023(void) {
     ASSERT_STR_EQ(r.checks[FW_CHECK_DB_2023].detail, "db holds a 2023 Microsoft UEFI CA.", "2023 detail");
 
     // The dbx rules file is unsigned: the host dbx is not known fresh, so UNKNOWN, never PASS.
-    char dir[] = "/tmp/booto_norules_XXXXXX";
+    char dir[] = "/tmp/bootle_norules_XXXXXX";
     ASSERT_TRUE(mkdtemp(dir) != NULL, "mkdtemp");
     char unsigned_rules[64];
     snprintf(unsigned_rules, sizeof(unsigned_rules), "%s/uefi_dbx_revocations.json", dir);
     FILE *fp = fopen(unsigned_rules, "wb");  // no .sig beside it: the loader refuses it
     if (fp) { fputs("{\"revocations\":[]}\n", fp); fclose(fp); }
-    setenv("BOOTO_RULES_DIR", dir, 1);
-    setenv("BOOTO_RULES_DIR_ONLY", "1", 1);
+    setenv("BOOTLE_RULES_DIR", dir, 1);
+    setenv("BOOTLE_RULES_DIR_ONLY", "1", 1);
     rules_reset_cache();
     build_good_machine();
     write_dbx(3);
     firmware_audit(&g_paths, &r);
     remove_tree(g_root);
-    unsetenv("BOOTO_RULES_DIR");
-    unsetenv("BOOTO_RULES_DIR_ONLY");
+    unsetenv("BOOTLE_RULES_DIR");
+    unsetenv("BOOTLE_RULES_DIR_ONLY");
     rules_reset_cache();
     unlink(unsigned_rules);
     rmdir(dir);
@@ -591,10 +591,10 @@ static void test_bios_boot(void) {
     make_root(false, true, true);
     write_dmar(0);
     firmware_report_t r;
-    booto_error_t err = firmware_audit(&g_paths, &r);
+    bootle_error_t err = firmware_audit(&g_paths, &r);
     remove_tree(g_root);
 
-    ASSERT_INT_EQ(err, BOOTO_OK, "audit returns OK");
+    ASSERT_INT_EQ(err, BOOTLE_OK, "audit returns OK");
     ASSERT_TRUE(!r.uefi_boot, "no efivars means BIOS boot");
     for (int i = FW_CHECK_SECURE_BOOT; i <= FW_CHECK_DBX; i++) {
         ASSERT_INT_EQ(r.checks[i].result, FW_RESULT_NA, "efivar check is n/a");
@@ -649,9 +649,9 @@ static void expect_malformed_dbx(const uint8_t *data, size_t len, const char *wh
     write_var("dbx", IMAGE_GUID, data, len);
     write_var("PK", GLOBAL_GUID, data, len);
     firmware_report_t r;
-    booto_error_t err = firmware_audit(&g_paths, &r);
+    bootle_error_t err = firmware_audit(&g_paths, &r);
     remove_tree(g_root);
-    ASSERT_INT_EQ(err, BOOTO_OK, what);
+    ASSERT_INT_EQ(err, BOOTLE_OK, what);
     ASSERT_INT_EQ(r.checks[FW_CHECK_DBX].result, FW_RESULT_FAIL, what);
     ASSERT_STR_EQ(r.checks[FW_CHECK_DBX].detail, "Revocation list is malformed.", what);
     ASSERT_INT_EQ(r.checks[FW_CHECK_PLATFORM_KEY].result, FW_RESULT_FAIL, what);
@@ -712,9 +712,9 @@ static void test_garbage_siglists(void) {
         write_var("dbx", IMAGE_GUID, buf, (size_t)(rand() % (int)sizeof(buf)));
         write_var("db", IMAGE_GUID, buf, sizeof(buf));
         firmware_report_t r;
-        booto_error_t err = firmware_audit(&g_paths, &r);
+        bootle_error_t err = firmware_audit(&g_paths, &r);
         remove_tree(g_root);
-        ASSERT_INT_EQ(err, BOOTO_OK, "random garbage audits OK");
+        ASSERT_INT_EQ(err, BOOTLE_OK, "random garbage audits OK");
     }
 
     if (g_tests_failed == before) TEST_PASS("test_garbage_siglists");
@@ -1070,8 +1070,8 @@ static void test_tpm_log(void) {
 static void test_real_host(void) {
     TEST_START("test_real_host");
     firmware_report_t r;
-    ASSERT_INT_EQ(firmware_audit(NULL, NULL), BOOTO_ERR_INVALID_ARG, "NULL out rejected");
-    ASSERT_INT_EQ(firmware_audit(NULL, &r), BOOTO_OK, "real host audit returns OK");
+    ASSERT_INT_EQ(firmware_audit(NULL, NULL), BOOTLE_ERR_INVALID_ARG, "NULL out rejected");
+    ASSERT_INT_EQ(firmware_audit(NULL, &r), BOOTLE_OK, "real host audit returns OK");
     for (int i = 0; i < FW_CHECK_COUNT; i++) {
         ASSERT_TRUE(r.checks[i].detail[0] != '\0', firmware_check_name((fw_check_id_t)i));
         ASSERT_TRUE(strcmp(firmware_result_str(r.checks[i].result), "?") != 0, "valid result");
@@ -1122,7 +1122,7 @@ static void test_nvram_scan(void) {
     write_file(path, big, len);
 
     fw_nvram_report_t r;
-    ASSERT_INT_EQ(firmware_nvram_scan(g_efi, &r), BOOTO_OK, "Scan runs");
+    ASSERT_INT_EQ(firmware_nvram_scan(g_efi, &r), BOOTLE_OK, "Scan runs");
     ASSERT_INT_EQ(r.vars_scanned, 6, "Every variable is read");
     ASSERT_INT_EQ(r.count, 3, "Only the three hiding code are flagged");
     const fw_nvram_finding_t *f = nvram_find(&r, "Payload-");
@@ -1133,7 +1133,7 @@ static void test_nvram_scan(void) {
     ASSERT_TRUE(f && f->size == 8192, "Random blob flagged with its size");
     ASSERT_TRUE(nvram_find(&r, "db-") == NULL, "Signature database is not flagged");
 
-    ASSERT_INT_EQ(firmware_nvram_scan("/nonexistent/efivars", &r), BOOTO_ERR_NOT_FOUND, "Missing dir reported");
+    ASSERT_INT_EQ(firmware_nvram_scan("/nonexistent/efivars", &r), BOOTLE_ERR_NOT_FOUND, "Missing dir reported");
     remove_tree(g_root);
     TEST_PASS("test_nvram_scan");
 }
@@ -1153,26 +1153,26 @@ static void test_spi_dump(void) {
 
     char hex[65], want[65];
     bool bios_only = true;
-    booto_error_t e = firmware_spi_dump(image, hex, &bios_only);
+    bootle_error_t e = firmware_spi_dump(image, hex, &bios_only);
     sha256_buffer_hex((const uint8_t *)"flash", 5, want);
-    ASSERT_INT_EQ(e, BOOTO_OK, "Dump succeeds with read-only flags");
+    ASSERT_INT_EQ(e, BOOTLE_OK, "Dump succeeds with read-only flags");
     ASSERT_STR_EQ(hex, want, "Image is hashed");
     ASSERT_TRUE(!bios_only, "Full read is not marked BIOS-only");
 
     static const char locked[] = "#!/bin/sh\n[ \"$3 $4 $5 $6\" = \"--ifd -i bios -r\" ] || exit 1\nprintf flash > \"$7\"\n";
     write_file(tool, locked, strlen(locked));
-    ASSERT_INT_EQ(firmware_spi_dump(image, hex, &bios_only), BOOTO_OK, "Locked chipset falls back to the BIOS region");
+    ASSERT_INT_EQ(firmware_spi_dump(image, hex, &bios_only), BOOTLE_OK, "Locked chipset falls back to the BIOS region");
     ASSERT_TRUE(bios_only, "Fallback read is marked BIOS-only");
     ASSERT_STR_EQ(hex, want, "BIOS region is hashed");
 
     static const char failing[] = "#!/bin/sh\nexit 1\n";
     write_file(tool, failing, strlen(failing));
-    ASSERT_INT_EQ(firmware_spi_dump(image, hex, &bios_only), BOOTO_ERR_IO, "flashrom failure is IO error");
+    ASSERT_INT_EQ(firmware_spi_dump(image, hex, &bios_only), BOOTLE_ERR_IO, "flashrom failure is IO error");
     ASSERT_TRUE(hex[0] == '\0', "No hash on failure");
 
     setenv("PATH", g_root, 1);
     unlink(tool);
-    ASSERT_INT_EQ(firmware_spi_dump(image, hex, &bios_only), BOOTO_ERR_NOT_FOUND, "Missing flashrom reported");
+    ASSERT_INT_EQ(firmware_spi_dump(image, hex, &bios_only), BOOTLE_ERR_NOT_FOUND, "Missing flashrom reported");
     setenv("PATH", oldpath, 1);
     remove_tree(g_root);
     TEST_PASS("test_spi_dump");
@@ -1200,12 +1200,12 @@ static void test_spi_analyze(void) {
         0x83, 0, 0, 0x81, 0x7f, 0x08, 0x65, 0x40, 0x00, 0x83, 0, 0, 0x90, 0x90, 0xc6, 0x47, 0xeb, 0xb8, 0xc7, 0x47,
         0xec, 0, 0, 0, 0, 0xc6, 0x47, 0xf0, 0xc3, 0x48, 0x31, 0xc0 };
     memcpy(win + 160, especter, sizeof(especter));
-    setenv("BOOTO_RULES_DIR", "rules", 1);
+    setenv("BOOTLE_RULES_DIR", "rules", 1);
     rules_reset_cache();
     const char *const xz[] = { "xz", "--format=lzma", "-c", NULL };
     uint8_t *packed = NULL;
     size_t packed_len = 0;
-    ASSERT_INT_EQ(disk_exec_capture(xz, win, sizeof(win), &packed, &packed_len, 4096), BOOTO_OK, "xz compresses test PE");
+    ASSERT_INT_EQ(disk_exec_capture(xz, win, sizeof(win), &packed, &packed_len, 4096), BOOTLE_OK, "xz compresses test PE");
     static const uint8_t guid[16] = { 0x98, 0x58, 0x4e, 0xee, 0x14, 0x39, 0x59, 0x42,
                                       0x9d, 0x6e, 0xdc, 0x7b, 0xd7, 0x94, 0x03, 0xcf };
     uint8_t *sec = img + 2048;
@@ -1220,7 +1220,7 @@ static void test_spi_analyze(void) {
     snprintf(path, sizeof(path), "%s/spi.bin", g_root);
     write_file(path, img, sizeof(img));
     fw_spi_report_t r;
-    ASSERT_INT_EQ(firmware_spi_analyze(path, &r), BOOTO_OK, "Image analyzed");
+    ASSERT_INT_EQ(firmware_spi_analyze(path, &r), BOOTLE_OK, "Image analyzed");
     ASSERT_INT_EQ(r.volumes, 1, "Firmware volume counted");
     ASSERT_INT_EQ(r.lzma_sections, 1, "LZMA section found");
     ASSERT_INT_EQ(r.lzma_inflated, 1, "LZMA section inflated");
@@ -1232,12 +1232,12 @@ static void test_spi_analyze(void) {
     /* A section whose size runs past the image, or a corrupt stream, is skipped in bounds (ASan checks). */
     sec[1] = 0x7f;
     write_file(path, img, sizeof(img));
-    ASSERT_INT_EQ(firmware_spi_analyze(path, &r), BOOTO_OK, "Oversized section tolerated");
+    ASSERT_INT_EQ(firmware_spi_analyze(path, &r), BOOTLE_OK, "Oversized section tolerated");
     ASSERT_INT_EQ(r.lzma_sections, 0, "Oversized section not inflated");
     sec[1] = (uint8_t)(sec_len >> 8);
     sec[30] ^= 0xff;
     write_file(path, img, sizeof(img));
-    ASSERT_INT_EQ(firmware_spi_analyze(path, &r), BOOTO_OK, "Corrupt stream tolerated");
+    ASSERT_INT_EQ(firmware_spi_analyze(path, &r), BOOTLE_OK, "Corrupt stream tolerated");
 
     ASSERT_INT_EQ(r.descriptor_writable, -1, "No flash descriptor is unknown");
 
@@ -1262,8 +1262,8 @@ static void test_spi_analyze(void) {
     ASSERT_INT_EQ(firmware_ifd_descriptor_writable(img, sizeof(img)), -1, "Unknown descriptor layout");
     ASSERT_INT_EQ(firmware_ifd_descriptor_writable(img, 100), -1, "Short image");
 
-    ASSERT_INT_EQ(firmware_spi_analyze("/nonexistent/spi.bin", &r), BOOTO_ERR_IO, "Missing image reported");
-    unsetenv("BOOTO_RULES_DIR");
+    ASSERT_INT_EQ(firmware_spi_analyze("/nonexistent/spi.bin", &r), BOOTLE_ERR_IO, "Missing image reported");
+    unsetenv("BOOTLE_RULES_DIR");
     rules_reset_cache();
     remove_tree(g_root);
     TEST_PASS("test_spi_analyze");
@@ -1288,9 +1288,9 @@ static void test_hv_probe(void) {
     char path[512];
     snprintf(path, sizeof(path), "%s/hv_type", g_root);
     write_file(path, "kvm\n", 4);
-    ASSERT_INT_EQ(firmware_hv_probe(path, &r), BOOTO_OK, "Probe runs");
+    ASSERT_INT_EQ(firmware_hv_probe(path, &r), BOOTLE_OK, "Probe runs");
     ASSERT_STR_EQ(r.sys_type, "kvm", "Hypervisor type read without newline");
-    ASSERT_INT_EQ(firmware_hv_probe(NULL, NULL), BOOTO_ERR_INVALID_ARG, "NULL out rejected");
+    ASSERT_INT_EQ(firmware_hv_probe(NULL, NULL), BOOTLE_ERR_INVALID_ARG, "NULL out rejected");
     ASSERT_INT_EQ(firmware_hv_classify(NULL), FW_HV_NONE, "NULL report is none");
     remove_tree(g_root);
     TEST_PASS("test_hv_probe");

@@ -60,9 +60,9 @@ static void test_synthetic_pe32_plus_parser(void) {
     pe_buf[opt + 61] = 0x02;    // SizeOfHeaders = 0x200
 
     pe_efi_info_t info;
-    booto_error_t err = uefi_parse_pe_buffer(pe_buf, sizeof(pe_buf), &info);
+    bootle_error_t err = uefi_parse_pe_buffer(pe_buf, sizeof(pe_buf), &info);
 
-    ASSERT_INT_EQ(err, BOOTO_OK, "Parsing synthetic PE32+ must succeed");
+    ASSERT_INT_EQ(err, BOOTLE_OK, "Parsing synthetic PE32+ must succeed");
     ASSERT_TRUE(info.is_pe32_plus, "Binary must be identified as PE32+ (64-bit)");
     ASSERT_INT_EQ(info.machine_type, 0x8664, "Machine type must be x86_64");
     ASSERT_INT_EQ(info.subsystem, 10, "Subsystem must be EFI Application");
@@ -77,15 +77,15 @@ static void test_synthetic_pe32_plus_parser(void) {
     }
 
     pe_efi_info_t file_info;
-    booto_error_t f_err = uefi_parse_pe_file("/tmp/mock_esp_test/EFI/BOOT/BOOTX64.EFI", &file_info);
-    ASSERT_INT_EQ(f_err, BOOTO_OK, "File parsing must succeed");
+    bootle_error_t f_err = uefi_parse_pe_file("/tmp/mock_esp_test/EFI/BOOT/BOOTX64.EFI", &file_info);
+    ASSERT_INT_EQ(f_err, BOOTLE_OK, "File parsing must succeed");
 
     uefi_scan_result_t s_res;
     memset(&s_res, 0, sizeof(s_res));
     uefi_inspect_efi_file("/tmp/mock_esp_test/EFI/BOOT/BOOTX64.EFI", &s_res);
     uefi_inspect_esp_directory("/tmp/mock_esp_test", &s_res);
 
-    const char *sev = booto_severity_str(SEVERITY_CRITICAL);
+    const char *sev = bootle_severity_str(SEVERITY_CRITICAL);
     ASSERT_TRUE(sev != NULL, "Severity string must not be NULL");
 
     ASSERT_TRUE(system("rm -rf /tmp/mock_esp_test") == 0, "cleanup failed");
@@ -99,8 +99,8 @@ static void test_corrupted_pe_rejection(void) {
     memset(garbage, 0xAA, sizeof(garbage));
 
     pe_efi_info_t info;
-    booto_error_t err = uefi_parse_pe_buffer(garbage, sizeof(garbage), &info);
-    ASSERT_INT_EQ(err, BOOTO_ERR_CORRUPT_DATA, "Corrupted buffer without MZ header must be rejected");
+    bootle_error_t err = uefi_parse_pe_buffer(garbage, sizeof(garbage), &info);
+    ASSERT_INT_EQ(err, BOOTLE_ERR_CORRUPT_DATA, "Corrupted buffer without MZ header must be rejected");
 
     TEST_PASS("test_corrupted_pe_rejection");
 }
@@ -111,22 +111,22 @@ static void test_authenticode_invariance(void) {
     pe_efi_info_t base, info;
 
     size_t len = build_pe(b, sizeof(b), true, false);
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &base), BOOTO_OK, "Unsigned image parses");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &base), BOOTLE_OK, "Unsigned image parses");
     ASSERT_TRUE(!base.has_authenticode, "No cert table");
     ASSERT_INT_EQ((int)strlen(base.authenticode_sha256), 64, "Authenticode hash computed");
 
     b[0x98 + 64] ^= 0xFF;
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &info), BOOTO_OK, "Checksum-modified parses");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &info), BOOTLE_OK, "Checksum-modified parses");
     ASSERT_STR_EQ(info.authenticode_sha256, base.authenticode_sha256, "CheckSum excluded");
 
     len = build_pe(b, sizeof(b), true, true);
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &info), BOOTO_OK, "Signed image parses");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &info), BOOTLE_OK, "Signed image parses");
     ASSERT_TRUE(info.has_authenticode, "Cert table detected");
     ASSERT_STR_EQ(info.authenticode_sha256, base.authenticode_sha256, "Cert table + directory excluded");
     ASSERT_TRUE(strcmp(info.sha256, base.sha256) != 0, "Whole-file hash differs");
 
     b[0x250] ^= 0x01;
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &info), BOOTO_OK, "Section-modified parses");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &info), BOOTLE_OK, "Section-modified parses");
     ASSERT_TRUE(strcmp(info.authenticode_sha256, base.authenticode_sha256) != 0, "Section bytes are hashed");
     TEST_PASS("test_authenticode_invariance");
 }
@@ -136,11 +136,11 @@ static void test_pe32_parser(void) {
     uint8_t b[0x400];
     size_t len = build_pe(b, sizeof(b), false, true);
     pe_efi_info_t info, unsigned_info;
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &info), BOOTO_OK, "PE32 parses");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &info), BOOTLE_OK, "PE32 parses");
     ASSERT_TRUE(!info.is_pe32_plus, "PE32 identified");
     ASSERT_TRUE(info.has_authenticode, "PE32 cert table detected");
     len = build_pe(b, sizeof(b), false, false);
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &unsigned_info), BOOTO_OK, "Unsigned PE32 parses");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &unsigned_info), BOOTLE_OK, "Unsigned PE32 parses");
     ASSERT_STR_EQ(info.authenticode_sha256, unsigned_info.authenticode_sha256, "PE32 cert excluded");
     TEST_PASS("test_pe32_parser");
 }
@@ -150,12 +150,12 @@ static void test_dbx_revocation_matching(void) {
     uint8_t b[0x400];
     size_t len = build_pe(b, sizeof(b), true, true);
     pe_efi_info_t info;
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &info), BOOTO_OK, "Image parses");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &info), BOOTLE_OK, "Image parses");
     ASSERT_TRUE(!info.is_revoked_dbx, "Not revoked by default");
     char hash[65];
     snprintf(hash, sizeof(hash), "%s", info.authenticode_sha256);
 
-    char dir[] = "/tmp/booto_dbx_XXXXXX";
+    char dir[] = "/tmp/bootle_dbx_XXXXXX";
     ASSERT_TRUE(mkdtemp(dir) != NULL, "mkdtemp");
     char json_path[256], sig_path[300], json[512];
     snprintf(json_path, sizeof(json_path), "%s/uefi_dbx_revocations.json", dir);
@@ -168,10 +168,10 @@ static void test_dbx_revocation_matching(void) {
     if (fp) { fwrite(json, 1, (size_t)n, fp); fclose(fp); }
     rules_fixture_sign(json_path, json, (size_t)n);
 
-    setenv("BOOTO_RULES_DIR", dir, 1);
-    setenv("BOOTO_RULES_DIR_ONLY", "1", 1);
+    setenv("BOOTLE_RULES_DIR", dir, 1);
+    setenv("BOOTLE_RULES_DIR_ONLY", "1", 1);
     rules_reset_cache();
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &info), BOOTO_OK, "Image parses with custom rules");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &info), BOOTLE_OK, "Image parses with custom rules");
     ASSERT_TRUE(info.is_revoked_dbx, "Authenticode hash matches DBX entry");
     ASSERT_STR_EQ(info.matched_threat, "Test Bootkit", "Matched threat name");
     ASSERT_INT_EQ(info.matched_severity, SEVERITY_HIGH, "Severity mapped");
@@ -179,8 +179,8 @@ static void test_dbx_revocation_matching(void) {
     unlink(json_path);
     unlink(sig_path);
     rmdir(dir);
-    unsetenv("BOOTO_RULES_DIR");
-    unsetenv("BOOTO_RULES_DIR_ONLY");
+    unsetenv("BOOTLE_RULES_DIR");
+    unsetenv("BOOTLE_RULES_DIR_ONLY");
     rules_fixture_done();
     TEST_PASS("test_dbx_revocation_matching");
 }
@@ -194,7 +194,7 @@ static void test_pe_wrapping_offset_rejected(void) {
     // e_lfanew = 0xFFFFFF80: 32-bit "pe_offset + 0x100" wraps to 0x80 and used to pass the bounds check.
     buf[0x3C] = 0x80; buf[0x3D] = 0xFF; buf[0x3E] = 0xFF; buf[0x3F] = 0xFF;
     pe_efi_info_t info;
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(buf, sizeof(buf), &info), BOOTO_ERR_CORRUPT_DATA, "Wrapping PE offset must be rejected");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(buf, sizeof(buf), &info), BOOTLE_ERR_CORRUPT_DATA, "Wrapping PE offset must be rejected");
     TEST_PASS("test_pe_wrapping_offset_rejected");
 }
 
@@ -213,7 +213,7 @@ static bool packed_flagged(bool random_bytes, int kind) {
     }
     if (kind == 1) memcpy(b + 0x202, "HdrS", 4);
     if (kind == 2) memcpy(b + sect, ".linux", 6);
-    const char *path = "/tmp/booto_packed_test.efi";
+    const char *path = "/tmp/bootle_packed_test.efi";
     FILE *fp = fopen(path, "wb");
     if (!fp) return false;
     fwrite(b, 1, sizeof(b), fp);
@@ -242,7 +242,7 @@ static bool unsigned_flagged(uint16_t subsystem) {
     static uint8_t b[0x400];
     size_t len = build_pe(b, sizeof(b), true, false);
     b[0x84 + 20 + 68] = (uint8_t)subsystem;
-    const char *path = "/tmp/booto_unsigned_test.efi";
+    const char *path = "/tmp/bootle_unsigned_test.efi";
     FILE *fp = fopen(path, "wb");
     if (!fp) return false;
     fwrite(b, 1, len, fp);
@@ -292,7 +292,7 @@ static void test_nx_compat(void) {
 
 static authenticode_state_t verify_state(const uint8_t *b, size_t len) {
     pe_efi_info_t info;
-    if (uefi_parse_pe_buffer(b, len, &info) != BOOTO_OK) return (authenticode_state_t)-1;
+    if (uefi_parse_pe_buffer(b, len, &info) != BOOTLE_OK) return (authenticode_state_t)-1;
     authenticode_verify(b, len, &info);
     return info.authenticode_state;
 }
@@ -304,7 +304,7 @@ static void test_authenticode_signature(void) {
     ASSERT_TRUE(len > 0, "Test image signed");
     ASSERT_INT_EQ(verify_state(b, len), AUTHENTICODE_VALID, "Intact signed image verifies");
     pe_efi_info_t signed_info;
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &signed_info), BOOTO_OK, "Signed image parses");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &signed_info), BOOTLE_OK, "Signed image parses");
     authenticode_verify(b, len, &signed_info);
     ASSERT_TRUE(!signed_info.authenticode_microsoft, "Self-signed image does not chain to a Microsoft root");
 
@@ -339,7 +339,7 @@ static void test_authenticode_dual_signature(void) {
     ASSERT_TRUE(len > 0, "Dual-signed image built");
     ASSERT_INT_EQ(verify_state(b, len), AUTHENTICODE_VALID, "Nested SHA-256 signature verifies the image");
     pe_efi_info_t info;
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &info), BOOTO_OK, "Dual-signed image parses");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &info), BOOTLE_OK, "Dual-signed image parses");
     authenticode_verify(b, len, &info);
     unsigned char *cert_der = NULL;
     int cert_len = i2d_X509(cert, &cert_der);
@@ -349,7 +349,7 @@ static void test_authenticode_dual_signature(void) {
     b[0x250] ^= 0x01;
     ASSERT_INT_EQ(verify_state(b, len), AUTHENTICODE_HASH_MISMATCH, "Patched dual-signed image is a mismatch");
 
-    // Second layout: the SHA-256 signature as certificate entry 1, after an entry booto cannot use.
+    // Second layout: the SHA-256 signature as certificate entry 1, after an entry bootle cannot use.
     size_t l1 = sign_pe_ex(b, sizeof(b), key, cert, true, NULL, 0), l2 = sign_pe_with(b256, sizeof(b256), key, cert);
     ASSERT_TRUE(l1 > 0 && l2 > 0 && l1 + l2 - 0x300 <= sizeof(b), "Both signatures made");
     memcpy(b + l1, b256 + 0x300, l2 - 0x300);
@@ -358,7 +358,7 @@ static void test_authenticode_dual_signature(void) {
     b[dir] = (uint8_t)table; b[dir + 1] = (uint8_t)(table >> 8);
     ASSERT_INT_EQ(verify_state(b, len), AUTHENTICODE_VALID, "SHA-256 signature in entry 1 verifies the image");
     b[0x306] = 0x01;                               // entry 0 becomes WIN_CERT_TYPE_X509
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &info), BOOTO_OK, "Two-entry image parses");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(b, len, &info), BOOTLE_OK, "Two-entry image parses");
     authenticode_verify(b, len, &info);
     ASSERT_INT_EQ(info.authenticode_state, AUTHENTICODE_VALID, "Non-PKCS#7 entry 0 is skipped");
     cert_der = NULL;
@@ -374,7 +374,7 @@ static void test_esp_scan_by_magic(void) {
     TEST_START("test_esp_scan_by_magic");
     uint8_t b[0x400];
     size_t len = build_pe(b, sizeof(b), true, false);
-    char dir[] = "/tmp/booto_esp_XXXXXX", pe[64], txt[64];
+    char dir[] = "/tmp/bootle_esp_XXXXXX", pe[64], txt[64];
     ASSERT_TRUE(mkdtemp(dir) != NULL, "mkdtemp");
     snprintf(pe, sizeof(pe), "%s/grubx64.bak", dir);
     snprintf(txt, sizeof(txt), "%s/grub.cfg", dir);
@@ -419,7 +419,7 @@ static void test_esp_layout_and_sbat(void) {
     memcpy(old + 0x200, csv, sizeof(csv) - 1);
     memset(old + 0x200 + sizeof(csv) - 1, 0, 0x100 - (sizeof(csv) - 1));
 
-    char dir[] = "/tmp/booto_esp_XXXXXX", cmd[64];
+    char dir[] = "/tmp/bootle_esp_XXXXXX", cmd[64];
     ASSERT_TRUE(mkdtemp(dir) != NULL, "mkdtemp");
     write_pe(dir, "system32/winload.efi", b, len);
     write_pe(dir, "EFI/Microsoft/Boot/grubx64.efi", b, len);
@@ -448,14 +448,14 @@ static const char *sbat_revoked(const char *csv, pe_efi_info_t *info) {
     memcpy(b + 0x188, ".sbat", 5);
     memset(b + 0x200, 0, 0x100);
     memcpy(b + 0x200, csv, strlen(csv) < 0x100 ? strlen(csv) : 0x100);
-    char path[] = "/tmp/booto_sbat_XXXXXX";
+    char path[] = "/tmp/bootle_sbat_XXXXXX";
     int fd = mkstemp(path);
     if (fd < 0) return "mkstemp";
     ssize_t w = write(fd, b, len);
     close(fd);
-    booto_error_t e = uefi_parse_pe_file(path, info);
+    bootle_error_t e = uefi_parse_pe_file(path, info);
     unlink(path);
-    return w == (ssize_t)len && e == BOOTO_OK ? info->sbat_revoked : "parse";
+    return w == (ssize_t)len && e == BOOTLE_OK ? info->sbat_revoked : "parse";
 }
 
 static void test_sbat_level(void) {
@@ -474,7 +474,7 @@ static void test_esp_symlink_slash_and_long_path(void) {
     TEST_START("test_esp_symlink_slash_and_long_path");
     uint8_t b[0x400];
     size_t len = build_pe(b, sizeof(b), true, false);
-    char dir[] = "/tmp/booto_esp_XXXXXX", out[] = "/tmp/booto_out_XXXXXX", cmd[2048], deep[1200];
+    char dir[] = "/tmp/bootle_esp_XXXXXX", out[] = "/tmp/bootle_out_XXXXXX", cmd[2048], deep[1200];
     ASSERT_TRUE(mkdtemp(dir) != NULL && mkdtemp(out) != NULL, "mkdtemp");
     write_pe(dir, "system32/winload.efi", b, len);
     write_pe(out, "outside.efi", b, len);
@@ -512,7 +512,7 @@ static void test_first_stage_signer(void) {
     TEST_START("test_first_stage_signer");
     static uint8_t b[0x1000];
     size_t len = sign_pe(b, sizeof(b));
-    char dir[] = "/tmp/booto_stage_XXXXXX", cmd[64];
+    char dir[] = "/tmp/bootle_stage_XXXXXX", cmd[64];
     ASSERT_TRUE(len > 0 && mkdtemp(dir) != NULL, "signed image and mkdtemp");
     write_pe(dir, "EFI/BOOT/BOOTX64.EFI", b, len);
     write_pe(dir, "EFI/debian/shimx64.efi", b, len);
@@ -575,10 +575,10 @@ static void test_shim_vendor_signer(void) {
     EVP_PKEY_free(distro);
     EVP_PKEY_free(other);
     pe_efi_info_t info;
-    ASSERT_INT_EQ(uefi_parse_pe_buffer(shim, shim_len, &info), BOOTO_OK, "fixture shim parses");
+    ASSERT_INT_EQ(uefi_parse_pe_buffer(shim, shim_len, &info), BOOTLE_OK, "fixture shim parses");
     ASSERT_TRUE(info.vendor_cert_ptr == 0x210 && info.vendor_cert_size > 0, ".vendor_cert found by its long name");
 
-    char dir[] = "/tmp/booto_vendor_XXXXXX", cmd[64];
+    char dir[] = "/tmp/bootle_vendor_XXXXXX", cmd[64];
     ASSERT_TRUE(shim_len && grub_len && rogue_len && mkdtemp(dir) != NULL, "fixtures and mkdtemp");
     write_pe(dir, "EFI/debian/shimx64.efi", shim, shim_len);
     write_pe(dir, "EFI/debian/grubx64.efi", grub, grub_len);
@@ -602,7 +602,7 @@ static void test_shim_vendor_signer(void) {
 /* Scan b written as name and return the finding matching rule (or NULL). */
 static const uefi_threat_finding_t *rule_finding(const char *name, const uint8_t *b, size_t len, const char *rule,
                                                  uefi_scan_result_t *res) {
-    char dir[] = "/tmp/booto_sev_XXXXXX", cmd[64];
+    char dir[] = "/tmp/bootle_sev_XXXXXX", cmd[64];
     memset(res, 0, sizeof(*res));
     if (!mkdtemp(dir)) return NULL;
     write_pe(dir, name, b, len);
@@ -661,7 +661,7 @@ static void test_real_hardware_false_positives(void) {
     TEST_PASS("test_real_hardware_false_positives");
 }
 
-// A signature booto cannot check is reported, never read as clean; a PE it cannot parse makes the scan incomplete.
+// A signature bootle cannot check is reported, never read as clean; a PE it cannot parse makes the scan incomplete.
 static void test_unverifiable_and_unreadable(void) {
     TEST_START("test_unverifiable_and_unreadable");
     static uint8_t b[0x2000];
@@ -678,7 +678,7 @@ static void test_unverifiable_and_unreadable(void) {
     X509_free(cert);
     EVP_PKEY_free(key);
 
-    char dir[] = "/tmp/booto_bad_XXXXXX", cmd[64];
+    char dir[] = "/tmp/bootle_bad_XXXXXX", cmd[64];
     ASSERT_TRUE(mkdtemp(dir) != NULL, "mkdtemp");
     len = build_pe(b, sizeof(b), true, false);
     write_pe(dir, "EFI/BOOT/BOOTX64.EFI", b, len);
@@ -686,13 +686,13 @@ static void test_unverifiable_and_unreadable(void) {
     write_pe(dir, "EFI/BOOT/fallback.efi", b, len);
     uefi_scan_result_t res;
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(uefi_inspect_esp_directory(dir, &res), BOOTO_OK, "ESP walk survives a broken PE");
+    ASSERT_INT_EQ(uefi_inspect_esp_directory(dir, &res), BOOTLE_OK, "ESP walk survives a broken PE");
     ASSERT_INT_EQ(res.efi_files_scanned, 1, "Only the parsed PE counts as scanned");
     ASSERT_INT_EQ(res.files_unreadable, 1, "The broken PE counts as unreadable");
     pe_efi_info_t info;
     char path[96];
     snprintf(path, sizeof(path), "%s/EFI/BOOT/fallback.efi", dir);
-    ASSERT_INT_EQ(uefi_parse_pe_file(path, &info), BOOTO_ERR_CORRUPT_DATA, "A broken PE is corrupt");
+    ASSERT_INT_EQ(uefi_parse_pe_file(path, &info), BOOTLE_ERR_CORRUPT_DATA, "A broken PE is corrupt");
 
     // A PE past the 64 MiB cap (a GPU driver such as nvlddmkm.sys) is unread, not "not a valid PE".
     snprintf(path, sizeof(path), "%s/big.sys", dir);
@@ -702,9 +702,9 @@ static void test_unverifiable_and_unreadable(void) {
     fwrite(b, 1, len, fp);
     ASSERT_INT_EQ(ftruncate(fileno(fp), 65L * 1024 * 1024), 0, "sparse 65 MiB file");
     fclose(fp);
-    ASSERT_INT_EQ(uefi_parse_pe_file(path, &info), BOOTO_ERR_IO, "Oversized PE is unread, not corrupt");
+    ASSERT_INT_EQ(uefi_parse_pe_file(path, &info), BOOTLE_ERR_IO, "Oversized PE is unread, not corrupt");
     memset(&res, 0, sizeof(res));
-    ASSERT_INT_EQ(uefi_inspect_efi_file(path, &res), BOOTO_ERR_IO, "Oversized PE is not inspected");
+    ASSERT_INT_EQ(uefi_inspect_efi_file(path, &res), BOOTLE_ERR_IO, "Oversized PE is not inspected");
     ASSERT_INT_EQ(res.files_unreadable, 1, "Oversized PE counts as unreadable");
     ASSERT_INT_EQ(res.bootkits_detected, 0, "Oversized PE is no finding");
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);

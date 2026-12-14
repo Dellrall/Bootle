@@ -66,7 +66,7 @@ static void render_top_bar(tui_app_state_t *app, int cols) {
             luks = "LUKS locked"; /* the boot USB's report partition is not a target */
     const char *ram = persistence_is_unlocked(&app->persist) ? "Reports on USB" : "RAM only";
 
-    /* Right side: scan status, "RAM only", LUKS state, two spaces apart. Drop items until "Booto" still fits. */
+    /* Right side: scan status, "RAM only", LUKS state, two spaces apart. Drop items until "Bootle" still fits. */
     int min_left = 1 + 5 + 2;
     int scan_w = scan[0] ? (int)strlen(scan) + 2 : 0;
     int ram_w = (int)strlen(ram) + 2;
@@ -83,9 +83,9 @@ static void render_top_bar(tui_app_state_t *app, int cols) {
 
     int end = cols - 1 - rw - (rw ? 2 : 0);
     x = 1;
-    put_clip(&x, 0, end, "Booto", A_STRONG);
+    put_clip(&x, 0, end, "Bootle", A_STRONG);
     x++;
-    put_clip(&x, 0, end, BOOTO_VERSION_STRING, A_MUTED);
+    put_clip(&x, 0, end, BOOTLE_VERSION_STRING, A_MUTED);
 
     const drive_item_t *t = target_drive(app);
     x += 2;
@@ -207,10 +207,10 @@ static int modal_key(int x, int y, int end, const char *key, const char *label, 
     return x;
 }
 
-#define BOOTO_DESKTOP "/usr/local/bin/booto-desktop"
+#define BOOTLE_DESKTOP "/usr/local/bin/bootle-desktop"
 
-/* Live ISO booted with booto.mode=tui: the console TUI can hand over to the XFCE desktop. */
-static bool desktop_available(void) { return !getenv("DISPLAY") && access(BOOTO_DESKTOP, X_OK) == 0; }
+/* Live ISO booted with bootle.mode=tui: the console TUI can hand over to the XFCE desktop. */
+static bool desktop_available(void) { return !getenv("DISPLAY") && access(BOOTLE_DESKTOP, X_OK) == 0; }
 
 static void render_exit_modal(tui_app_state_t *app, int rows, int cols) {
     int mx, my, mw;
@@ -237,7 +237,7 @@ static void render_exit_modal(tui_app_state_t *app, int rows, int cols) {
         {" R ", "Reboot", 3, KEY_CHAR, 'r'},
         {" S ", "Open a root shell", 4, KEY_CHAR, 's'},
         {" G ", "Graphical desktop", 5, KEY_CHAR, 'g'},
-        {" Esc ", "Back to Booto", 6, KEY_ESC, 0},
+        {" Esc ", "Back to Bootle", 6, KEY_ESC, 0},
     };
     for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
         if (items[i].ch == 'g' && !desktop) continue;
@@ -427,16 +427,16 @@ static void render_encrypted_modal(tui_app_state_t *app, int rows, int cols) {
 
 static void render_welcome_modal(int rows, int cols) {
     static const char *const lines[] = {
-        "Booto checks this computer for bootkits and rootkits.",
+        "Bootle checks this computer for bootkits and rootkits.",
         "It only reads the disks: nothing on them is changed.",
         "",
-        "1  Pick the drive to scan. Booto already picked the likeliest.",
+        "1  Pick the drive to scan. Bootle already picked the likeliest.",
         "2  Press F5 to scan it.",
         "3  Read the findings: red is a threat, yellow is worth a look.",
         "4  Press F6 to save the report.",
     };
     int mx, my, mw;
-    modal_frame(rows, cols, 68, 12, "Welcome to Booto", &mx, &my, &mw);
+    modal_frame(rows, cols, 68, 12, "Welcome to Bootle", &mx, &my, &mw);
     int end = mx + mw - 2;
     for (int i = 0; i < 7; i++) {
         int x = mx + 3;
@@ -459,10 +459,10 @@ static void render_help_modal(int rows, int cols) {
         {"Arrows, j k", "Move in a list"},           {"Space", "Select the drive to scan"},
         {"Enter", "Mount a drive read-only; inspect a finding"}, {"F5", "Scan the selected drive"},
         {"F3", "Unlock an encrypted drive (read-only)"}, {"F6", "Save the report"},
-        {"F4", "Booto storage: where reports are kept"}, {"1 2 3 4", "Panes, Findings, Firmware, Evidence pages"},
+        {"F4", "Bootle storage: where reports are kept"}, {"1 2 3 4", "Panes, Findings, Firmware, Evidence pages"},
         {"f  /", "Findings: show only MEDIUM or HIGH; search by word"}, {"E", "Expert view: engines, log, pane layout"},
         {"Mouse", "Click to select, double-click to open, wheel to scroll"}, {"F10", "Power off, reboot, shell, desktop or quit"},
-        {"Root shell", "booto --acquire / --undelete / --hashlist (page 4)"},
+        {"Root shell", "bootle --acquire / --undelete / --hashlist (page 4)"},
     };
     enum { N = (int)(sizeof(keys) / sizeof(keys[0])) };
     int mx, my, mw;
@@ -475,7 +475,7 @@ static void render_help_modal(int rows, int cols) {
         put_clip(&x, my + 2 + i, end, keys[i][1], A_TEXT);
     }
     int x = mx + 3;
-    put_clip(&x, my + N + 3, end, "man booto in the root shell has every option and finding.", A_MUTED);
+    put_clip(&x, my + N + 3, end, "man bootle in the root shell has every option and finding.", A_MUTED);
     modal_key(mx + 3, my + N + 4, end, " Esc ", " Close", KEY_ESC);
 }
 
@@ -583,7 +583,7 @@ static void start_forensic_scan(tui_app_state_t *app) {
             tui_app_append_log(app, LOG_LEVEL_WARN, NULL, "Quarantine needs report storage (F4); scanning without it");
         } else {
             snprintf(app->scan_quarantine_dir, sizeof(app->scan_quarantine_dir), "%s/quarantine", app->persist.mount_path);
-            if (disk_ensure_report_dir(app->scan_quarantine_dir) != BOOTO_OK) {
+            if (disk_ensure_report_dir(app->scan_quarantine_dir) != BOOTLE_OK) {
                 snprintf(log_buf, sizeof(log_buf), "Unsafe or unusable quarantine directory %.150s; scanning without it",
                          app->scan_quarantine_dir);
                 tui_app_append_log(app, LOG_LEVEL_WARN, NULL, log_buf);
@@ -623,8 +623,8 @@ static void finish_forensic_scan(tui_app_state_t *app) {
     app->pending_scan = NULL;
     app->exported = false;
     char log_buf[256];
-    booto_error_t err = app->pending_err;
-    if (err != BOOTO_OK) {
+    bootle_error_t err = app->pending_err;
+    if (err != BOOTLE_OK) {
         free(r);
         snprintf(log_buf, sizeof(log_buf), "Forensic scan could not run (error %d)", (int)err);
         tui_app_append_log(app, LOG_LEVEL_ERROR, NULL, log_buf);
@@ -682,8 +682,8 @@ static void export_case_report(tui_app_state_t *app) {
 
     bool on_usb = persistence_is_unlocked(&app->persist);
     const char *out_dir = app->persist.cases_dir;
-    booto_error_t err = disk_ensure_report_dir(out_dir);
-    if (err != BOOTO_OK) {
+    bootle_error_t err = disk_ensure_report_dir(out_dir);
+    if (err != BOOTLE_OK) {
         snprintf(app->status_msg, sizeof(app->status_msg), "Export failed: cannot create %.150s (error %d)", out_dir, (int)err);
         tui_app_append_log(app, LOG_LEVEL_ERROR, NULL, app->status_msg);
         return;
@@ -691,11 +691,11 @@ static void export_case_report(tui_app_state_t *app) {
 
     char saved_json[512] = "";
     char saved_md[512] = "";
-    booto_error_t jerr = case_report_generate_json(&sum, out_dir, saved_json, sizeof(saved_json));
-    booto_error_t merr = case_report_generate_markdown(&sum, out_dir, saved_md, sizeof(saved_md));
+    bootle_error_t jerr = case_report_generate_json(&sum, out_dir, saved_json, sizeof(saved_json));
+    bootle_error_t merr = case_report_generate_markdown(&sum, out_dir, saved_md, sizeof(saved_md));
     char saved_html[512] = "";
-    booto_error_t herr = case_report_generate_html(&sum, out_dir, saved_html, sizeof(saved_html));
-    if (jerr != BOOTO_OK || merr != BOOTO_OK || herr != BOOTO_OK) {
+    bootle_error_t herr = case_report_generate_html(&sum, out_dir, saved_html, sizeof(saved_html));
+    if (jerr != BOOTLE_OK || merr != BOOTLE_OK || herr != BOOTLE_OK) {
         snprintf(app->status_msg, sizeof(app->status_msg), "Export failed: JSON error %d, Markdown error %d, HTML error %d",
                  (int)jerr, (int)merr, (int)herr);
         tui_app_append_log(app, LOG_LEVEL_ERROR, NULL, app->status_msg);
@@ -718,8 +718,8 @@ static void open_persist_modal(tui_app_state_t *app) {
     app->show_luks_modal = true;
 }
 
-static void report_persist_result(tui_app_state_t *app, booto_error_t err) {
-    if (err == BOOTO_OK) {
+static void report_persist_result(tui_app_state_t *app, bootle_error_t err) {
+    if (err == BOOTLE_OK) {
         snprintf(app->status_msg, sizeof(app->status_msg), "Report storage ready: %.150s, %llu MiB free.",
                  app->persist.cases_dir, (unsigned long long)(app->persist.free_bytes >> 20));
         tui_app_append_log(app, LOG_LEVEL_INFO, NULL, app->status_msg);
@@ -734,11 +734,11 @@ static void report_persist_result(tui_app_state_t *app, booto_error_t err) {
  * exits; scans keep running. */
 static bool run_shell(const char *cmd) {
     term_shutdown();
-    const char *banner = cmd ? "\033[2J\033[H" : "\033[2J\033[HBooto root shell. Type 'exit' to return to Booto.\n\n";
+    const char *banner = cmd ? "\033[2J\033[H" : "\033[2J\033[HBootle root shell. Type 'exit' to return to Bootle.\n\n";
     ssize_t w = write(STDOUT_FILENO, banner, strlen(banner));
     (void)w;
 
-    /* Like system(): the shell owns Ctrl-C while it runs, so Booto must not die from it. */
+    /* Like system(): the shell owns Ctrl-C while it runs, so Bootle must not die from it. */
     struct sigaction ign, old_int, old_quit, old_ttou;
     memset(&ign, 0, sizeof(ign));
     ign.sa_handler = SIG_IGN;
@@ -751,7 +751,7 @@ static bool run_shell(const char *cmd) {
         signal(SIGINT, SIG_DFL);
         signal(SIGQUIT, SIG_DFL);
         signal(SIGTTOU, SIG_DFL);
-        /* getty sends Booto's stderr to the journal; bash -i draws its prompt and echo on stderr. */
+        /* getty sends Bootle's stderr to the journal; bash -i draws its prompt and echo on stderr. */
         dup2(STDOUT_FILENO, STDERR_FILENO);
         if (cmd) execl("/bin/bash", "bash", "-c", cmd, (char *)NULL);
         else execl("/bin/bash", "bash", "-i", (char *)NULL);
@@ -761,7 +761,7 @@ static bool run_shell(const char *cmd) {
     if (pid > 0) {
         while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
     }
-    /* bash -i makes itself the terminal's foreground group; take it back or the next tty read stops Booto. */
+    /* bash -i makes itself the terminal's foreground group; take it back or the next tty read stops Bootle. */
     sigaction(SIGTTOU, &ign, &old_ttou);
     tcsetpgrp(STDIN_FILENO, getpgrp());
     sigaction(SIGTTOU, &old_ttou, NULL);
@@ -772,7 +772,7 @@ static bool run_shell(const char *cmd) {
 
 /* Report storage: encrypted -> ask for the passphrase now (Esc skips); plain -> mount without asking. */
 static void attach_storage(tui_app_state_t *app) {
-    if (persistence_init(&app->persist, NULL) == BOOTO_OK && app->persist.state == PERSISTENCE_STATE_LOCKED) {
+    if (persistence_init(&app->persist, NULL) == BOOTLE_OK && app->persist.state == PERSISTENCE_STATE_LOCKED) {
         if (app->persist.encrypted) open_persist_modal(app);
         else report_persist_result(app, persistence_unlock(&app->persist, NULL));
     }
@@ -790,7 +790,7 @@ static void prepare_exit(tui_app_state_t *app, int rows, int cols) {
     persistence_lock(&app->persist);
 }
 
-int tui_app_run(booto_context_t *ctx) {
+int tui_app_run(bootle_context_t *ctx) {
     term_set_mouse_enabled(!(ctx && ctx->no_mouse));
     if (term_init() != 0) {
         fprintf(stderr, "Error: Terminal initialization failed (requires interactive TTY)\n");
@@ -804,7 +804,7 @@ int tui_app_run(booto_context_t *ctx) {
     tui_app_state_init(&app, ctx);
     app.wm = wm_tree_create_simple(cols, rows);
     wm_tree_t *other_wm = wm_tree_create_default(cols, rows); /* the layout E switches to */
-    bool start_desktop = false; /* F10 then G: hand the console over to booto-desktop on exit */
+    bool start_desktop = false; /* F10 then G: hand the console over to bootle-desktop on exit */
     if (ctx && ctx->start_expert) {
         wm_tree_t *t = app.wm;
         app.wm = other_wm;
@@ -950,29 +950,29 @@ int tui_app_run(booto_context_t *ctx) {
                         app.luks_passphrase_input[app.luks_passphrase_len] = '\0';
                     }
                 } else if (event.type == KEY_ENTER && app.luks_modal_for_persist) {
-                    booto_error_t err = persistence_unlock(&app.persist, app.luks_passphrase_input);
+                    bootle_error_t err = persistence_unlock(&app.persist, app.luks_passphrase_input);
                     explicit_bzero(app.luks_passphrase_input, sizeof(app.luks_passphrase_input));
                     app.luks_passphrase_len = 0;
-                    if (err == BOOTO_ERR_PERMISSION_DENIED && disk_is_running_as_root()) {
+                    if (err == BOOTLE_ERR_PERMISSION_DENIED && disk_is_running_as_root()) {
                         snprintf(app.luks_status_msg, sizeof(app.luks_status_msg), "Could not unlock: wrong passphrase.");
                     } else {
                         app.show_luks_modal = false;
                         report_persist_result(&app, err);
                     }
                 } else if (event.type == KEY_ENTER) {
-                    booto_error_t err = disk_luks_open_ro(app.luks_target_dev, "booto_target_luks", app.luks_passphrase_input);
+                    bootle_error_t err = disk_luks_open_ro(app.luks_target_dev, "bootle_target_luks", app.luks_passphrase_input);
                     explicit_bzero(app.luks_passphrase_input, sizeof(app.luks_passphrase_input));
                     app.luks_passphrase_len = 0;
-                    if (err == BOOTO_OK) {
+                    if (err == BOOTLE_OK) {
                         app.luks_unlocked = true;
                         tui_app_append_log(&app, LOG_LEVEL_INFO, NULL, "Unlocked the encrypted target volume (READ-ONLY)");
-                        snprintf(app.status_msg, sizeof(app.status_msg), "Target unlocked: /dev/mapper/booto_target_luks");
+                        snprintf(app.status_msg, sizeof(app.status_msg), "Target unlocked: /dev/mapper/bootle_target_luks");
 
                         // Add the decrypted volume (or the LVM volumes inside it) with their real filesystem; target the first scannable one
-                        char vols[8][128] = {"/dev/mapper/booto_target_luks"};
+                        char vols[8][128] = {"/dev/mapper/bootle_target_luks"};
                         int nvol = 1;
                         char fs[32] = "";
-                        if (disk_probe_fs_magic(vols[0], fs, sizeof(fs), NULL, 0) == BOOTO_OK && strcmp(fs, "LVM2_member") == 0) {
+                        if (disk_probe_fs_magic(vols[0], fs, sizeof(fs), NULL, 0) == BOOTLE_OK && strcmp(fs, "LVM2_member") == 0) {
                             nvol = disk_lvm_activate_ro(vols[0], vols, 8);
                             tui_app_append_log(&app, nvol > 0 ? LOG_LEVEL_INFO : LOG_LEVEL_ERROR, NULL,
                                                nvol > 0 ? "Activated the LVM volumes inside the LUKS volume (READ-ONLY)"
@@ -984,7 +984,7 @@ int tui_app_run(booto_context_t *ctx) {
                             int idx = app.drive_count++;
                             char label[64] = "";
                             fs[0] = '\0';
-                            if (disk_probe_fs_magic(vols[v], fs, sizeof(fs), label, sizeof(label)) != BOOTO_OK) snprintf(fs, sizeof(fs), "unknown");
+                            if (disk_probe_fs_magic(vols[v], fs, sizeof(fs), label, sizeof(label)) != BOOTLE_OK) snprintf(fs, sizeof(fs), "unknown");
                             snprintf(app.drives[idx].name, sizeof(app.drives[idx].name), "%.127s", vols[v]);
                             snprintf(app.drives[idx].size, sizeof(app.drives[idx].size), "Decrypted");
                             snprintf(app.drives[idx].fs_type, sizeof(app.drives[idx].fs_type), "%s", fs);
@@ -998,10 +998,10 @@ int tui_app_run(booto_context_t *ctx) {
                             app.drive_cursor = target;
                         }
                         app.show_luks_modal = false;
-                    } else if (err == BOOTO_ERR_PERMISSION_DENIED && disk_is_running_as_root()) {
+                    } else if (err == BOOTLE_ERR_PERMISSION_DENIED && disk_is_running_as_root()) {
                         snprintf(app.luks_status_msg, sizeof(app.luks_status_msg), "Could not unlock: wrong passphrase.");
-                    } else if (err == BOOTO_ERR_PERMISSION_DENIED) {
-                        snprintf(app.luks_status_msg, sizeof(app.luks_status_msg), "Could not unlock: Booto must run as root.");
+                    } else if (err == BOOTLE_ERR_PERMISSION_DENIED) {
+                        snprintf(app.luks_status_msg, sizeof(app.luks_status_msg), "Could not unlock: Bootle must run as root.");
                     } else {
                         snprintf(app.luks_status_msg, sizeof(app.luks_status_msg), "Could not unlock: cryptsetup failed (see Logs).");
                     }
@@ -1145,7 +1145,7 @@ int tui_app_run(booto_context_t *ctx) {
             } else if (event.type == KEY_F3 && atomic_load(&app.scan_active)) {
                 snprintf(app.status_msg, sizeof(app.status_msg), "Unlocking is disabled while a scan runs.");
             } else if (event.type == KEY_F3 && app.luks_unlocked) {
-                snprintf(app.status_msg, sizeof(app.status_msg), "A volume is already unlocked at /dev/mapper/booto_target_luks.");
+                snprintf(app.status_msg, sizeof(app.status_msg), "A volume is already unlocked at /dev/mapper/bootle_target_luks.");
             } else if (event.type == KEY_F3 && app.drive_count == 0) {
                 snprintf(app.status_msg, sizeof(app.status_msg), "No drives found to unlock.");
             } else if (event.type == KEY_F3 && strcmp(app.drives[app.drive_cursor].fs_type, "crypto_LUKS") != 0 &&
@@ -1164,7 +1164,7 @@ int tui_app_run(booto_context_t *ctx) {
                     snprintf(app.status_msg, sizeof(app.status_msg), "Report storage is already mounted at %.150s.", app.persist.mount_path);
                 } else if (app.persist.state == PERSISTENCE_STATE_ABSENT) {
                     /* Tails-style: make one in the boot USB's free space; the script asks before writing. */
-                    if (!run_shell("booto-storage create; read -rp 'Press Enter to return to Booto. ' _")) app.running = false;
+                    if (!run_shell("bootle-storage create; read -rp 'Press Enter to return to Bootle. ' _")) app.running = false;
                     attach_storage(&app);
                 } else if (app.persist.encrypted) {
                     open_persist_modal(&app);
@@ -1292,8 +1292,8 @@ int tui_app_run(booto_context_t *ctx) {
     term_shutdown();
     if (start_desktop) {
         logger_shutdown();
-        execl(BOOTO_DESKTOP, "booto-desktop", (char *)NULL);
-        fprintf(stderr, "booto: cannot start %s: %s\n", BOOTO_DESKTOP, strerror(errno));
+        execl(BOOTLE_DESKTOP, "bootle-desktop", (char *)NULL);
+        fprintf(stderr, "bootle: cannot start %s: %s\n", BOOTLE_DESKTOP, strerror(errno));
     }
     return 0;
 }

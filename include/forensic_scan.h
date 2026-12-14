@@ -2,10 +2,10 @@
  * @file forensic_scan.h
  * @brief Orchestrates every detection engine against one target and computes an honest verdict.
  */
-#ifndef BOOTO_FORENSIC_SCAN_H
-#define BOOTO_FORENSIC_SCAN_H
+#ifndef BOOTLE_FORENSIC_SCAN_H
+#define BOOTLE_FORENSIC_SCAN_H
 
-#include "booto.h"
+#include "bootle.h"
 #include "case_reporter.h"
 #include "mbr_auditor.h"
 #include "uefi_analyzer.h"
@@ -39,9 +39,9 @@ typedef struct forensic_scan_report {
     char target_fs[32];                 /* superblock magic of target_dev; "" if unknown */
     char scan_root[256];
     bool mounted;                       /* we mounted target_dev at scan_root */
-    booto_error_t mount_err;            /* BOOTO_OK if rootfs available */
+    bootle_error_t mount_err;            /* BOOTLE_OK if rootfs available */
     scan_status_t status[SCAN_MOD_COUNT];
-    booto_error_t err[SCAN_MOD_COUNT];
+    bootle_error_t err[SCAN_MOD_COUNT];
     char note[SCAN_MOD_COUNT][96];      /* human reason for SKIPPED/ERROR; may also annotate OK */
     char esp_dev[PATH_MAX];             /* ESP audited by the UEFI engine (a directory or a device), "" if none */
     bool esp_is_dir;                    /* esp_dev is a mounted directory, not a device to mount */
@@ -71,15 +71,15 @@ typedef void (*forensic_scan_progress_cb)(int step, int total, const char *msg, 
 
 /* target_dev: raw device (may be NULL when rootfs_dir is given).
  * rootfs_dir: already-available root directory to inspect (e.g. -s path); when NULL, target_dev is mounted RO at
- *   /tmp/booto_scan_target via disk_mount_ro(target_dev, ..., NULL) and unmounted at the end.
+ *   /tmp/bootle_scan_target via disk_mount_ro(target_dev, ..., NULL) and unmounted at the end.
  * UEFI: <root>/boot/efi if it holds EFI files, else the ESP on target_dev's disk (GPT/MBR lookup) mounted RO at
- *   /tmp/booto_esp_target and unmounted after the scan; no ESP anywhere -> UEFI SKIPPED.
+ *   /tmp/bootle_esp_target and unmounted after the scan; no ESP anywhere -> UEFI SKIPPED.
  * enabled: NULL = all enabled. Disabled modules -> SKIPPED, note "disabled".
  * quarantine_dir: NULL = off; else every flagged file (MBR: first 1 MiB of target_dev) is exported to an
  *   encrypted ZIP in this existing directory before the target is unmounted (see quarantine.h).
- * out: caller-allocated (it is large; heap-allocate it). Returns BOOTO_OK when the scan ran (whatever the verdict),
- * BOOTO_ERR_INVALID_ARG if both target_dev and rootfs_dir are NULL or out is NULL. */
-booto_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir, const bool *enabled,
+ * out: caller-allocated (it is large; heap-allocate it). Returns BOOTLE_OK when the scan ran (whatever the verdict),
+ * BOOTLE_ERR_INVALID_ARG if both target_dev and rootfs_dir are NULL or out is NULL. */
+bootle_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir, const bool *enabled,
                                 const char *quarantine_dir, forensic_scan_progress_cb cb, void *user,
                                 forensic_scan_report_t *out);
 /* b non-NULL: later scans also hash the boot chain into b (first 1 MiB of the device, <root>/boot, an auto-found
@@ -99,7 +99,7 @@ int forensic_scan_module_threats(const forensic_scan_report_t *r, scan_module_id
 /* One finding of any engine, flattened for listing. Engines without a severity report CRITICAL. */
 typedef struct {
     scan_module_id_t engine;
-    booto_severity_t severity;
+    bootle_severity_t severity;
     char name[96];
     char where[300];    /* file path, or device and LBA */
     char rule[160];     /* rule id, matched pattern, symbol or reason */
@@ -118,4 +118,4 @@ void forensic_scan_fill_case_summary(const forensic_scan_report_t *r, const char
 }
 #endif
 
-#endif /* BOOTO_FORENSIC_SCAN_H */
+#endif /* BOOTLE_FORENSIC_SCAN_H */

@@ -6,12 +6,12 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting a bug! For security vulnerabilities (especially anything that could write to a target disk), please follow [SECURITY.md](https://github.com/Dellrall/Booto/blob/main/SECURITY.md) instead of opening a public issue.
+        Thanks for reporting a bug! For security vulnerabilities (especially anything that could write to a target disk), please follow [SECURITY.md](https://github.com/Dellrall/Bootle/blob/main/SECURITY.md) instead of opening a public issue.
 
   - type: input
     id: version
     attributes:
-      label: Booto Version
+      label: Bootle Version
       description: Release tag or git commit (e.g. v1.14.1)
       placeholder: v1.14.1
     validations:
@@ -22,9 +22,9 @@ body:
     attributes:
       label: Boot / Run Mode
       options:
-        - Live USB — Graphical Desktop (booto-gui)
-        - Live USB — Console TUI Only (booto)
-        - Headless CLI (booto -c)
+        - Live USB — Graphical Desktop (bootle-gui)
+        - Live USB — Console TUI Only (bootle)
+        - Headless CLI (bootle -c)
         - Local build from source
         - WebAssembly Demo
     validations:
@@ -51,5 +51,5 @@ body:
     id: logs
     attributes:
       label: Logs / Command Output
-      description: Paste any relevant log output, crash report, or chipset probe output (`booto -c -t <disk>`).
+      description: Paste any relevant log output, crash report, or chipset probe output (`bootle -c -t <disk>`).
       render: text

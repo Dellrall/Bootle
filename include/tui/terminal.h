@@ -2,8 +2,8 @@
  * @file terminal.h
  * @brief Zero-dependency ANSI/VT100 double-buffered terminal abstraction.
  */
-#ifndef BOOTO_TERMINAL_H
-#define BOOTO_TERMINAL_H
+#ifndef BOOTLE_TERMINAL_H
+#define BOOTLE_TERMINAL_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -213,4 +213,4 @@ void term_present(void);
 }
 #endif
 
-#endif /* BOOTO_TERMINAL_H */
+#endif /* BOOTLE_TERMINAL_H */

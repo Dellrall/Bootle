@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Booto Manual
-Comment=Read the booto manual page
-Exec=xfce4-terminal --title=Booto-manual -x man booto
-Icon=help-browser
-Terminal=false
-Categories=System;Documentation;

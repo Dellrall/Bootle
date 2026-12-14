@@ -2,7 +2,7 @@
  * @file mkpe.c
  * @brief Zoo fixture writer: mkpe <mode> <out>. Harmless look-alikes of boot files, never real boot code.
  *   signed|tampered|unsigned  1 KiB PE; tampered patches one byte after signing
- *   garbage                   PE with a junk certificate table, as an OEM capsule (.cap, .rcv) looks to booto
+ *   garbage                   PE with a junk certificate table, as an OEM capsule (.cap, .rcv) looks to bootle
  *   stub                      unsigned Linux EFI-stub kernel ("HdrS" at 0x202) with an 8 KiB high-entropy section
  *   software                  SOFTWARE hive: Windows' sample IFEO key and a Run value naming a powershell_notes folder
  *   bcd                       BCD store: the Windows loader and a WinRE loader from system32\boot

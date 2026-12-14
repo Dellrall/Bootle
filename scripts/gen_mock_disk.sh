@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Booto Synthetic Forensic Test Disk Generator
+# Bootle Synthetic Forensic Test Disk Generator
 #   gen_mock_disk.sh [image] [size MB]  one disk image whose ext4 partition holds the planted samples
 #   gen_mock_disk.sh --zoo <dir> <mkpe> the detection zoo: one case per folder under <dir>
 # Every sample is a harmless look-alike (the bytes or layout a rule matches), never live malware.
@@ -138,7 +138,7 @@ else:
 PY
 }
 
-# plant_fedora <root>: stock Fedora files older booto releases flagged: a udev rule on %p/.., a unit that deletes
+# plant_fedora <root>: stock Fedora files older bootle releases flagged: a udev rule on %p/.., a unit that deletes
 # a dot-file, and a dracut initramfs whose bash binary holds the string /dev/tcp/.
 plant_fedora() {
     mkdir -p "$1/usr/lib/udev/rules.d" "$1/usr/lib/systemd/system"
@@ -258,13 +258,13 @@ fi
 # ------------------------------------------------------------------------------
 # Image mode
 # ------------------------------------------------------------------------------
-OUTPUT_IMG="${1:-/tmp/booto_mock_disk.img}"
+OUTPUT_IMG="${1:-/tmp/bootle_mock_disk.img}"
 IMG_SIZE_MB="${2:-64}"
 [[ "${IMG_SIZE_MB}" =~ ^[0-9]+$ ]] && [ "${IMG_SIZE_MB}" -ge 8 ] || { echo "[-] Error: size must be at least 8 MB" >&2; exit 1; }
 command -v mke2fs >/dev/null || { echo "[-] Error: required tool 'mke2fs' not found in PATH." >&2; exit 1; }
 PART_SECTORS=$(( (IMG_SIZE_MB - 1) * 2048 ))   # from LBA 2048 (1 MiB) to the end of the image
 
-STAGING_DIR="/tmp/booto_mock_staging_$$"
+STAGING_DIR="/tmp/bootle_mock_staging_$$"
 on_exit() {
     rc=$?
     if [ "${rc}" -ne 0 ]; then
@@ -275,7 +275,7 @@ on_exit() {
 }
 trap on_exit EXIT
 
-echo "=== Generating Booto Synthetic Forensic Disk: ${OUTPUT_IMG} ==="
+echo "=== Generating Bootle Synthetic Forensic Disk: ${OUTPUT_IMG} ==="
 dd if=/dev/zero of="${OUTPUT_IMG}" bs=1M count="${IMG_SIZE_MB}" status=none
 
 rm -rf "${STAGING_DIR}"

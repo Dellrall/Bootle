@@ -1,4 +1,4 @@
-"""Headless tests for gui/booto_gui_core.py (no GTK needed). Run: make test-gui"""
+"""Headless tests for gui/bootle_gui_core.py (no GTK needed). Run: make test-gui"""
 
 import importlib.util
 import json
@@ -16,11 +16,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 GUI = os.path.join(os.path.dirname(HERE), "gui")
 sys.path.insert(0, GUI)
 
-import booto_gui_core as core  # noqa: E402
+import bootle_gui_core as core  # noqa: E402
 
-# Verbatim output of `booto -c -s <empty dir> -p <dir> --case-id T1` (1.12.4-beta).
+# Verbatim output of `bootle -c -s <empty dir> -p <dir> --case-id T1` (1.12.4-beta).
 REAL_REPORT = (
-    '{"generator":"Booto","version":"0.0.0-unknown","git_hash":"unknown","case_metadata":{"case_id":"T1",'
+    '{"generator":"Bootle","version":"0.0.0-unknown","git_hash":"unknown","case_metadata":{"case_id":"T1",'
     '"timestamp":"2026-12-02 00:36:45 UTC","examiner":"unknown","evidence_number":"","notes":"",'
     '"target_disk":"/tmp/root","target_model":"","target_serial":"","target_fs":"unknown",'
     '"target_first_mib_sha256_before":"","target_first_mib_sha256_after":"","volatility_file":"",'
@@ -53,7 +53,7 @@ def threat_report():
         {"engine": "UEFI ESP", "severity": "LOW", "name": "Unsigned loader", "where": "/EFI/x.efi",
          "rule": "UEFI_UNSIGNED", "hash": "", "detail": ""},
     ]
-    doc["host_firmware"] = {"scope": "machine running Booto", "uefi_boot": True, "checks": [
+    doc["host_firmware"] = {"scope": "machine running Bootle", "uefi_boot": True, "checks": [
         {"name": "Secure Boot on", "result": "fail", "detail": "SecureBoot=0"},
         {"name": "Revocation list (dbx)", "result": "pass", "detail": ""}]}
     return json.dumps(doc)
@@ -78,9 +78,9 @@ class ReportTests(unittest.TestCase):
 
     def test_malformed_and_hostile(self):
         for bad in ("", "{", "[]", "null", "42", "\x00\xff", b"\xff\xfe{", "[" * 100000 + "]" * 100000):
-            with self.assertRaises(core.BootoDataError):
+            with self.assertRaises(core.BootleDataError):
                 core.parse_report(bad)
-        with self.assertRaises(core.BootoDataError):
+        with self.assertRaises(core.BootleDataError):
             core.parse_report(" " * (core.MAX_JSON_BYTES + 1))
 
     def test_wrong_types_never_crash_or_pass(self):
@@ -106,9 +106,9 @@ class ReportTests(unittest.TestCase):
             with open(os.path.join(d, "case_T1.json"), "w") as f:
                 f.write(REAL_REPORT)
             self.assertEqual(core.load_report(d, "T1")["verdict"], "INCOMPLETE")
-            with self.assertRaises(core.BootoDataError):
+            with self.assertRaises(core.BootleDataError):
                 core.load_report(d, "../T1")
-            with self.assertRaises(core.BootoDataError):
+            with self.assertRaises(core.BootleDataError):
                 core.load_report(d, "MISSING")
 
 
@@ -222,8 +222,8 @@ class DriveTests(unittest.TestCase):
         self.assertEqual((d[0]["size_bytes"], d[0]["label"]), (0, ""))
 
     def test_bad_output(self):
-        for bad in ("booto: unrecognized option '--list-drives'", "{}", '{"drives":{}}', "[]", ""):
-            with self.assertRaises(core.BootoDataError):
+        for bad in ("bootle: unrecognized option '--list-drives'", "{}", '{"drives":{}}', "[]", ""):
+            with self.assertRaises(core.BootleDataError):
                 core.parse_drives(bad)
 
 
@@ -283,15 +283,15 @@ class ArgTests(unittest.TestCase):
 
     def test_tui(self):
         which = {"xfce4-terminal": "/usr/bin/xfce4-terminal"}.get
-        self.assertEqual(core.build_tui_args("/usr/local/bin/booto", True, which),
-                         ["/usr/bin/xfce4-terminal", "--maximize", "-e", "/usr/local/bin/booto -m"])
+        self.assertEqual(core.build_tui_args("/usr/local/bin/bootle", True, which),
+                         ["/usr/bin/xfce4-terminal", "--maximize", "-e", "/usr/local/bin/bootle -m"])
         self.assertEqual(core.build_tui_args("/b", False, {"xterm": "/x"}.get), ["/x", "-maximized", "-e", "/b"])
         self.assertEqual(core.build_tui_args("/b", True, {"x-terminal-emulator": "/t"}.get), ["/t", "-e", "/b", "-m"])
         self.assertIsNone(core.build_tui_args("/b", False, lambda _: None))
         self.assertEqual(core.build_terminal_args(None, which), ["/usr/bin/xfce4-terminal", "--maximize"])
-        self.assertEqual(core.build_tui_args("/a b/booto", False, which)[-1], "'/a b/booto'")
-        self.assertEqual(core.build_tui_args("/usr/local/bin/booto", True, which, expert=True),
-                         ["/usr/bin/xfce4-terminal", "--maximize", "-e", "/usr/local/bin/booto -m --expert"])
+        self.assertEqual(core.build_tui_args("/a b/bootle", False, which)[-1], "'/a b/bootle'")
+        self.assertEqual(core.build_tui_args("/usr/local/bin/bootle", True, which, expert=True),
+                         ["/usr/bin/xfce4-terminal", "--maximize", "-e", "/usr/local/bin/bootle -m --expert"])
 
     def test_power_guarded_in_mock(self):
         self.assertIsNone(core.power_args("poweroff", mock=True))
@@ -302,8 +302,8 @@ class ArgTests(unittest.TestCase):
     def test_unlock(self):
         setro, crypt, mapped = core.build_unlock_commands({"dev": "/dev/sda3", "fs_type": "crypto_LUKS"})
         self.assertEqual(setro, ["blockdev", "--setro", "/dev/sda3"])
-        self.assertEqual(crypt, ["cryptsetup", "open", "--readonly", "--key-file=-", "/dev/sda3", "booto_sda3"])
-        self.assertEqual(mapped, "/dev/mapper/booto_sda3")
+        self.assertEqual(crypt, ["cryptsetup", "open", "--readonly", "--key-file=-", "/dev/sda3", "bootle_sda3"])
+        self.assertEqual(mapped, "/dev/mapper/bootle_sda3")
         _, crypt, _ = core.build_unlock_commands({"dev": "/dev/nvme0n1p3", "kind": "Encrypted (BitLocker)"})
         self.assertEqual(crypt[3:5], ["--type", "bitlk"])
         self.assertEqual(core.passphrase_stdin("pässword"), "pässword".encode())
@@ -322,8 +322,8 @@ class ArgTests(unittest.TestCase):
         self.assertEqual(core.parse_version(" Version: 1.12.4-beta (Git: x)"), "1.12.4-beta")
         self.assertEqual(core.parse_version("nope"), "")
         repo = os.path.dirname(HERE)
-        self.assertEqual(core.booto_cwd(os.path.join(repo, "bin", "booto")), repo)
-        self.assertIsNone(core.booto_cwd("/nonexistent/bin/booto"))
+        self.assertEqual(core.bootle_cwd(os.path.join(repo, "bin", "bootle")), repo)
+        self.assertIsNone(core.bootle_cwd("/nonexistent/bin/bootle"))
 
 
 class ExportTests(unittest.TestCase):
@@ -342,7 +342,7 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(res["case_C1.json"], "saved")
             self.assertEqual(res["case_C1.md.sha256"], "saved")
             self.assertEqual(res["case_C1.json.sig"], "not signed (no report key)")
-            self.assertNotIn("booto_report_key.pub", res)
+            self.assertNotIn("bootle_report_key.pub", res)
             self.assertEqual(dict(core.export_report(src, "C1", dst))["case_C1.json"], "already there")
             with open(os.path.join(dst, "case_C1.md"), "w") as f:
                 f.write("tampered")
@@ -370,7 +370,7 @@ class ExportTests(unittest.TestCase):
             for s in (".json.sig", ".md.sig", "_inspect.json.sig"):
                 with open(os.path.join(src, "case_C1" + s), "wb") as f:
                     f.write(b"\x11" * 64)
-            with open(os.path.join(src, "booto_report_key.pub"), "w") as f:
+            with open(os.path.join(src, "bootle_report_key.pub"), "w") as f:
                 f.write("KEY-A\n")
 
             res = dict(core.export_report(src, "C1", dst))
@@ -384,9 +384,9 @@ class ExportTests(unittest.TestCase):
             for s in (".json.sig", ".md.sig"):
                 with open(os.path.join(src, "case_C1" + s), "wb") as f:
                     f.write(b"\x22" * 64)
-            with open(os.path.join(src, "booto_report_key.pub"), "w") as f:
+            with open(os.path.join(src, "bootle_report_key.pub"), "w") as f:
                 f.write("KEY-EPHEMERAL\n")
-            with open(os.path.join(dst, "booto_report_key.pub"), "w") as f:
+            with open(os.path.join(dst, "bootle_report_key.pub"), "w") as f:
                 f.write("KEY-USB\n")
             res = dict(core.export_report(src, "C1", dst))
             self.assertEqual(res["case_C1.json"], "saved")
@@ -434,7 +434,7 @@ class DismissSplashTests(unittest.TestCase):
 
     def test_signals_only_a_live_splash(self):
         with tempfile.TemporaryDirectory() as d:
-            splash = subprocess.Popen(["bash", "-c", "exec -a booto-splash sleep 30"])
+            splash = subprocess.Popen(["bash", "-c", "exec -a bootle-splash sleep 30"])
             other = subprocess.Popen(["sleep", "30"])
             try:
                 time.sleep(0.2)  # let exec -a take effect
@@ -471,7 +471,7 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(core.storage_display(st), ("unlocked", "USB Storage",
                                                     "Saves to USB storage (/persistence/cases)"))
         ram = core.parse_storage_status('{"state":"unavailable","dev":"","encrypted":false,"mount_point":"",'
-                                        '"cases_dir":"/tmp/booto/cases","can_create":true}')
+                                        '"cases_dir":"/tmp/bootle/cases","can_create":true}')
         self.assertTrue(ram["can_create"])
         self.assertEqual(core.storage_display(ram)[:2], ("unavailable", "RAM Only"))
         self.assertEqual(core.storage_display(None)[0], "unavailable")
@@ -480,7 +480,7 @@ class StorageTests(unittest.TestCase):
     def test_hostile_rejected(self):
         for bad in ("", "[]", "nope", '{"state":"open"}', '{"state":"unlocked","dev":"/dev/sda;rm"}',
                     '{"state":"unlocked","mount_point":"relative"}', '{"state":"unlocked","cases_dir":"/a/../etc"}'):
-            with self.assertRaises(core.BootoDataError, msg=bad):
+            with self.assertRaises(core.BootleDataError, msg=bad):
                 core.parse_storage_status(bad)
         st = core.parse_storage_status('{"state":"locked","encrypted":"yes","can_create":1}')
         self.assertFalse(st["encrypted"] or st["can_create"])
@@ -493,7 +493,7 @@ class StorageTests(unittest.TestCase):
 
     def test_fetch_storage_status(self):
         with tempfile.TemporaryDirectory() as d:
-            fake = os.path.join(d, "booto")
+            fake = os.path.join(d, "bootle")
             with open(fake, "w") as f:
                 f.write("#!/bin/sh\n[ \"$1\" = --storage-status ] || exit 2\nprintf '%s' '" + self.UNLOCKED + "'\n")
             os.chmod(fake, 0o755)
@@ -512,7 +512,7 @@ class StorageTests(unittest.TestCase):
             core.build_storage_args("/b", "format")
         args = core.build_create_storage_args({"xfce4-terminal": "/t"}.get)
         self.assertEqual(args[:3], ["/t", "--maximize", "-e"])
-        self.assertIn("/usr/local/sbin/booto-storage create", args[-1])
+        self.assertIn("/usr/local/sbin/bootle-storage create", args[-1])
         self.assertIsNone(core.build_create_storage_args(lambda _: None))
 
     def test_passphrase_stdin_only(self):
@@ -551,7 +551,7 @@ class InspectTests(unittest.TestCase):
     def test_hostile(self):
         for bad in ("[]", inspect_doc(data_b64="!!!notbase64"), inspect_doc(data_b64=7),
                     inspect_doc(data_b64="A" * (core.INSPECT_MAX_B64 + 4))):
-            with self.assertRaises(core.BootoDataError):
+            with self.assertRaises(core.BootleDataError):
                 core.parse_inspect(bad)
         ins = core.parse_inspect(inspect_doc(sha256="zz", md5=None, block_entropy=[99, -3, True, "x"],
                                              regions=[{"name": "a", "entropy": 1e308,
@@ -573,7 +573,7 @@ class InspectTests(unittest.TestCase):
                 f.write(inspect_doc())
             self.assertEqual(core.load_inspect(d, name)["data"][:2], b"MZ")
             for bad in ("../case_C1_inspect.json", "/etc/passwd", "case_C1.json", "case_../x_inspect.json", "", None):
-                with self.assertRaises(core.BootoDataError, msg=bad):
+                with self.assertRaises(core.BootleDataError, msg=bad):
                     core.load_inspect(d, bad)
 
     def test_report_fields(self):
@@ -832,7 +832,7 @@ def evidence_report(quarantined=2, zip_path="/persistence/cases/quarantine_T1.zi
     doc["case_metadata"]["target_first_mib_sha256_before"] = before
     doc["case_metadata"]["target_first_mib_sha256_after"] = after
     doc["evidence"] = {
-        "target_dev": "/dev/sda2", "scan_root": "/mnt/booto_target", "mounted": True, "esp_dev": "/dev/sda1",
+        "target_dev": "/dev/sda2", "scan_root": "/mnt/bootle_target", "mounted": True, "esp_dev": "/dev/sda1",
         "quarantined": quarantined, "quarantine_zip": zip_path, "measured_note": "TPM event log not present",
         "engines_read": {"MBR/VBR": {"sectors": 2048, "vbrs": 1, "bootloader_name": "GRUB"},
                          "UEFI ESP": {"efi_files": 7}, "Kernel LKM": {"modules": 4012},
@@ -858,7 +858,7 @@ class EvidenceTests(unittest.TestCase):
     def test_rows(self):
         rows = {k: (v, t) for k, v, t in core.evidence_rows(evidence_report())}
         self.assertEqual(rows["Target"][0], "/dev/sda2")
-        self.assertEqual(rows["Scanned at"][0], "/mnt/booto_target (mounted read-only by Booto)")
+        self.assertEqual(rows["Scanned at"][0], "/mnt/bootle_target (mounted read-only by Bootle)")
         self.assertEqual(rows["First 1 MiB"], ("unchanged by the scan", "ok"))
         self.assertEqual(rows["SHA-256 before"][0], H1)
         self.assertEqual(rows["Quarantine"], ("2 files in /persistence/cases/quarantine_T1.zip", "warn"))
@@ -1181,7 +1181,7 @@ class DiskHealthTests(unittest.TestCase):
                           ("/dev/mmcblk0p1", "/dev/mmcblk0"), ("/dev/sda", "/dev/sda"),
                           ("/dev/nvme0n1", "/dev/nvme0n1"), ("/dev/mmcblk0", "/dev/mmcblk0")):
             self.assertEqual(core.parent_disk(dev), disk, dev)
-        for mapper in ("/dev/mapper/booto_sda2", "/dev/dm-0"):
+        for mapper in ("/dev/mapper/bootle_sda2", "/dev/dm-0"):
             with self.assertRaisesRegex(ValueError, "not a decrypted mapper"):
                 core.parent_disk(mapper)
         for bad in ("", None, "sda", "/dev/sda;id", "/dev/../etc/passwd", "-x", "/dev/sda 1"):
@@ -1298,23 +1298,23 @@ class SaveArtifactTests(unittest.TestCase):
 
 class HealthMapTests(unittest.TestCase):
     def test_build_args(self):
-        self.assertEqual(core.build_disk_map_args("booto", "/dev/sda"),
-                         ["booto", "--disk-map", "/dev/sda", "--map-cells", "256"])
-        self.assertEqual(core.build_disk_map_args("booto", "/dev/nvme0n1p2", 512, True),
-                         ["booto", "--disk-map", "/dev/nvme0n1p2", "--map-cells", "512", "--map-full"])
-        self.assertEqual(core.build_ram_map_args("booto", 64, 256),
-                         ["booto", "--ram-map", "64", "--map-cells", "256"])
+        self.assertEqual(core.build_disk_map_args("bootle", "/dev/sda"),
+                         ["bootle", "--disk-map", "/dev/sda", "--map-cells", "256"])
+        self.assertEqual(core.build_disk_map_args("bootle", "/dev/nvme0n1p2", 512, True),
+                         ["bootle", "--disk-map", "/dev/nvme0n1p2", "--map-cells", "512", "--map-full"])
+        self.assertEqual(core.build_ram_map_args("bootle", 64, 256),
+                         ["bootle", "--ram-map", "64", "--map-cells", "256"])
         for bad in ("sda", "/dev/../etc/passwd", "/dev/sda; rm", None):
             with self.assertRaises(ValueError):
-                core.build_disk_map_args("booto", bad)
+                core.build_disk_map_args("bootle", bad)
         for cells in (15, 1025, "256", True):
             with self.assertRaises(ValueError):
-                core.build_disk_map_args("booto", "/dev/sda", cells)
+                core.build_disk_map_args("bootle", "/dev/sda", cells)
             with self.assertRaises(ValueError):
-                core.build_ram_map_args("booto", 64, cells)
+                core.build_ram_map_args("bootle", 64, cells)
         for mib in (3, 2049, "64", None):
             with self.assertRaises(ValueError):
-                core.build_ram_map_args("booto", mib)
+                core.build_ram_map_args("bootle", mib)
 
     def test_parse_valid(self):
         d = core.parse_health_map_json(json.dumps(core.mock_disk_health_map("/dev/sda", 256)))
@@ -1329,9 +1329,9 @@ class HealthMapTests(unittest.TestCase):
         bad = ['', 'null', '[]', '{"kind":"nvram"}', '{"kind":1}', '{' * 100000, 'not json',
                "x" * (core.HEALTH_MAP_MAX_BYTES + 1)]
         for raw in bad:
-            with self.assertRaises(core.BootoDataError, msg=raw[:20]):
+            with self.assertRaises(core.BootleDataError, msg=raw[:20]):
                 core.parse_health_map_json(raw)
-        with self.assertRaises(core.BootoDataError):
+        with self.assertRaises(core.BootleDataError):
             core.parse_health_map_json(None)
         d = core.parse_health_map_json(json.dumps({
             "kind": "disk", "device": 5, "mode": "evil", "ok": -5, "dead": 1e30, "slow": True,
@@ -1399,11 +1399,11 @@ class HealthMapTests(unittest.TestCase):
 class SyntaxTests(unittest.TestCase):
     def test_gui_compiles(self):
         with tempfile.TemporaryDirectory() as d:
-            for name in ("booto_gui.py", "booto_gui_core.py", "booto_splash.py"):
+            for name in ("bootle_gui.py", "bootle_gui_core.py", "bootle_splash.py"):
                 py_compile.compile(os.path.join(GUI, name), cfile=os.path.join(d, name + "c"), doraise=True)
 
     def test_css_present(self):
-        with open(os.path.join(GUI, "booto_gui.css")) as f:
+        with open(os.path.join(GUI, "bootle_gui.css")) as f:
             css = f.read()
         for colour in ("#0f1419", "#161d26", "#253040", "#e6edf3", "#2ea043", "#d29922", "#f85149", "#58a6ff"):
             self.assertIn(colour, css)

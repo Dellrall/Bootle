@@ -2,8 +2,8 @@
  * @file pe_fixture.h
  * @brief Synthetic PE images for tests and the zoo: unsigned, garbage-signed, or really Authenticode-signed.
  */
-#ifndef BOOTO_PE_FIXTURE_H
-#define BOOTO_PE_FIXTURE_H
+#ifndef BOOTLE_PE_FIXTURE_H
+#define BOOTLE_PE_FIXTURE_H
 
 #include "uefi_analyzer.h"
 
@@ -50,7 +50,7 @@ static X509 *fixture_cert(EVP_PKEY *key) {
     ASN1_INTEGER_set(X509_get_serialNumber(cert), 1);
     X509_gmtime_adj(X509_getm_notBefore(cert), 0);
     X509_gmtime_adj(X509_getm_notAfter(cert), 3600);
-    X509_NAME_add_entry_by_txt(X509_get_subject_name(cert), "CN", MBSTRING_ASC, (const unsigned char *)"Booto Test", -1, -1, 0);
+    X509_NAME_add_entry_by_txt(X509_get_subject_name(cert), "CN", MBSTRING_ASC, (const unsigned char *)"Bootle Test", -1, -1, 0);
     X509_set_issuer_name(cert, X509_get_subject_name(cert));
     X509_set_pubkey(cert, key);
     X509_sign(cert, key, EVP_sha256());
@@ -59,13 +59,13 @@ static X509 *fixture_cert(EVP_PKEY *key) {
 
 /* Sign build_pe's unsigned image the way signtool/sbsign does: SpcIndirectDataContent with the Authenticode
  * digest, PKCS#7 SignedData by key/cert, appended as a WIN_CERTIFICATE. sha1 puts a SHA-1 DigestInfo there (left
- * zero: booto does not re-hash SHA-1) instead of the SHA-256 one; nested (a DER PKCS#7) is added the way signtool
+ * zero: bootle does not re-hash SHA-1) instead of the SHA-256 one; nested (a DER PKCS#7) is added the way signtool
  * dual-signs, as an spcNestedSignature unauthenticated attribute. */
 static size_t sign_pe_ex(uint8_t *b, size_t cap, EVP_PKEY *key, X509 *cert, bool sha1, const uint8_t *nested,
                          size_t nested_len) {
     size_t len = build_pe(b, cap, true, false);
     pe_efi_info_t info;
-    if (uefi_parse_pe_buffer(b, len, &info) != BOOTO_OK) return 0;
+    if (uefi_parse_pe_buffer(b, len, &info) != BOOTLE_OK) return 0;
     static const uint8_t spc_pe[] = { 0x30, 0x0c, 0x06, 0x0a, 0x2b, 0x06, 0x01, 0x04, 0x01, 0x82, 0x37, 0x02, 0x01, 0x0f };
     static const uint8_t alg256[] = { 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00 };
     static const uint8_t alg1[] = { 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00 };

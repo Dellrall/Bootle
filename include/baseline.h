@@ -2,10 +2,10 @@
  * @file baseline.h
  * @brief Boot chain hash list: written once on a known-good machine, compared on later scans.
  */
-#ifndef BOOTO_BASELINE_H
-#define BOOTO_BASELINE_H
+#ifndef BOOTLE_BASELINE_H
+#define BOOTLE_BASELINE_H
 
-#include "booto.h"
+#include "bootle.h"
 
 #include <stdio.h>
 
@@ -37,16 +37,16 @@ void baseline_add_tree(baseline_t *b, const char *prefix, const char *dir);
 void baseline_add_device(baseline_t *b, const char *label, const char *dev, size_t bytes);
 
 /* File format: one "<sha256>  <label>" line per entry, like sha256sum. */
-booto_error_t baseline_write(const baseline_t *b, const char *path);
-/* Parses a baseline file's text (untrusted). BOOTO_ERR_CORRUPT_DATA on any malformed line. */
-booto_error_t baseline_parse(const char *text, size_t len, baseline_t *out);
-booto_error_t baseline_load(const char *path, baseline_t *out);
+bootle_error_t baseline_write(const baseline_t *b, const char *path);
+/* Parses a baseline file's text (untrusted). BOOTLE_ERR_CORRUPT_DATA on any malformed line. */
+bootle_error_t baseline_parse(const char *text, size_t len, baseline_t *out);
+bootle_error_t baseline_load(const char *path, baseline_t *out);
 /* Writes a Sleuth Kit 3.x bodyfile (mactime input) of every entry under root, without crossing
  * mounts or following symlinks. Names are /-rooted; '|', '\\' and control bytes are \\xHH-escaped. */
-booto_error_t bodyfile_write(const char *root, const char *path);
+bootle_error_t bodyfile_write(const char *root, const char *path);
 /* Same walk; writes "<sha256>  <name>" (sha256sum format, names escaped as above) for every regular
  * file with an execute bit, so the list can be checked against NSRL or a known-good machine. */
-booto_error_t hashlist_write(const char *root, const char *path);
+bootle_error_t hashlist_write(const char *root, const char *path);
 
 /* Prints changed, missing and new entries to fp; returns how many differ. */
 int baseline_compare(const baseline_t *old, const baseline_t *cur, FILE *fp);
@@ -55,4 +55,4 @@ int baseline_compare(const baseline_t *old, const baseline_t *cur, FILE *fp);
 }
 #endif
 
-#endif /* BOOTO_BASELINE_H */
+#endif /* BOOTLE_BASELINE_H */

@@ -2,10 +2,10 @@
  * @file elf_analyzer.h
  * @brief Defensive 64-bit ELF binary and Linux kernel module (.ko) parser.
  */
-#ifndef BOOTO_ELF_ANALYZER_H
-#define BOOTO_ELF_ANALYZER_H
+#ifndef BOOTLE_ELF_ANALYZER_H
+#define BOOTLE_ELF_ANALYZER_H
 
-#include "booto.h"
+#include "bootle.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -68,18 +68,18 @@ typedef struct {
  * @brief Parse an ELF binary or .ko kernel module from disk.
  * @param path Filepath to the ELF binary.
  * @param info Output structure to fill.
- * @return BOOTO_OK on success, negative error code on failure.
+ * @return BOOTLE_OK on success, negative error code on failure.
  */
-booto_error_t elf_parse_file(const char *path, elf_binary_info_t *info);
+bootle_error_t elf_parse_file(const char *path, elf_binary_info_t *info);
 
 /**
  * @brief Parse an ELF binary from an in-memory buffer.
  * @param buf Pointer to raw ELF file buffer.
  * @param len Total length of buffer.
  * @param info Output structure to fill.
- * @return BOOTO_OK on success, negative error code on failure.
+ * @return BOOTLE_OK on success, negative error code on failure.
  */
-booto_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_t *info);
+bootle_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_t *info);
 
 /**
  * @brief Parse a .modinfo section (NUL-separated "key=value" strings) into out.
@@ -108,4 +108,4 @@ void elf_free_info(elf_binary_info_t *info);
 }
 #endif
 
-#endif /* BOOTO_ELF_ANALYZER_H */
+#endif /* BOOTLE_ELF_ANALYZER_H */

@@ -18,7 +18,7 @@
 
 ## Checklist
 - [ ] Strictly read-only target handling preserved (no writes to scanned disks)
-- [ ] New or changed rule IDs / CLI flags documented in `man/booto-checks.7` / `man/booto.1`
+- [ ] New or changed rule IDs / CLI flags documented in `man/bootle-checks.7` / `man/bootle.1`
 - [ ] New parser code has bounded reads and a fuzz target in `tests/test_fuzz.c`
 - [ ] False-positive fixes include tests for both benign and malicious cases
 - [ ] `CHANGELOG.md` updated under `## [Unreleased]` (if user-visible)

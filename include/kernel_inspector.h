@@ -2,10 +2,10 @@
  * @file kernel_inspector.h
  * @brief Offline forensic analyzer for Linux kernel images (vmlinuz) and LKMs (.ko).
  */
-#ifndef BOOTO_KERNEL_INSPECTOR_H
-#define BOOTO_KERNEL_INSPECTOR_H
+#ifndef BOOTLE_KERNEL_INSPECTOR_H
+#define BOOTLE_KERNEL_INSPECTOR_H
 
-#include "booto.h"
+#include "bootle.h"
 #include "elf_analyzer.h"
 
 #include <stdbool.h>
@@ -24,7 +24,7 @@ typedef struct {
     char detection_rule[64];
     char matched_symbol[64];
     uint64_t symbol_offset;
-    booto_severity_t severity;
+    bootle_severity_t severity;
     char description[256];
 } kernel_threat_finding_t;
 
@@ -38,29 +38,29 @@ typedef struct {
  * @brief Inspect a single Linux Kernel Module (.ko) ELF file for rootkit hooks.
  * @param ko_path Filepath to the .ko module.
  * @param result Output structure to record findings.
- * @return BOOTO_OK on success, negative error code on failure.
+ * @return BOOTLE_OK on success, negative error code on failure.
  */
-booto_error_t kernel_inspect_lkm_file(const char *ko_path, kernel_scan_result_t *result);
+bootle_error_t kernel_inspect_lkm_file(const char *ko_path, kernel_scan_result_t *result);
 
 /**
  * @brief Recursively scan a target /lib/modules/ directory.
  * @param root Target root that module symlinks resolve inside; NULL uses @p lib_modules_dir.
  * @param lib_modules_dir Target rootfs /lib/modules directory path.
  * @param result Output structure to record findings.
- * @return BOOTO_OK on success, negative error code on failure.
+ * @return BOOTLE_OK on success, negative error code on failure.
  */
-booto_error_t kernel_inspect_directory(const char *root, const char *lib_modules_dir, kernel_scan_result_t *result);
+bootle_error_t kernel_inspect_directory(const char *root, const char *lib_modules_dir, kernel_scan_result_t *result);
 
 /**
  * @brief Inspect kernel image (vmlinuz) and symbol map for integrity anomalies.
  * @param vmlinuz_path Path to vmlinuz or extracted vmlinux binary.
  * @param result Output structure to record findings.
- * @return BOOTO_OK on success, negative error code on failure.
+ * @return BOOTLE_OK on success, negative error code on failure.
  */
-booto_error_t kernel_inspect_vmlinuz(const char *vmlinuz_path, kernel_scan_result_t *result);
+bootle_error_t kernel_inspect_vmlinuz(const char *vmlinuz_path, kernel_scan_result_t *result);
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* BOOTO_KERNEL_INSPECTOR_H */
+#endif /* BOOTLE_KERNEL_INSPECTOR_H */

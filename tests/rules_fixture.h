@@ -2,8 +2,8 @@
  * @file rules_fixture.h
  * @brief Tests: sign rule files with a throwaway Ed25519 key that the loader is told to trust.
  */
-#ifndef BOOTO_TEST_RULES_FIXTURE_H
-#define BOOTO_TEST_RULES_FIXTURE_H
+#ifndef BOOTLE_TEST_RULES_FIXTURE_H
+#define BOOTLE_TEST_RULES_FIXTURE_H
 
 #include "rules_loader.h"
 
@@ -63,4 +63,4 @@ __attribute__((unused)) static void rules_fixture_sign_copy(const char *name, co
     rules_fixture_sign(path, data, len);
 }
 
-#endif /* BOOTO_TEST_RULES_FIXTURE_H */
+#endif /* BOOTLE_TEST_RULES_FIXTURE_H */

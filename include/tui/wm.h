@@ -1,9 +1,9 @@
 /**
  * @file wm.h
- * @brief Binary Space Partitioning (BSP) dynamic tiling window manager for Booto.
+ * @brief Binary Space Partitioning (BSP) dynamic tiling window manager for Bootle.
  */
-#ifndef BOOTO_WM_H
-#define BOOTO_WM_H
+#ifndef BOOTLE_WM_H
+#define BOOTLE_WM_H
 
 #include "tui/terminal.h"
 
@@ -136,4 +136,4 @@ void wm_tree_destroy(wm_tree_t *tree);
 }
 #endif
 
-#endif /* BOOTO_WM_H */
+#endif /* BOOTLE_WM_H */

@@ -1,6 +1,6 @@
-# Contributing to Booto
+# Contributing to Bootle
 
-Thanks for helping improve **Booto**! Whether you are reporting a false positive from a real machine, testing the live ISO on new hardware, or submitting a C11/Python patch, contributions are welcome.
+Thanks for helping improve **Bootle**! Whether you are reporting a false positive from a real machine, testing the live ISO on new hardware, or submitting a C11/Python patch, contributions are welcome.
 
 > **Security vulnerabilities:** Do not open a public issue or PR for security bugs—especially anything that could write to a scan target or crash a parser on hostile input. Report privately via [SECURITY.md](SECURITY.md).
 
@@ -8,8 +8,8 @@ Thanks for helping improve **Booto**! Whether you are reporting a false positive
 
 ## Ways to Help
 
-- **False-positive reports:** Use the [False Positive Report](https://github.com/Dellrall/Booto/issues/new?template=false_positive.yml) template whenever a clean OS, OEM firmware/capsule, or legitimate driver triggers an unexpected finding.
-- **Hardware & ISO boot testing:** Report GPU/display, Secure Boot, UEFI/BIOS, or chipset compatibility results using the [Bug / Hardware Report](https://github.com/Dellrall/Booto/issues/new?template=bug_report.yml) template.
+- **False-positive reports:** Use the [False Positive Report](https://github.com/Dellrall/Bootle/issues/new?template=false_positive.yml) template whenever a clean OS, OEM firmware/capsule, or legitimate driver triggers an unexpected finding.
+- **Hardware & ISO boot testing:** Report GPU/display, Secure Boot, UEFI/BIOS, or chipset compatibility results using the [Bug / Hardware Report](https://github.com/Dellrall/Bootle/issues/new?template=bug_report.yml) template.
 - **Code & documentation:** Bug fixes, engine hardening, false-positive narrowing, GUI/TUI polish, and docs improvements.
 
 ---
@@ -36,11 +36,11 @@ sudo apt-get install -y build-essential libblkid-dev libudev-dev libssl-dev \
 
 ### Build & Test Targets
 ```bash
-make all                                   # Build bin/booto (-Werror -Wextra -Wconversion)
+make all                                   # Build bin/bootle (-Werror -Wextra -Wconversion)
 make test                                  # Unit tests, mutation fuzzers & man-page check
 make asan                                  # AddressSanitizer + UndefinedBehaviorSanitizer
 make zoo                                   # End-to-end synthetic detection & clean-OS tests
-make test-gui                              # Headless booto-gui unit tests
+make test-gui                              # Headless bootle-gui unit tests
 python3 -m unittest tests/test_web_demo.py # Web demo & docs builder tests
 ```
 
@@ -54,7 +54,7 @@ python3 -m unittest tests/test_web_demo.py # Web demo & docs builder tests
 ## Findings, False Positives & Rules
 
 - **Severity grading:** Keep `HIGH` and `CRITICAL` for behaviour characteristic of a bootkit or rootkit; use `MEDIUM` for conditions that legitimate setups also exhibit (e.g., DKMS modules, unsigned secondary EFI tools). Fix false positives by narrowing the rule or lowering severity while keeping the finding visible, and add tests covering both the benign and malicious cases.
-- **Man pages:** `make test` runs `scripts/check_man.sh`, which fails if any rule ID (`UEFI_*`, `LKM_*`, `MBR_*`, `WIN_*`, `ACCT_*`, etc.) or CLI option is missing from `man/booto-checks.7` or `man/booto.1`. Update the relevant man page in the same commit.
+- **Man pages:** `make test` runs `scripts/check_man.sh`, which fails if any rule ID (`UEFI_*`, `LKM_*`, `MBR_*`, `WIN_*`, `ACCT_*`, etc.) or CLI option is missing from `man/bootle-checks.7` or `man/bootle.1`. Update the relevant man page in the same commit.
 - **Detection rules (`rules/*.json`, `rules/bootkits.yar`):** Rule packs are Ed25519-signed (`*.sig`) with a maintainer key held off-repo. If your PR edits a rule file, leave the `.sig` update to the maintainer and mention it in the PR description.
 
 ---

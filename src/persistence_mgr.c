@@ -60,20 +60,20 @@ static bool uevent_value(const char *path, const char *key, char *out, size_t ou
 }
 
 /* Finds mount point want in mountinfo: its major:minor into devnum and its mount source into src (may be NULL).
- * Returns BOOTO_OK, BOOTO_ERR_NOT_FOUND, or BOOTO_ERR_IO when mountinfo is unreadable. */
-static booto_error_t mountinfo_find(const char *mountinfo_path, const char *want, char devnum[32], char src[256]) {
+ * Returns BOOTLE_OK, BOOTLE_ERR_NOT_FOUND, or BOOTLE_ERR_IO when mountinfo is unreadable. */
+static bootle_error_t mountinfo_find(const char *mountinfo_path, const char *want, char devnum[32], char src[256]) {
     FILE *f = fopen(mountinfo_path, "re");
-    if (!f) return BOOTO_ERR_IO;
+    if (!f) return BOOTLE_ERR_IO;
     char line[1024], mnt[512];
     unsigned maj, min;
-    booto_error_t ret = BOOTO_ERR_NOT_FOUND;
-    while (ret != BOOTO_OK && fgets(line, sizeof(line), f)) {
+    bootle_error_t ret = BOOTLE_ERR_NOT_FOUND;
+    while (ret != BOOTLE_OK && fgets(line, sizeof(line), f)) {
         /* mountinfo: id parent major:minor root mountpoint options [optional...] - fstype source superopts */
         if (sscanf(line, "%*u %*u %u:%u %*s %511s", &maj, &min, mnt) != 3 || strcmp(mnt, want) != 0) continue;
         snprintf(devnum, 32, "%u:%u", maj, min);
         const char *sep = strstr(line, " - ");
         if (src && (!sep || sscanf(sep, " - %*s %255s", src) != 1)) src[0] = '\0';
-        ret = BOOTO_OK;
+        ret = BOOTLE_OK;
     }
     fclose(f);
     return ret;
@@ -82,55 +82,55 @@ static booto_error_t mountinfo_find(const char *mountinfo_path, const char *want
 bool persistence_mounted(const char *mountinfo_path, const char *dev_path) {
     char devnum[32], src[256];
     if (!mountinfo_path || !dev_path || !dev_path[0] ||
-        mountinfo_find(mountinfo_path, DEFAULT_PERSISTENCE_MOUNT, devnum, src) != BOOTO_OK)
+        mountinfo_find(mountinfo_path, DEFAULT_PERSISTENCE_MOUNT, devnum, src) != BOOTLE_OK)
         return false;
     return strcmp(src, dev_path) == 0 || strcmp(src, "/dev/mapper/" PERSISTENCE_MAPPER_NAME) == 0;
 }
 
-booto_error_t persistence_find_boot_disk(const char *mountinfo_path, const char *sysfs_root, char *disk, size_t len) {
-    if (!mountinfo_path || !sysfs_root || !disk || len < PATH_MAX) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t persistence_find_boot_disk(const char *mountinfo_path, const char *sysfs_root, char *disk, size_t len) {
+    if (!mountinfo_path || !sysfs_root || !disk || len < PATH_MAX) return BOOTLE_ERR_INVALID_ARG;
 
     char devnum[32];
-    booto_error_t found = mountinfo_find(mountinfo_path, LIVE_MEDIUM_MOUNT, devnum, NULL);
-    if (found != BOOTO_OK) return found;
+    bootle_error_t found = mountinfo_find(mountinfo_path, LIVE_MEDIUM_MOUNT, devnum, NULL);
+    if (found != BOOTLE_OK) return found;
 
     char path[PATH_MAX];
     snprintf(path, sizeof(path), "%s/dev/block/%s", sysfs_root, devnum);
-    if (!realpath(path, disk)) return BOOTO_ERR_NOT_FOUND;
+    if (!realpath(path, disk)) return BOOTLE_ERR_NOT_FOUND;
     /* The medium is normally partition 1: its disk is the parent sysfs directory. */
     snprintf(path, sizeof(path), "%.4000s/partition", disk);
     if (access(path, F_OK) == 0) *strrchr(disk, '/') = '\0';
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-booto_error_t persistence_find_data_partition(const char *mountinfo_path, const char *sysfs_root,
+bootle_error_t persistence_find_data_partition(const char *mountinfo_path, const char *sysfs_root,
                                               char *out_dev, size_t out_len) {
-    if (!out_dev || out_len == 0) return BOOTO_ERR_INVALID_ARG;
+    if (!out_dev || out_len == 0) return BOOTLE_ERR_INVALID_ARG;
     char path[PATH_MAX], disk[PATH_MAX];
-    booto_error_t found = persistence_find_boot_disk(mountinfo_path, sysfs_root, disk, sizeof(disk));
-    if (found != BOOTO_OK) return found;
+    bootle_error_t found = persistence_find_boot_disk(mountinfo_path, sysfs_root, disk, sizeof(disk));
+    if (found != BOOTLE_OK) return found;
 
     DIR *d = opendir(disk);
-    if (!d) return BOOTO_ERR_NOT_FOUND;
-    booto_error_t ret = BOOTO_ERR_NOT_FOUND;
+    if (!d) return BOOTLE_ERR_NOT_FOUND;
+    bootle_error_t ret = BOOTLE_ERR_NOT_FOUND;
     struct dirent *e;
-    while (ret != BOOTO_OK && (e = readdir(d)) != NULL) {
+    while (ret != BOOTLE_OK && (e = readdir(d)) != NULL) {
         if (e->d_name[0] == '.') continue;
         char name[64] = "", devname[64];
         snprintf(path, sizeof(path), "%.3800s/%.255s/uevent", disk, e->d_name);
         char maj[16], min[16];
         if (!uevent_value(path, "PARTNAME", name, sizeof(name)) &&
             uevent_value(path, "MAJOR", maj, sizeof(maj)) && uevent_value(path, "MINOR", min, sizeof(min))) {
-            /* A partition added with partx (booto-storage create) has no PARTNAME until reboot; udev's blkid
+            /* A partition added with partx (bootle-storage create) has no PARTNAME until reboot; udev's blkid
              * probe records the GPT name. <sysfs_root>/../run is /run on a live system and the fixture root in tests. */
             char db[PATH_MAX];
             snprintf(db, sizeof(db), "%.3800s/../run/udev/data/b%.15s:%.15s", sysfs_root, maj, min);
             if (!uevent_value(db, "E:ID_PART_ENTRY_NAME", name, sizeof(name))) continue;
         }
-        if (strcmp(name, PERSISTENCE_PART_LABEL) != 0) continue;
+        if (strcmp(name, PERSISTENCE_PART_LABEL) != 0 && strcmp(name, "BOOTO_DATA") != 0) continue;
         if (!uevent_value(path, "DEVNAME", devname, sizeof(devname)) || !devname[0] || strchr(devname, '/')) continue;
         snprintf(out_dev, out_len, "/dev/%s", devname);
-        ret = BOOTO_OK;
+        ret = BOOTLE_OK;
     }
     closedir(d);
     return ret;
@@ -154,8 +154,8 @@ static void fill_usage(persistence_mgr_t *mgr) {
     }
 }
 
-booto_error_t persistence_init(persistence_mgr_t *mgr, const char *preferred_dev) {
-    if (!mgr) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t persistence_init(persistence_mgr_t *mgr, const char *preferred_dev) {
+    if (!mgr) return BOOTLE_ERR_INVALID_ARG;
     memset(mgr, 0, sizeof(*mgr));
 
     snprintf(mgr->mount_path, sizeof(mgr->mount_path), "%s", DEFAULT_PERSISTENCE_MOUNT);
@@ -166,46 +166,46 @@ booto_error_t persistence_init(persistence_mgr_t *mgr, const char *preferred_dev
     if (preferred_dev && strlen(preferred_dev) > 0) {
         if (strncmp(preferred_dev, "/dev/", 5) != 0) {
             LOG_ERROR("Rejecting persistence device path outside /dev/: %.127s", preferred_dev);
-            return BOOTO_ERR_INVALID_ARG;
+            return BOOTLE_ERR_INVALID_ARG;
         }
         snprintf(mgr->dev_path, sizeof(mgr->dev_path), "%.127s", preferred_dev);
     } else if (persistence_find_data_partition("/proc/self/mountinfo", "/sys", mgr->dev_path,
-                                               sizeof(mgr->dev_path)) != BOOTO_OK) {
+                                               sizeof(mgr->dev_path)) != BOOTLE_OK) {
         LOG_INFO("No %s partition on the boot medium; reports stay in RAM", PERSISTENCE_PART_LABEL);
-        return BOOTO_OK;
+        return BOOTLE_OK;
     }
 
     mgr->state = PERSISTENCE_STATE_LOCKED;
     mgr->encrypted = has_luks_header(mgr->dev_path);
     LOG_INFO("Report storage found on %s (%s)", mgr->dev_path, mgr->encrypted ? "encrypted" : "no passphrase");
-    /* Unlocked earlier by another process (booto --storage-unlock, a previous TUI run): report it as such. */
+    /* Unlocked earlier by another process (bootle --storage-unlock, a previous TUI run): report it as such. */
     if (persistence_mounted("/proc/self/mountinfo", mgr->dev_path)) {
         mgr->state = PERSISTENCE_STATE_UNLOCKED;
         fill_usage(mgr);
     }
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 static void close_mapper(void) {
     const char *const argv[] = {"cryptsetup", "close", PERSISTENCE_MAPPER_NAME, NULL};
-    if (disk_exec_argv(argv, NULL, 0, NULL) != BOOTO_OK) {
+    if (disk_exec_argv(argv, NULL, 0, NULL) != BOOTLE_OK) {
         LOG_ERROR("Failed to close LUKS mapper '%s'", PERSISTENCE_MAPPER_NAME);
     }
 }
 
-booto_error_t persistence_unlock(persistence_mgr_t *mgr, const char *passphrase) {
-    if (!mgr) return BOOTO_ERR_INVALID_ARG;
-    if (mgr->state == PERSISTENCE_STATE_ABSENT) return BOOTO_ERR_NOT_FOUND;
+bootle_error_t persistence_unlock(persistence_mgr_t *mgr, const char *passphrase) {
+    if (!mgr) return BOOTLE_ERR_INVALID_ARG;
+    if (mgr->state == PERSISTENCE_STATE_ABSENT) return BOOTLE_ERR_NOT_FOUND;
 
     LOG_INFO("Attempting to unlock persistence volume on %s...", mgr->dev_path);
 
     if (!disk_is_running_as_root()) {
         LOG_ERROR("Root privileges required to unlock persistence volume");
-        return BOOTO_ERR_PERMISSION_DENIED;
+        return BOOTLE_ERR_PERMISSION_DENIED;
     }
 
-    booto_error_t err = disk_ensure_private_dir(DEFAULT_PERSISTENCE_MOUNT);
-    if (err != BOOTO_OK) {
+    bootle_error_t err = disk_ensure_private_dir(DEFAULT_PERSISTENCE_MOUNT);
+    if (err != BOOTLE_OK) {
         LOG_ERROR("Unsafe or unusable persistence mount point %s", DEFAULT_PERSISTENCE_MOUNT);
         return err;
     }
@@ -217,13 +217,13 @@ booto_error_t persistence_unlock(persistence_mgr_t *mgr, const char *passphrase)
                                          mgr->dev_path, PERSISTENCE_MAPPER_NAME, NULL};
         int status = 0;
         err = disk_exec_argv(open_argv, pass, strlen(pass), &status);
-        if (err != BOOTO_OK) {
+        if (err != BOOTLE_OK) {
             if (status == 2) {
                 LOG_ERROR("Failed to open LUKS container '%s': invalid passphrase", mgr->dev_path);
-                return BOOTO_ERR_PERMISSION_DENIED;
+                return BOOTLE_ERR_PERMISSION_DENIED;
             }
             LOG_ERROR("Failed to open LUKS container '%s' (exit %d)", mgr->dev_path, status);
-            return BOOTO_ERR_IO;
+            return BOOTLE_ERR_IO;
         }
         source = "/dev/mapper/" PERSISTENCE_MAPPER_NAME;
     }
@@ -231,54 +231,54 @@ booto_error_t persistence_unlock(persistence_mgr_t *mgr, const char *passphrase)
     if (mount(source, DEFAULT_PERSISTENCE_MOUNT, "ext4", MS_NODEV | MS_NOSUID | MS_NOEXEC, NULL) != 0) {
         LOG_ERROR("Failed to mount persistence volume %s: %s", source, strerror(errno));
         if (mgr->encrypted) close_mapper();
-        return BOOTO_ERR_MOUNT_FAILED;
+        return BOOTLE_ERR_MOUNT_FAILED;
     }
 
-    if (disk_ensure_report_dir(mgr->cases_dir) != BOOTO_OK ||
-        disk_ensure_report_dir(mgr->rules_dir) != BOOTO_OK ||
-        disk_ensure_report_dir(mgr->logs_dir) != BOOTO_OK) {
+    if (disk_ensure_report_dir(mgr->cases_dir) != BOOTLE_OK ||
+        disk_ensure_report_dir(mgr->rules_dir) != BOOTLE_OK ||
+        disk_ensure_report_dir(mgr->logs_dir) != BOOTLE_OK) {
         LOG_WARN("Persistence subdirectories missing or unsafe under %s", DEFAULT_PERSISTENCE_MOUNT);
     }
 
     fill_usage(mgr);
     mgr->state = PERSISTENCE_STATE_UNLOCKED;
     LOG_INFO("Persistence volume mounted at %s", DEFAULT_PERSISTENCE_MOUNT);
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-booto_error_t persistence_lock(persistence_mgr_t *mgr) {
-    if (!mgr) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t persistence_lock(persistence_mgr_t *mgr) {
+    if (!mgr) return BOOTLE_ERR_INVALID_ARG;
     if (mgr->state != PERSISTENCE_STATE_UNLOCKED) {
         /* A mapper left open without its mount (an unlock killed midway) still exposes the decrypted volume. */
         if (access("/dev/mapper/" PERSISTENCE_MAPPER_NAME, F_OK) == 0) close_mapper();
-        return BOOTO_OK;
+        return BOOTLE_OK;
     }
 
     LOG_INFO("Locking persistence volume...");
 
     if (!disk_is_running_as_root()) {
         LOG_ERROR("Root privileges required to lock persistence volume");
-        return BOOTO_ERR_PERMISSION_DENIED;
+        return BOOTLE_ERR_PERMISSION_DENIED;
     }
 
     sync();
 
     if (umount2(DEFAULT_PERSISTENCE_MOUNT, 0) != 0 && errno != EINVAL) {
         LOG_ERROR("Failed to unmount %s: %s", DEFAULT_PERSISTENCE_MOUNT, strerror(errno));
-        return BOOTO_ERR_IO;
+        return BOOTLE_ERR_IO;
     }
 
     if (mgr->encrypted) {
         const char *const argv[] = {"cryptsetup", "close", PERSISTENCE_MAPPER_NAME, NULL};
-        if (disk_exec_argv(argv, NULL, 0, NULL) != BOOTO_OK) {
+        if (disk_exec_argv(argv, NULL, 0, NULL) != BOOTLE_OK) {
             LOG_ERROR("Failed to close LUKS mapper '%s'", PERSISTENCE_MAPPER_NAME);
-            return BOOTO_ERR_IO;
+            return BOOTLE_ERR_IO;
         }
     }
 
     mgr->state = PERSISTENCE_STATE_LOCKED;
     LOG_INFO("Persistence volume cleanly detached and locked (Amnesic Mode restored)");
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 void persistence_write_status_json(FILE *fp, const persistence_mgr_t *mgr, bool can_create) {

@@ -181,7 +181,7 @@ static bool cat_has(const cat_index_t *ix, const char *hex) {
     return bsearch(key, ix->h, ix->n, 32, cmp_hash) != NULL;
 }
 
-static void add(winboot_scan_result_t *res, const char *path, const pe_efi_info_t *pe, booto_severity_t sev,
+static void add(winboot_scan_result_t *res, const char *path, const pe_efi_info_t *pe, bootle_severity_t sev,
                 const char *reason) {
     LOG_WARN("Windows boot: %s %s", path, reason);
     // Count past a full table so the verdict knows a finding, maybe a worse one, was dropped.
@@ -193,7 +193,7 @@ static void add(winboot_scan_result_t *res, const char *path, const pe_efi_info_
     f->severity = sev;
 }
 
-static void add_rule(winboot_scan_result_t *res, const char *path, booto_severity_t sev, const char *rule,
+static void add_rule(winboot_scan_result_t *res, const char *path, bootle_severity_t sev, const char *rule,
                      const char *reason) {
     int before = res->threats_detected;
     add(res, path, NULL, sev, reason);
@@ -237,10 +237,10 @@ const char *winboot_suspect_command(const char *cmd) {
 static void check_file(winboot_scan_result_t *res, const cat_index_t *cat, const char *path, bool core) {
     pe_efi_info_t pe;
     memset(&pe, 0, sizeof(pe));
-    booto_error_t e = uefi_parse_pe_file(path, &pe);
+    bootle_error_t e = uefi_parse_pe_file(path, &pe);
     res->files_checked++;
-    if (e == BOOTO_ERR_CORRUPT_DATA) { add(res, path, NULL, SEVERITY_HIGH, "is not a valid PE image"); return; }
-    if (e != BOOTO_OK) { res->not_checked++; res->core_unverified += core; return; }
+    if (e == BOOTLE_ERR_CORRUPT_DATA) { add(res, path, NULL, SEVERITY_HIGH, "is not a valid PE image"); return; }
+    if (e != BOOTLE_OK) { res->not_checked++; res->core_unverified += core; return; }
     switch (pe.authenticode_state) {
         case AUTHENTICODE_HASH_MISMATCH:
             add(res, path, &pe, SEVERITY_CRITICAL, "was changed after it was signed"); break;
@@ -298,7 +298,7 @@ static void check_boot_start(winboot_scan_result_t *res, const cat_index_t *cat,
     uint8_t *buf = read_file(path, HIVE_CAP, &len);
     reg_hive_t h;
     uint32_t cur = 0, svcs = 0, top;
-    if (buf && reg_hive_open(buf, len, &h) == BOOTO_OK && (top = reg_hive_root(&h)) != 0 &&
+    if (buf && reg_hive_open(buf, len, &h) == BOOTLE_OK && (top = reg_hive_root(&h)) != 0 &&
         reg_hive_dword(&h, reg_hive_subkey(&h, top, "Select"), "Current", &cur) && cur > 0 && cur < 1000) {
         snprintf(cs, sizeof(cs), "ControlSet%03u", cur);
         svcs = reg_hive_subkey(&h, reg_hive_subkey(&h, top, cs), "Services");
@@ -341,7 +341,7 @@ static void check_boot_start(winboot_scan_result_t *res, const cat_index_t *cat,
 /* BCD elements (bcdedit names) that switch off a boot protection when set on any object. */
 static const struct {
     const char *type;
-    booto_severity_t sev;
+    bootle_severity_t sev;
     const char *reason;
 } BCD_FLAGS[] = {
     { "16000049", SEVERITY_HIGH, "BCD: testsigning is on: drivers need no trusted signature" },
@@ -352,20 +352,20 @@ static const struct {
 #define BCD_APP_PATH "12000002"
 #define BCD_OS_LOADER 0x10200003u
 
-booto_error_t winboot_check_bcd(const char *esp, winboot_scan_result_t *res) {
-    if (!esp || !res) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t winboot_check_bcd(const char *esp, winboot_scan_result_t *res) {
+    if (!esp || !res) return BOOTLE_ERR_INVALID_ARG;
     char path[512];
-    if (!ci_path(esp, "EFI/Microsoft/Boot/BCD", path, sizeof(path))) return BOOTO_ERR_NOT_FOUND;
+    if (!ci_path(esp, "EFI/Microsoft/Boot/BCD", path, sizeof(path))) return BOOTLE_ERR_NOT_FOUND;
     size_t len = 0;
     uint8_t *buf = read_file(path, HIVE_CAP, &len);
-    if (!buf) return BOOTO_ERR_IO;
+    if (!buf) return BOOTLE_ERR_IO;
     reg_hive_t h;
     uint32_t objs = 0;
-    if (reg_hive_open(buf, len, &h) == BOOTO_OK) objs = reg_hive_subkey(&h, reg_hive_root(&h), "Objects");
+    if (reg_hive_open(buf, len, &h) == BOOTLE_OK) objs = reg_hive_subkey(&h, reg_hive_root(&h), "Objects");
     if (!objs) {
         free(buf);
         add(res, path, NULL, SEVERITY_HIGH, "BCD store is not a valid registry hive");
-        return BOOTO_OK;
+        return BOOTLE_OK;
     }
     char guid[64], app[512], why[96];
     uint32_t obj, type, blen;
@@ -399,7 +399,7 @@ booto_error_t winboot_check_bcd(const char *esp, winboot_scan_result_t *res) {
     }
     free(buf);
     LOG_INFO("Windows boot: BCD store %s read", path);
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 /* Registry key by a backslash path below key, or 0. */
@@ -479,7 +479,7 @@ static void check_software(winboot_scan_result_t *res, const char *win) {
     uint8_t *buf = read_file(hive, HIVE_CAP, &len);
     reg_hive_t h;
     uint32_t top = 0;
-    if (buf && reg_hive_open(buf, len, &h) == BOOTO_OK) top = reg_hive_root(&h);
+    if (buf && reg_hive_open(buf, len, &h) == BOOTLE_OK) top = reg_hive_root(&h);
     if (!top) {
         res->not_checked++;
         free(buf);
@@ -658,7 +658,7 @@ static void check_users(winboot_scan_result_t *res, const char *root) {
             uint8_t *buf = read_file(path, HIVE_CAP, &len);
             reg_hive_t h;
             uint32_t top = 0;
-            if (buf && reg_hive_open(buf, len, &h) == BOOTO_OK && (top = reg_hive_root(&h)) != 0)
+            if (buf && reg_hive_open(buf, len, &h) == BOOTLE_OK && (top = reg_hive_root(&h)) != 0)
                 check_run_keys(res, path, &h, reg_hive_subkey(&h, top, "Software"));
             free(buf);
         }
@@ -741,15 +741,15 @@ static void check_evtx(winboot_scan_result_t *res, const char *s32) {
     }
 }
 
-booto_error_t winboot_scan_rootfs(const char *root, winboot_scan_result_t *res) {
-    if (!root || !res) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t winboot_scan_rootfs(const char *root, winboot_scan_result_t *res) {
+    if (!root || !res) return BOOTLE_ERR_INVALID_ARG;
     memset(res, 0, sizeof(*res));
     char s32[512], path[512];
-    if (!system32(root, s32, sizeof(s32))) return BOOTO_ERR_NOT_FOUND;
+    if (!system32(root, s32, sizeof(s32))) return BOOTLE_ERR_NOT_FOUND;
     const rules_dbx_set_t *dbx;
-    booto_error_t rules_err = rules_get_dbx(&dbx);
-    if (rules_err == BOOTO_OK) rules_err = yara_rules_status();
-    if (rules_err != BOOTO_OK) return rules_err;
+    bootle_error_t rules_err = rules_get_dbx(&dbx);
+    if (rules_err == BOOTLE_OK) rules_err = yara_rules_status();
+    if (rules_err != BOOTLE_OK) return rules_err;
 
     cat_index_t cat = { NULL, 0 };
     load_catalogs(s32, &cat);
@@ -761,7 +761,7 @@ booto_error_t winboot_scan_rootfs(const char *root, winboot_scan_result_t *res) 
         DIR *d = opendir(drv);
         if (!d) {
             free(cat.h);
-            return BOOTO_ERR_IO;
+            return BOOTLE_ERR_IO;
         }
         struct dirent *de;
         while ((de = readdir(d)) != NULL) {
@@ -787,23 +787,23 @@ booto_error_t winboot_scan_rootfs(const char *root, winboot_scan_result_t *res) 
     check_evtx(res, s32);
     LOG_INFO("Windows boot: %d files, %d finding(s), %d catalog-signed, %d driver(s) unsigned", res->files_checked,
              res->threats_detected, res->catalog_signed, res->drivers_unsigned);
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 #define MEASURED_LOG_CAP (4u << 20)
 #define MEASURED_MAX_APPS 64
 
-booto_error_t winboot_measured_has(const char *root, const char *authenticode_hex, bool *found, char *log_name,
+bootle_error_t winboot_measured_has(const char *root, const char *authenticode_hex, bool *found, char *log_name,
                                    size_t n) {
-    if (!root || !authenticode_hex || !found) return BOOTO_ERR_INVALID_ARG;
+    if (!root || !authenticode_hex || !found) return BOOTLE_ERR_INVALID_ARG;
     *found = false;
     char win[512], logs[512], mb[512];
     if (!ci_child(root, "Windows", win, sizeof(win)) || !ci_child(win, "Logs", logs, sizeof(logs)) ||
         !ci_child(logs, "MeasuredBoot", mb, sizeof(mb)))
-        return BOOTO_ERR_NOT_FOUND;
+        return BOOTLE_ERR_NOT_FOUND;
     // Names are <boot count>-<resume count>.log, zero-padded, so the largest name is the newest boot.
     DIR *d = opendir(mb);
-    if (!d) return BOOTO_ERR_NOT_FOUND;
+    if (!d) return BOOTLE_ERR_NOT_FOUND;
     char newest[256] = "";
     struct dirent *de;
     while ((de = readdir(d)) != NULL) {
@@ -813,28 +813,28 @@ booto_error_t winboot_measured_has(const char *root, const char *authenticode_he
             snprintf(newest, sizeof(newest), "%s", de->d_name);
     }
     closedir(d);
-    if (!newest[0]) return BOOTO_ERR_NOT_FOUND;
+    if (!newest[0]) return BOOTLE_ERR_NOT_FOUND;
     if (log_name) snprintf(log_name, n, "%s", newest);
 
     char path[800];
     snprintf(path, sizeof(path), "%s/%s", mb, newest);
     FILE *fp = open_regular(path);
-    if (!fp) return BOOTO_ERR_IO;
+    if (!fp) return BOOTLE_ERR_IO;
     uint8_t *buf = malloc(MEASURED_LOG_CAP);
     if (!buf) {
         fclose(fp);
-        return BOOTO_ERR_OUT_OF_MEMORY;
+        return BOOTLE_ERR_OUT_OF_MEMORY;
     }
     size_t len = fread(buf, 1, MEASURED_LOG_CAP, fp);
     fclose(fp);
     uint8_t apps[MEASURED_MAX_APPS][32];
     int napps = firmware_tpm_log_apps(buf, len, apps, MEASURED_MAX_APPS);
     free(buf);
-    if (napps < 0) return BOOTO_ERR_CORRUPT_DATA;
+    if (napps < 0) return BOOTLE_ERR_CORRUPT_DATA;
     for (int i = 0; i < napps && !*found; i++) {
         char hex[65];
         for (int j = 0; j < 32; j++) snprintf(hex + 2 * j, 3, "%02x", apps[i][j]);
         *found = strcasecmp(hex, authenticode_hex) == 0;
     }
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }

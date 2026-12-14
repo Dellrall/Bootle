@@ -125,42 +125,42 @@ static void body_walk(FILE *fp, const char *root, size_t rlen, dev_t dev, int de
     closedir(d);
 }
 
-static booto_error_t tree_write(const char *root, const char *path, bool hashes) {
-    if (!root || !path) return BOOTO_ERR_INVALID_ARG;
+static bootle_error_t tree_write(const char *root, const char *path, bool hashes) {
+    if (!root || !path) return BOOTLE_ERR_INVALID_ARG;
     struct stat st;
-    if (lstat(root, &st) != 0 || !S_ISDIR(st.st_mode)) return BOOTO_ERR_IO;
+    if (lstat(root, &st) != 0 || !S_ISDIR(st.st_mode)) return BOOTLE_ERR_IO;
     FILE *fp = fopen_output(path, false);
-    if (!fp) return BOOTO_ERR_IO;
+    if (!fp) return BOOTLE_ERR_IO;
     /* Trailing slashes dropped ("/" becomes ""), so every name is root + "/" + rel and prints as "/rel". */
     char base[4096];
     size_t rlen = strlen(root);
     while (rlen > 0 && root[rlen - 1] == '/') rlen--;
     if (rlen >= sizeof(base)) {
         fclose(fp);
-        return BOOTO_ERR_INVALID_ARG;
+        return BOOTLE_ERR_INVALID_ARG;
     }
     memcpy(base, root, rlen);
     base[rlen] = '\0';
     body_walk(fp, base, rlen, st.st_dev, 0, hashes);
     bool ok = !ferror(fp);
-    return (fclose(fp) == 0 && ok) ? BOOTO_OK : BOOTO_ERR_IO;
+    return (fclose(fp) == 0 && ok) ? BOOTLE_OK : BOOTLE_ERR_IO;
 }
 
-booto_error_t bodyfile_write(const char *root, const char *path) {
+bootle_error_t bodyfile_write(const char *root, const char *path) {
     return tree_write(root, path, false);
 }
 
-booto_error_t hashlist_write(const char *root, const char *path) {
+bootle_error_t hashlist_write(const char *root, const char *path) {
     return tree_write(root, path, true);
 }
 
-booto_error_t baseline_write(const baseline_t *b, const char *path) {
-    if (!b || !path) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t baseline_write(const baseline_t *b, const char *path) {
+    if (!b || !path) return BOOTLE_ERR_INVALID_ARG;
     FILE *fp = fopen_output(path, false);
-    if (!fp) return BOOTO_ERR_IO;
+    if (!fp) return BOOTLE_ERR_IO;
     for (int i = 0; i < b->count; i++) fprintf(fp, "%s  %s\n", b->e[i].sha256, b->e[i].label);
     bool ok = !ferror(fp);
-    return (fclose(fp) == 0 && ok) ? BOOTO_OK : BOOTO_ERR_IO;
+    return (fclose(fp) == 0 && ok) ? BOOTLE_OK : BOOTLE_ERR_IO;
 }
 
 static bool valid_hash(const char *s, size_t n) {
@@ -171,8 +171,8 @@ static bool valid_hash(const char *s, size_t n) {
     return true;
 }
 
-booto_error_t baseline_parse(const char *text, size_t len, baseline_t *out) {
-    if (!text || !out) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t baseline_parse(const char *text, size_t len, baseline_t *out) {
+    if (!text || !out) return BOOTLE_ERR_INVALID_ARG;
     memset(out, 0, sizeof(*out));
     size_t off = 0;
     while (off < len) {
@@ -182,10 +182,10 @@ booto_error_t baseline_parse(const char *text, size_t len, baseline_t *out) {
         off += n + (nl ? 1 : 0);
         if (n == 0) continue;
         const char *sep = memchr(line, ' ', n);
-        if (!sep || (size_t)(sep - line) + 2 >= n || sep[1] != ' ') return BOOTO_ERR_CORRUPT_DATA;
+        if (!sep || (size_t)(sep - line) + 2 >= n || sep[1] != ' ') return BOOTLE_ERR_CORRUPT_DATA;
         size_t hlen = (size_t)(sep - line), llen = n - hlen - 2;
         if (!valid_hash(line, hlen) || llen >= BASELINE_LABEL_MAX || memchr(sep + 2, '\0', llen))
-            return BOOTO_ERR_CORRUPT_DATA;
+            return BOOTLE_ERR_CORRUPT_DATA;
         if (out->count >= BASELINE_MAX) {
             out->truncated = true;
             break;
@@ -198,23 +198,23 @@ booto_error_t baseline_parse(const char *text, size_t len, baseline_t *out) {
     }
     // The writer stops at BASELINE_MAX, so a full file may have lost entries: never treat it as complete.
     if (out->count == BASELINE_MAX) out->truncated = true;
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-booto_error_t baseline_load(const char *path, baseline_t *out) {
-    if (!path || !out) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t baseline_load(const char *path, baseline_t *out) {
+    if (!path || !out) return BOOTLE_ERR_INVALID_ARG;
     FILE *fp = fopen(path, "r");
-    if (!fp) return BOOTO_ERR_NOT_FOUND;
+    if (!fp) return BOOTLE_ERR_NOT_FOUND;
     size_t cap = (size_t)BASELINE_MAX * (BASELINE_LABEL_MAX + 68);
     char *buf = malloc(cap);
     if (!buf) {
         fclose(fp);
-        return BOOTO_ERR_OUT_OF_MEMORY;
+        return BOOTLE_ERR_OUT_OF_MEMORY;
     }
     size_t len = fread(buf, 1, cap, fp);
     bool err = ferror(fp);
     fclose(fp);
-    booto_error_t e = err ? BOOTO_ERR_IO : baseline_parse(buf, len, out);
+    bootle_error_t e = err ? BOOTLE_ERR_IO : baseline_parse(buf, len, out);
     free(buf);
     return e;
 }

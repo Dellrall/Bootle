@@ -53,9 +53,9 @@ static int cmp_section(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
-booto_error_t uefi_parse_pe_buffer(const uint8_t *buf, size_t len, pe_efi_info_t *info) {
-    if (!buf || !info) return BOOTO_ERR_INVALID_ARG;
-    if (len < 0x200) return BOOTO_ERR_CORRUPT_DATA; // Minimum PE size
+bootle_error_t uefi_parse_pe_buffer(const uint8_t *buf, size_t len, pe_efi_info_t *info) {
+    if (!buf || !info) return BOOTLE_ERR_INVALID_ARG;
+    if (len < 0x200) return BOOTLE_ERR_CORRUPT_DATA; // Minimum PE size
 
     memset(info, 0, sizeof(*info));
     sha256_buffer_hex(buf, len, info->sha256);
@@ -63,18 +63,18 @@ booto_error_t uefi_parse_pe_buffer(const uint8_t *buf, size_t len, pe_efi_info_t
     info->is_linux_kernel = in_bounds(len, 0x202, 4) && memcmp(buf + 0x202, "HdrS", 4) == 0;
 
     // 1. Validate DOS Header ("MZ")
-    if (buf[0] != 'M' || buf[1] != 'Z') return BOOTO_ERR_CORRUPT_DATA;
+    if (buf[0] != 'M' || buf[1] != 'Z') return BOOTLE_ERR_CORRUPT_DATA;
 
     uint32_t pe_offset = rd32(buf + 0x3C);
     if (!in_bounds(len, pe_offset, 24)) {
         LOG_ERROR("PE header offset out of bounds: 0x%x", pe_offset);
-        return BOOTO_ERR_CORRUPT_DATA;
+        return BOOTLE_ERR_CORRUPT_DATA;
     }
 
     // 2. Validate PE Signature ("PE\0\0")
     if (buf[pe_offset] != 'P' || buf[pe_offset + 1] != 'E' ||
         buf[pe_offset + 2] != 0 || buf[pe_offset + 3] != 0) {
-        return BOOTO_ERR_CORRUPT_DATA;
+        return BOOTLE_ERR_CORRUPT_DATA;
     }
 
     // 3. COFF File Header
@@ -83,16 +83,16 @@ booto_error_t uefi_parse_pe_buffer(const uint8_t *buf, size_t len, pe_efi_info_t
     uint16_t num_sections = (uint16_t)(buf[coff + 2] | (buf[coff + 3] << 8));
     uint16_t opt_hdr_size = (uint16_t)(buf[coff + 16] | (buf[coff + 17] << 8));
     size_t opt = coff + 20;
-    if (!in_bounds(len, opt, opt_hdr_size)) return BOOTO_ERR_CORRUPT_DATA;
+    if (!in_bounds(len, opt, opt_hdr_size)) return BOOTLE_ERR_CORRUPT_DATA;
 
     // 4. Optional Header
-    if (opt_hdr_size < 2) return BOOTO_ERR_CORRUPT_DATA;
+    if (opt_hdr_size < 2) return BOOTLE_ERR_CORRUPT_DATA;
     uint16_t opt_magic = (uint16_t)(buf[opt] | (buf[opt + 1] << 8));
-    if (opt_magic != 0x10b && opt_magic != 0x20b) return BOOTO_ERR_CORRUPT_DATA;
+    if (opt_magic != 0x10b && opt_magic != 0x20b) return BOOTLE_ERR_CORRUPT_DATA;
     info->is_pe32_plus = (opt_magic == 0x20b);
     size_t num_rva_off = info->is_pe32_plus ? 108 : 92;
     size_t dirs_off = info->is_pe32_plus ? 112 : 96;
-    if (opt_hdr_size < dirs_off) return BOOTO_ERR_CORRUPT_DATA;
+    if (opt_hdr_size < dirs_off) return BOOTLE_ERR_CORRUPT_DATA;
 
     info->entry_point = rd32(buf + opt + 16);
     info->subsystem = (uint16_t)(buf[opt + 68] | (buf[opt + 69] << 8));
@@ -112,7 +112,7 @@ booto_error_t uefi_parse_pe_buffer(const uint8_t *buf, size_t len, pe_efi_info_t
 
     // 5. Authenticode image hash (Microsoft PE/Authenticode spec)
     if (size_of_headers > len || size_of_headers < (has_cert_dir ? cert_dir_off + 8 : checksum_off + 4)) {
-        return BOOTO_ERR_CORRUPT_DATA;
+        return BOOTLE_ERR_CORRUPT_DATA;
     }
     sha256_ctx_t ctx;
     sha256_init(&ctx);
@@ -125,12 +125,12 @@ booto_error_t uefi_parse_pe_buffer(const uint8_t *buf, size_t len, pe_efi_info_t
     }
 
     size_t sect_tbl = opt + opt_hdr_size;
-    if (!in_bounds(len, sect_tbl, (uint64_t)num_sections * 40)) return BOOTO_ERR_CORRUPT_DATA;
+    if (!in_bounds(len, sect_tbl, (uint64_t)num_sections * 40)) return BOOTLE_ERR_CORRUPT_DATA;
     raw_section_t *secs = NULL;
     size_t n = 0;
     if (num_sections > 0) {
         secs = calloc(num_sections, sizeof(*secs));
-        if (!secs) return BOOTO_ERR_OUT_OF_MEMORY;
+        if (!secs) return BOOTLE_ERR_OUT_OF_MEMORY;
     }
     for (size_t i = 0; i < num_sections; i++) {
         const uint8_t *e = buf + sect_tbl + i * 40;
@@ -138,7 +138,7 @@ booto_error_t uefi_parse_pe_buffer(const uint8_t *buf, size_t len, pe_efi_info_t
         if (size == 0) continue;
         if (!in_bounds(len, ptr, size)) {
             free(secs);
-            return BOOTO_ERR_CORRUPT_DATA;
+            return BOOTLE_ERR_CORRUPT_DATA;
         }
         if ((rd32(e + 36) & PE_SCN_MEM_EXECUTE) && size > info->exec_size) {
             info->exec_ptr = ptr;
@@ -185,18 +185,18 @@ booto_error_t uefi_parse_pe_buffer(const uint8_t *buf, size_t len, pe_efi_info_t
 
     // 6. Compare with Secure Boot DBX revocations
     const rules_dbx_set_t *dbx = NULL;
-    booto_error_t err = rules_get_dbx(&dbx);
-    if (err != BOOTO_OK) return err;
+    bootle_error_t err = rules_get_dbx(&dbx);
+    if (err != BOOTLE_OK) return err;
     for (int i = 0; i < dbx->count; i++) {
         if (strcasecmp(info->authenticode_sha256, dbx->entries[i].sha256) == 0) {
             info->is_revoked_dbx = true;
             snprintf(info->matched_threat, sizeof(info->matched_threat), "%s", dbx->entries[i].threat);
-            info->matched_severity = (booto_severity_t)rules_severity_level(dbx->entries[i].severity);
+            info->matched_severity = (bootle_severity_t)rules_severity_level(dbx->entries[i].severity);
             break;
         }
     }
 
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 // shim's cumulative SbatLevel 2025051000 (grub,5 for the 2025 GRUB CVEs): firmware with this SbatLevel refuses older
@@ -229,10 +229,10 @@ static void sbat_check(const uint8_t *sbat, uint32_t size, char *out, size_t out
     }
 }
 
-// Read a whole EFI binary (at most 64 MB) into a malloc'd buffer. Larger files fail with BOOTO_ERR_IO.
-static booto_error_t read_efi(const char *path, uint8_t **out, long *out_len) {
+// Read a whole EFI binary (at most 64 MB) into a malloc'd buffer. Larger files fail with BOOTLE_ERR_IO.
+static bootle_error_t read_efi(const char *path, uint8_t **out, long *out_len) {
     FILE *fp = fopen_regular(path);
-    if (!fp) return BOOTO_ERR_IO;
+    if (!fp) return BOOTLE_ERR_IO;
 
     fseek(fp, 0, SEEK_END);
     long fsize = ftell(fp);
@@ -241,13 +241,13 @@ static booto_error_t read_efi(const char *path, uint8_t **out, long *out_len) {
     if (fsize <= 0 || fsize > 64 * 1024 * 1024) { // Max 64 MB for EFI binaries
         fclose(fp);
         // Too large is unread, not corrupt: a 100 MB GPU driver (nvlddmkm.sys) is not "not a valid PE"
-        return fsize <= 0 ? BOOTO_ERR_CORRUPT_DATA : BOOTO_ERR_IO;
+        return fsize <= 0 ? BOOTLE_ERR_CORRUPT_DATA : BOOTLE_ERR_IO;
     }
 
     uint8_t *buf = (uint8_t *)malloc((size_t)fsize);
     if (!buf) {
         fclose(fp);
-        return BOOTO_ERR_OUT_OF_MEMORY;
+        return BOOTLE_ERR_OUT_OF_MEMORY;
     }
 
     size_t r = fread(buf, 1, (size_t)fsize, fp);
@@ -255,31 +255,31 @@ static booto_error_t read_efi(const char *path, uint8_t **out, long *out_len) {
 
     if (r != (size_t)fsize) {
         free(buf);
-        return BOOTO_ERR_IO;
+        return BOOTLE_ERR_IO;
     }
     *out = buf;
     *out_len = fsize;
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
-booto_error_t uefi_parse_pe_file(const char *path, pe_efi_info_t *info) {
-    if (!path || !info) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t uefi_parse_pe_file(const char *path, pe_efi_info_t *info) {
+    if (!path || !info) return BOOTLE_ERR_INVALID_ARG;
     uint8_t *buf = NULL;
     long fsize = 0;
-    booto_error_t rd = read_efi(path, &buf, &fsize);
-    if (rd != BOOTO_OK) return rd;
+    bootle_error_t rd = read_efi(path, &buf, &fsize);
+    if (rd != BOOTLE_OK) return rd;
 
-    booto_error_t ret = uefi_parse_pe_buffer(buf, (size_t)fsize, info);
-    if (ret == BOOTO_OK && info->exec_size) { // range already bounds-checked by the parser
+    bootle_error_t ret = uefi_parse_pe_buffer(buf, (size_t)fsize, info);
+    if (ret == BOOTLE_OK && info->exec_size) { // range already bounds-checked by the parser
         size_t hist[256] = { 0 };
         for (uint32_t i = 0; i < info->exec_size; i++) hist[buf[info->exec_ptr + i]]++;
         info->exec_entropy = entropy_bits(hist, info->exec_size);
     }
-    if (ret == BOOTO_OK && info->sbat_size) sbat_check(buf + info->sbat_ptr, info->sbat_size, info->sbat_revoked,
+    if (ret == BOOTLE_OK && info->sbat_size) sbat_check(buf + info->sbat_ptr, info->sbat_size, info->sbat_revoked,
                                                        sizeof(info->sbat_revoked));
-    if (ret == BOOTO_OK) authenticode_verify(buf, (size_t)fsize, info);
+    if (ret == BOOTLE_OK) authenticode_verify(buf, (size_t)fsize, info);
     // Callers ignore YARA hits on Microsoft-signed binaries; still check rule load status so missing rules stay INCOMPLETE.
-    if (ret == BOOTO_OK) {
+    if (ret == BOOTLE_OK) {
         if (info->authenticode_microsoft) ret = yara_rules_status();
         else ret = yara_scan_buffer(buf, (size_t)fsize, info->yara, YARA_MAX_MATCHES, &info->yara_count);
     }
@@ -297,7 +297,7 @@ static void add_uefi_threat(uefi_scan_result_t *result,
                             const char *file_path,
                             const char *sha256,
                             const char *rule_id,
-                            booto_severity_t severity,
+                            bootle_severity_t severity,
                             const char *description) {
     // Count past a full table so the verdict knows a finding, maybe a worse one, was dropped.
     if (!result || result->bootkits_detected++ >= MAX_UEFI_THREATS) return;
@@ -311,7 +311,7 @@ static void add_uefi_threat(uefi_scan_result_t *result,
     snprintf(f->description, sizeof(f->description), "%s", description ? description : "");
 
     LOG_CRITICAL("[BOOTKIT ALERT] %s in %s (Rule: %s, Severity: %s)",
-                 f->threat_name, f->file_path, f->rule_id, booto_severity_str(f->severity));
+                 f->threat_name, f->file_path, f->rule_id, bootle_severity_str(f->severity));
 }
 
 // A later-stage loader next to a shim (grubx64.efi, mmx64.efi, a kernel) must be signed by the distro CA built into
@@ -334,8 +334,8 @@ static void check_shim_vendor(const char *efi_path, const pe_efi_info_t *pe, uef
             strcasecmp(de->d_name, "bootx64.efi") != 0) continue;
         char path[800];
         snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
-        if (read_efi(path, &shim, &shim_len) != BOOTO_OK) continue;
-        if (uefi_parse_pe_buffer(shim, (size_t)shim_len, &sh) != BOOTO_OK || !sh.vendor_cert_size) {
+        if (read_efi(path, &shim, &shim_len) != BOOTLE_OK) continue;
+        if (uefi_parse_pe_buffer(shim, (size_t)shim_len, &sh) != BOOTLE_OK || !sh.vendor_cert_size) {
             free(shim);
             shim = NULL;
         }
@@ -346,7 +346,7 @@ static void check_shim_vendor(const char *efi_path, const pe_efi_info_t *pe, uef
     long img_len = 0;
     pe_efi_info_t now; // parsed from this read: the file may have changed since pe was filled
     bool valid = false;
-    if (read_efi(efi_path, &img, &img_len) == BOOTO_OK && uefi_parse_pe_buffer(img, (size_t)img_len, &now) == BOOTO_OK) {
+    if (read_efi(efi_path, &img, &img_len) == BOOTLE_OK && uefi_parse_pe_buffer(img, (size_t)img_len, &now) == BOOTLE_OK) {
         authenticode_verify(img, (size_t)img_len, &now);
         valid = now.authenticode_state == AUTHENTICODE_VALID;
     }
@@ -390,12 +390,12 @@ static bool oem_loader(const char *path, const char *base) {
     return false;
 }
 
-booto_error_t uefi_inspect_efi_file(const char *efi_path, uefi_scan_result_t *result) {
-    if (!efi_path || !result) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t uefi_inspect_efi_file(const char *efi_path, uefi_scan_result_t *result) {
+    if (!efi_path || !result) return BOOTLE_ERR_INVALID_ARG;
 
     pe_efi_info_t pe;
-    booto_error_t err = uefi_parse_pe_file(efi_path, &pe);
-    if (err != BOOTO_OK) {
+    bootle_error_t err = uefi_parse_pe_file(efi_path, &pe);
+    if (err != BOOTLE_OK) {
         LOG_WARN("Could not parse PE/COFF file '%s' (err: %d)", efi_path, err);
         result->files_unreadable++;
         return err;
@@ -451,14 +451,14 @@ booto_error_t uefi_inspect_efi_file(const char *efi_path, uefi_scan_result_t *re
                                          : "Signed PE that is not a .efi file fails its image hash: firmware update capsules "
                                            "(Dell .rcv) do; a patched loader renamed to hide does too");
     } else if (pe.authenticode_state == AUTHENTICODE_UNSUPPORTED && pe.subsystem >= 10 && pe.subsystem <= 13) {
-        // Only a SHA-1 (or SHA-384) signature: booto cannot check it covers this image, so it vouches for nothing.
+        // Only a SHA-1 (or SHA-384) signature: bootle cannot check it covers this image, so it vouches for nothing.
         add_uefi_threat(result,
                         "Unverifiable Authenticode Signature",
                         efi_path,
                         pe.sha256,
                         "UEFI_AUTHENTICODE_UNSUPPORTED",
                         first_stage && pe.machine_type != 0x14c ? SEVERITY_HIGH : SEVERITY_MEDIUM,
-                        "Signed only with a digest booto does not re-hash (SHA-1 or SHA-384): the signature is not "
+                        "Signed only with a digest bootle does not re-hash (SHA-1 or SHA-384): the signature is not "
                         "known to cover this image");
     } else if (pe.authenticode_state == AUTHENTICODE_INVALID) {
         add_uefi_threat(result,
@@ -466,7 +466,7 @@ booto_error_t uefi_inspect_efi_file(const char *efi_path, uefi_scan_result_t *re
                         efi_path,
                         pe.sha256,
                         "UEFI_AUTHENTICODE_INVALID",
-                        // OEM firmware capsules (Dell .rcv, .cap) wrap a signed layout booto does not parse
+                        // OEM firmware capsules (Dell .rcv, .cap) wrap a signed layout bootle does not parse
                         has_ext(base, ".rcv") || has_ext(base, ".cap") ? SEVERITY_MEDIUM : SEVERITY_HIGH,
                         "Certificate table is malformed or its PKCS#7 signature does not verify");
     }
@@ -515,7 +515,7 @@ booto_error_t uefi_inspect_efi_file(const char *efi_path, uefi_scan_result_t *re
                         pe.yara[i].description);
     }
 
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
 
 // Where a file sits on the ESP, not what it contains: layouts used by known bootkits. rel is relative to the ESP root.
@@ -584,18 +584,18 @@ static void scan_esp_dir_recursive(const char *base_path, size_t root_len, uefi_
     closedir(dir);
 }
 
-booto_error_t uefi_inspect_esp_directory(const char *esp_dir, uefi_scan_result_t *result) {
-    if (!esp_dir || !result) return BOOTO_ERR_INVALID_ARG;
+bootle_error_t uefi_inspect_esp_directory(const char *esp_dir, uefi_scan_result_t *result) {
+    if (!esp_dir || !result) return BOOTLE_ERR_INVALID_ARG;
     // Per-file errors are counted during the walk; unusable rules fail the whole engine.
     const rules_dbx_set_t *dbx;
-    booto_error_t rules_err = rules_get_dbx(&dbx);
-    if (rules_err == BOOTO_OK) rules_err = yara_rules_status();
-    if (rules_err != BOOTO_OK) return rules_err;
+    bootle_error_t rules_err = rules_get_dbx(&dbx);
+    if (rules_err == BOOTLE_OK) rules_err = yara_rules_status();
+    if (rules_err != BOOTLE_OK) return rules_err;
 
     // Without trailing slashes, so a file's path relative to the ESP never starts with '/' (UEFI_ESP_SYSTEM32).
     char root[PATH_MAX];
     size_t len = strlen(esp_dir);
-    if (len >= sizeof(root)) return BOOTO_ERR_INVALID_ARG;
+    if (len >= sizeof(root)) return BOOTLE_ERR_INVALID_ARG;
     while (len > 1 && esp_dir[len - 1] == '/') len--;
     memcpy(root, esp_dir, len);
     root[len] = '\0';
@@ -604,5 +604,5 @@ booto_error_t uefi_inspect_esp_directory(const char *esp_dir, uefi_scan_result_t
 
     LOG_INFO("ESP scan complete: %d EFI files inspected, %d unreadable, %d bootkits/anomalies flagged",
              result->efi_files_scanned, result->files_unreadable, result->bootkits_detected);
-    return BOOTO_OK;
+    return BOOTLE_OK;
 }
