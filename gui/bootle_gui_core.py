@@ -9,6 +9,7 @@ import base64
 import binascii
 import collections
 import csv
+import datetime
 import hashlib
 import io
 import itertools
@@ -1105,6 +1106,42 @@ def sha256_file(path):
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+# ---------- screenshots ----------
+
+SCREENSHOT_MODES = ("fullscreen", "window", "region")
+SCREENSHOT_RAM_DIR = "/tmp/bootle_screenshots"
+
+
+def default_screenshot_dir(persistence="/persistence"):
+    """<persistence>/screenshots when USB storage is a writable folder, else a RAM folder."""
+    if persistence and os.path.isdir(persistence) and os.access(persistence, os.W_OK):
+        return os.path.join(persistence, "screenshots")
+    return SCREENSHOT_RAM_DIR
+
+
+def screenshot_filename(now=None):
+    return (now or datetime.datetime.now()).strftime("bootle_screenshot_%Y%m%d_%H%M%S.png")
+
+
+def build_screenshot_args(out_path, mode="fullscreen", delay=0, target_dev=None, scan_dir=None, which=shutil.which):
+    """xfce4-screenshooter (or scrot) argv writing one PNG, never onto the drive or folder being examined."""
+    if mode not in SCREENSHOT_MODES:
+        raise ValueError("screenshot mode must be one of %s" % ", ".join(SCREENSHOT_MODES))
+    if isinstance(delay, bool) or not isinstance(delay, int) or not 0 <= delay <= 60:
+        raise ValueError("screenshot delay must be 0-60 seconds")
+    p = validate_output_path(out_path, target_dev, scan_dir)
+    if not p.lower().endswith(".png"):
+        raise ValueError("screenshot must be saved as a .png file")
+    wait = ["-d", str(delay)] if delay > 0 else []
+    tool = which("xfce4-screenshooter")
+    if tool:
+        return [tool, {"fullscreen": "-f", "window": "-w", "region": "-r"}[mode]] + wait + ["-s", p]
+    tool = which("scrot")
+    if tool:
+        return [tool] + {"fullscreen": [], "window": ["-u"], "region": ["-s"]}[mode] + wait + [p]
+    raise ValueError("no screenshot tool installed (xfce4-screenshooter or scrot)")
 
 
 def verify_seal(path, file_hash=None):

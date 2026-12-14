@@ -1438,5 +1438,54 @@ class SyntaxTests(unittest.TestCase):
             self.assertIn(colour, css)
 
 
+class ScreenshotTests(unittest.TestCase):
+    XFCE = staticmethod(lambda name: "/usr/bin/xfce4-screenshooter" if name == "xfce4-screenshooter" else None)
+    SCROT = staticmethod(lambda name: "/usr/bin/scrot" if name == "scrot" else None)
+
+    def test_default_dir(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(core.default_screenshot_dir(d), os.path.join(d, "screenshots"))
+            self.assertEqual(core.default_screenshot_dir(os.path.join(d, "missing")), "/tmp/bootle_screenshots")
+
+    def test_filename(self):
+        import datetime
+        self.assertEqual(core.screenshot_filename(datetime.datetime(2026, 12, 15, 9, 8, 7)),
+                         "bootle_screenshot_20261215_090807.png")
+        self.assertRegex(core.screenshot_filename(), r"^bootle_screenshot_\d{8}_\d{6}\.png$")
+
+    def test_xfce_args(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(os.path.realpath(d), "a.png")
+            for mode, flag in (("fullscreen", "-f"), ("window", "-w"), ("region", "-r")):
+                self.assertEqual(core.build_screenshot_args(out, mode, 0, which=self.XFCE),
+                                 ["/usr/bin/xfce4-screenshooter", flag, "-s", out])
+            self.assertEqual(core.build_screenshot_args(out, "region", 5, which=self.XFCE),
+                             ["/usr/bin/xfce4-screenshooter", "-r", "-d", "5", "-s", out])
+
+    def test_scrot_fallback(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(os.path.realpath(d), "a.png")
+            self.assertEqual(core.build_screenshot_args(out, which=self.SCROT), ["/usr/bin/scrot", out])
+            self.assertEqual(core.build_screenshot_args(out, "window", 5, which=self.SCROT),
+                             ["/usr/bin/scrot", "-u", "-d", "5", out])
+            self.assertEqual(core.build_screenshot_args(out, "region", 0, which=self.SCROT),
+                             ["/usr/bin/scrot", "-s", out])
+            with self.assertRaisesRegex(ValueError, "no screenshot tool"):
+                core.build_screenshot_args(out, which=lambda _n: None)
+
+    def test_rejects_bad_input(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "a.png")
+            for kw in ({"mode": "all"}, {"delay": -1}, {"delay": 61}, {"delay": "5"}, {"delay": True}):
+                with self.assertRaises(ValueError):
+                    core.build_screenshot_args(out, which=self.XFCE, **kw)
+            with self.assertRaisesRegex(ValueError, ".png"):
+                core.build_screenshot_args(os.path.join(d, "a.jpg"), which=self.XFCE)
+            with self.assertRaisesRegex(ValueError, "/dev"):
+                core.build_screenshot_args("/dev/sda", which=self.XFCE)
+            with self.assertRaisesRegex(ValueError, "folder being scanned"):
+                core.build_screenshot_args(out, scan_dir=d, which=self.XFCE)
+
+
 if __name__ == "__main__":
     unittest.main()

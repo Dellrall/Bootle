@@ -95,7 +95,7 @@ HELP_PAGES = (
                "<tt>smartctl -i -H -A</tt> (or <tt>nvme smart-log</tt>): read-only, no self-tests, no settings.\n\n"
                "<b>Live Log</b>: bootle's output while a scan or tool runs."),
     ("Shortcuts", "<tt>F5</tt>        Scan\n<tt>F6</tt>        Export report\n<tt>F4</tt>        USB storage\n"
-                  "<tt>Ctrl+F</tt>    Search findings\n"
+                  "<tt>Ctrl+F</tt>    Search findings\n<tt>Ctrl+Shift+S</tt> / <tt>Print</tt>  Take screenshot\n"
                   "<tt>Ctrl+E</tt>    Toggle Expert view\n<tt>F1</tt>        Help\n<tt>Ctrl+Q</tt>    Quit"),
     ("Why offline?", "A rootkit runs with the same power as the system it hides in, so a program running "
                      "inside an infected system can be lied to: files, processes, network traffic and GPU use "
@@ -560,6 +560,9 @@ class BootleWindow(Gtk.ApplicationWindow):
         insp = icon_button("system-search-symbolic", "Inspect local file or disk image (Hex / Map / Disasm)")
         insp.connect("clicked", lambda *_: self.on_inspect_local())
         hb.pack_end(insp)
+        shot = icon_button("camera-photo-symbolic", "Take Screenshot (Ctrl+Shift+S / Print)")
+        shot.connect("clicked", lambda *_: self.on_screenshot())
+        hb.pack_end(shot)
         tui = Gtk.Button(label="Switch to TUI")
         tui.set_tooltip_text("Open the keyboard-driven text interface in a terminal")
         tui.connect("clicked", lambda *_: self.on_tui())
@@ -1427,6 +1430,10 @@ class BootleWindow(Gtk.ApplicationWindow):
         b.set_tooltip_text("What changed between two case reports (case_*.json)")
         b.connect("clicked", lambda *_: self.on_compare_reports())
         btns.append(b)
+        b = Gtk.Button(label="Take Screenshot...")
+        b.set_tooltip_text("Save a PNG of the screen, a window or a region (Ctrl+Shift+S / Print)")
+        b.connect("clicked", lambda *_: self.on_screenshot())
+        btns.append(b)
         for i, b in enumerate(btns):
             tools.attach(b, i % 2, i // 2, 1, 1)
         box.pack_start(tools, False, False, 0)
@@ -1501,6 +1508,113 @@ class BootleWindow(Gtk.ApplicationWindow):
         path = dlg.get_filename() if dlg.run() == Gtk.ResponseType.OK else None
         dlg.destroy()
         return path
+
+    # ---------- screenshot ----------
+    def on_screenshot(self):
+        """Capture the screen, a window or a region to a PNG in USB storage (RAM when locked), hashed."""
+        self.refresh_storage()
+        usb_dir = core.default_screenshot_dir(self.storage["mount_point"] or "/persistence") \
+            if self.storage_unlocked() else core.SCREENSHOT_RAM_DIR
+        state = {"dir": usb_dir}
+        dlg = Gtk.Dialog(title="Take Screenshot", transient_for=self, modal=True)
+        self.fit_dialog(dlg, 460, 280)
+        area = dlg.get_content_area()
+        area.set_spacing(8)
+        area.set_border_width(16)
+        grid = Gtk.Grid(column_spacing=12, row_spacing=8)
+        mode = Gtk.ComboBoxText(hexpand=True)
+        for key, title in (("fullscreen", "Full Screen"), ("window", "Active Window"), ("region", "Select Region")):
+            mode.append(key, title)
+        mode.set_active_id("fullscreen")
+        mode.get_accessible().set_name("Capture mode")
+        grid.attach(label("Capture", css="muted"), 0, 0, 1, 1)
+        grid.attach(mode, 1, 0, 2, 1)
+        wait = Gtk.CheckButton(label="Wait 5 seconds before capture")
+        grid.attach(wait, 1, 1, 2, 1)
+        where = label("", css="mono", wrap=True, selectable=True)
+        where.set_hexpand(True)
+        note = label("", css="muted", wrap=True)
+        choose = Gtk.Button(label="Choose Folder...")
+        grid.attach(label("Save to", css="muted"), 0, 2, 1, 1)
+        grid.attach(where, 1, 2, 1, 1)
+        grid.attach(choose, 2, 2, 1, 1)
+        grid.attach(note, 1, 3, 2, 1)
+        area.add(grid)
+
+        def show_dir():
+            d = state["dir"]
+            usb = d == usb_dir and d != core.SCREENSHOT_RAM_DIR
+            where.set_text("USB Storage (%s)" % d if usb else d)
+            note.set_text("RAM only \u2014 unlock USB Storage to keep across reboots"
+                          if d == core.SCREENSHOT_RAM_DIR else "")
+
+        def pick(*_):
+            d = self.pick_path("Screenshot folder", folder=True)
+            if d:
+                state["dir"] = d
+                show_dir()
+        choose.connect("clicked", pick)
+        show_dir()
+        dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dlg.add_button("Capture", Gtk.ResponseType.OK).get_style_context().add_class("primary")
+        dlg.set_default_response(Gtk.ResponseType.OK)
+        dlg.show_all()
+        resp = dlg.run()
+        mode_id, delay = mode.get_active_id(), 5 if wait.get_active() else 0
+        dlg.destroy()  # before capture, so the dialog is not in the picture
+        if resp != Gtk.ResponseType.OK:
+            return
+        d = self.selected_drive()
+        target = None if self.scan_dir else (d["dev"] if d else None)
+        dest = state["dir"]
+        try:
+            core.validate_output_path(dest, target, self.scan_dir)  # never mkdir on the evidence
+            os.makedirs(dest, exist_ok=True)
+            args = core.build_screenshot_args(os.path.join(dest, core.screenshot_filename()), mode_id, delay,
+                                              target_dev=target, scan_dir=self.scan_dir)
+        except (ValueError, OSError) as e:
+            self.message("Screenshot not taken", str(e))
+            return
+        out = args[-1]
+
+        def capture():
+            return subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=delay + 600)
+
+        def start():
+            in_thread(capture, lambda res: self.on_screenshot_done(res, out))
+            return False
+        GLib.timeout_add(150 if delay == 0 else 1, start)  # let GTK unmap the dialog first
+
+    def on_screenshot_done(self, res, out):
+        if isinstance(res, Exception) or not os.path.isfile(out):
+            err = str(res) if isinstance(res, Exception) else \
+                (res.stderr.decode("utf-8", errors="replace").strip() or "capture cancelled, no file written")
+            self.append_log("[bootle-gui] screenshot not saved: %s\n" % err)
+            self.message("Screenshot not saved", err[:500])
+            return
+        try:
+            digest = core.sha256_file(out)
+        except OSError as e:
+            self.message("Screenshot unreadable", str(e))
+            return
+        self.append_log("[bootle-gui] screenshot %s sha256 %s\n" % (out, digest))
+        dlg = Gtk.Dialog(title="Screenshot saved", transient_for=self, modal=True)
+        area = dlg.get_content_area()
+        area.set_spacing(8)
+        area.set_border_width(16)
+        area.add(label("Screenshot saved", css="heading"))
+        grid = Gtk.Grid(column_spacing=12, row_spacing=4)
+        for r, (k, v) in enumerate((("File", out), ("SHA-256", digest))):
+            grid.attach(label(k, css="muted"), 0, r, 1, 1)
+            grid.attach(label(v, css="mono", wrap=True, selectable=True), 1, r, 1, 1)
+        area.add(grid)
+        dlg.add_button("Open Folder", 1)
+        dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
+        dlg.show_all()
+        resp = dlg.run()
+        dlg.destroy()
+        if resp == 1:
+            self.open_folder(os.path.dirname(out))
 
     def save_text_artifact(self, title, default_name, text):
         """Save a text/Markdown summary into USB storage (or a user-chosen folder), never to a suspect disk."""
@@ -2018,6 +2132,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         ctrl = Gdk.ModifierType.CONTROL_MASK
         binds = (("F5", 0, self.on_scan), ("F6", 0, self.on_export), ("F1", 0, self.on_help),
                  ("F4", 0, self.on_storage),
+                 ("s", ctrl | Gdk.ModifierType.SHIFT_MASK, self.on_screenshot), ("Print", 0, self.on_screenshot),
                  ("f", ctrl, self.search.grab_focus),
                  ("e", ctrl, lambda: self.expert_btn.set_active(not self.expert_btn.get_active())),
                  ("q", ctrl, self.close))
