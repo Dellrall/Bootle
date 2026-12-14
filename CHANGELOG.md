@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.4] - 2026-12-15
+
 ### Added
 - **Omarchy-style `bootle-screensaver`**: lightweight pure-C11 terminal screensaver with 4 animations of the BOOTLE logo; `F9` now turns the 5-minute idle screensaver on or off in both the `bootle` TUI and `bootle-gui` (status/log message, never starts during a scan; `BOOTLE_SCREENSAVER_IDLE` sets the delay, `0` starts it off).
 - **Bootle-themed XFCE Start Menu**: the top-left panel button is an `applicationsmenu` showing the `BOOTLE` logo, with a Bootle GUI taskbar launcher icon and a dark GTK CSS menu theme.
