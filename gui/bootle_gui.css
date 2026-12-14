@@ -1,7 +1,12 @@
 /* bootle-gui: dark forensic slate. GTK 3 CSS. */
 
-window, dialog, .background {
-    background-color: #0f1419;
+window, .background {
+    background-color: #e86f2c; /* Yotsugi orange backdrop */
+    color: #e6edf3;
+}
+/* Modal dialogs stay dark so their labels keep contrast. */
+dialog, dialog .background, messagedialog, messagedialog .background {
+    background-color: #161d26;
     color: #e6edf3;
 }
 
@@ -128,7 +133,7 @@ notebook tab { color: #8b949e; padding: 6px 14px; }
 notebook tab:checked { color: #e6edf3; box-shadow: inset 0 -2px #58a6ff; }
 notebook stack { background-color: #161d26; }
 
-paned separator { background-color: #253040; min-width: 1px; min-height: 1px; }
+paned separator { background-color: #a94c1b; min-width: 1px; min-height: 1px; }
 expander title { color: #8b949e; }
 tooltip { background-color: #253040; color: #e6edf3; }
 
