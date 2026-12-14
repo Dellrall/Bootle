@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Live desktop terminal**: `xfce4-terminal` windows keep their titlebar and borders (`MiscBordersDefault=TRUE`), so they can be moved, minimized and closed; the live system sets `LANG=C.UTF-8` (`/etc/environment`, `/etc/default/locale`, X session) and the terminal encoding to UTF-8, so the TUI's box-drawing glyphs no longer render as `???`.
+
 ## [1.15.2] - 2026-12-15
 
 ### Added

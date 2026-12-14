@@ -45,6 +45,7 @@ class DesktopAssets(unittest.TestCase):
         cfg = cp["Configuration"]
         self.assertEqual((cfg["ColorBackground"], cfg["ColorForeground"]), ("#0d1117", "#e6edf3"))
         self.assertEqual(cfg["FontName"], "DejaVu Sans Mono 11")
+        self.assertEqual((cfg["MiscBordersDefault"], cfg["Encoding"]), ("TRUE", "UTF-8"))
         self.assertEqual((cfg["MiscMenubarDefault"], cfg["MiscToolbarDefault"]), ("FALSE", "FALSE"))
         palette = cfg["ColorPalette"].split(";")
         self.assertEqual(len(palette), 16)
@@ -53,6 +54,15 @@ class DesktopAssets(unittest.TestCase):
         with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:
             text = f.read()
         self.assertIn('"${REPO_ROOT}/assets/xfce/terminalrc" "${ROOTFS_DIR}/root/.config/xfce4/terminal/terminalrc"', text)
+
+    def test_utf8_locale_everywhere(self):
+        for path in ("scripts/build_iso.sh", "assets/xfce/xinitrc", "assets/xfce/bootle-desktop"):
+            with open(os.path.join(ROOT, path)) as f:
+                self.assertIn("LANG=C.UTF-8" if path.endswith(".sh") else 'LANG="${LANG:-C.UTF-8}"', f.read(), path)
+        with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:
+            text = f.read()
+        for target in ("etc/environment", "etc/default/locale"):
+            self.assertRegex(text, r"LANG=C\.UTF-8\\nLC_CTYPE=C\.UTF-8\\n' >+ \"\$\{ROOTFS_DIR\}/" + target)
 
     def run_desktop(self, startx_status, tty_size=None):
         with tempfile.TemporaryDirectory() as d:

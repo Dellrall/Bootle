@@ -1,9 +1,10 @@
 [Configuration]
+Encoding=UTF-8
 FontName=DejaVu Sans Mono 11
 MiscAlwaysShowTabs=FALSE
 MiscMenubarDefault=FALSE
 MiscToolbarDefault=FALSE
-MiscBordersDefault=FALSE
+MiscBordersDefault=TRUE
 MiscConfirmClose=FALSE
 MiscCursorBlinks=FALSE
 MiscDefaultGeometry=120x36
