@@ -27,7 +27,7 @@ How to put Bootle on a USB stick, boot a suspect machine from it, scan the machi
 
 | Item | Requirement |
 | :--- | :--- |
-| OS | Debian 12 or newer, or Ubuntu 22.04 or newer (another Linux with the tools below also works). |
+| OS | Windows 10/11 (using Rufus or balenaEtcher), or Debian 12 / Ubuntu 22.04 or newer (any Linux with the tools below). |
 | Access | Root (`sudo`). |
 | Network | Only for building the ISO yourself (it downloads Debian packages). Not needed if you download the release ISO. |
 
@@ -58,7 +58,7 @@ sudo apt-get install -y qemu-system-x86 ovmf
 
 Option A, download the release (recommended):
 
-1. Download `bootle-<version>-amd64.iso` and `bootle-<version>-amd64.iso.sha256` from <https://github.com/Dellrall/Bootle/releases> (e.g. `bootle-v1.9.4-beta-amd64.iso`; beta releases are marked pre-release, so `latest` may not show them).
+1. Download `bootle-<version>-amd64.iso` and `bootle-<version>-amd64.iso.sha256` from <https://github.com/Dellrall/Bootle/releases> (e.g. `bootle-v1.15.1-amd64.iso`).
 2. Check the download: `sha256sum -c bootle-<version>-amd64.iso.sha256`. It must print `OK`.
 3. Optional, proves GitHub's CI built it from this repository (releases from v1.7.0 on): `gh attestation verify bootle-<version>-amd64.iso --repo Dellrall/Bootle`. It must print `Verification succeeded`.
 
@@ -73,9 +73,41 @@ Optional check in a VM: `./scripts/run_qemu_vm.sh`.
 
 ### Step 2: Write the USB stick
 
+#### Quick Start on Windows (Rufus or balenaEtcher)
+
+You do **not** need a Linux machine to create a Bootle Live USB. Download `bootle-<version>-amd64.iso` and its `.sha256` file from [Releases](https://github.com/Dellrall/Bootle/releases), optionally verify the checksum in PowerShell:
+
+```powershell
+Get-FileHash .\bootle-<version>-amd64.iso -Algorithm SHA256
+```
+
+Then write the ISO to a **4 GB or larger** USB stick (**all data on the stick will be erased**):
+
+**Option A — Rufus (must use DD Image mode):**
+1. Download [Rufus](https://rufus.ie/) and open it with your USB stick plugged in.
+2. Under **Device**, pick your USB stick. Click **SELECT** and choose `bootle-<version>-amd64.iso`.
+
+   ![Rufus: select USB device and Bootle ISO](screenshots/setup-rufus-select.png)
+
+3. Click **START**. When Rufus asks how to write the image, choose **Write in DD Image mode** (do **not** use ISO Image mode—ISO mode fills the stick with one FAT partition and leaves no free space for report storage).
+
+   ![Rufus: choose Write in DD Image mode](screenshots/setup-rufus-dd-mode.png)
+
+4. Wait until the status bar shows **READY**, then safely eject the USB stick.
+
+**Option B — balenaEtcher (always writes raw DD mode automatically):**
+1. Download [balenaEtcher](https://etcher.balena.io/), click **Flash from file**, and choose `bootle-<version>-amd64.iso`.
+2. Click **Select target**, pick your USB stick, and click **Flash!**.
+
+   ![balenaEtcher: flash Bootle ISO to USB](screenshots/setup-etcher-flash.png)
+
+After booting from the stick, press **`F4`** (or click the **USB Storage / RAM Only** pill in `bootle-gui`) to create the optional `BOOTLE_DATA` report partition directly inside Bootle ([Step 4](#create-unlock-change-or-remove-report-storage)).
+
+#### On Linux (`scripts/setup_usb.sh`)
+
 Alternative on Windows or Linux without these scripts: [bootle-writer](https://github.com/Dellrall/bootle-writer) downloads, verifies and writes the ISO with the same layout.
 
-Alternative with any raw writer (`dd`, caligula, balenaEtcher, Rufus in **DD mode**): write the ISO, boot it, and press `F4` to add the report partition in the free space ([Step 4](#create-unlock-change-or-remove-report-storage)). Needs an ISO from 1.9.4-beta on. Rufus's default ISO mode does not work: it fills the stick with one FAT partition and leaves no free space.
+Alternative with any raw writer (`dd`, caligula, balenaEtcher, Rufus in **DD mode**): write the ISO, boot it, and press `F4` to add the report partition in the free space ([Step 4](#create-unlock-change-or-remove-report-storage)). Rufus's default ISO mode does not work: it fills the stick with one FAT partition and leaves no free space.
 
 1. Plug in the stick and find its device name. The `TRAN` column must say `usb`:
    ```bash

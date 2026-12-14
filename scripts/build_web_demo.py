@@ -106,6 +106,13 @@ def compile_wasm(out_dir):
 
 def render_inline_md(text):
     esc = html.escape(text)
+    def _img(m):
+        alt, target = m.group(1), m.group(2)
+        fn = os.path.basename(target)
+        if target.startswith("screenshots/") and os.path.isfile(os.path.join(REPO_ROOT, "docs", "screenshots", fn)):
+            return f'<img src="assets/{fn}" alt="{alt}" style="max-width:100%;border-radius:6px;border:1px solid #253040;margin:8px 0">'
+        return f'<em>[{alt}]</em>'
+    esc = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", _img, esc)
     esc = re.sub(r"`([^`]+)`", r"<code>\1</code>", esc)
     esc = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", esc)
     esc = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r'<a href="\2" target="_blank" rel="noopener">\1</a>', esc)
@@ -418,10 +425,11 @@ def copy_static(out_dir):
     assets_out = os.path.join(out_dir, "assets")
     os.makedirs(assets_out, exist_ok=True)
     shutil.copy2(os.path.join(REPO_ROOT, "assets", "plymouth", "logo.png"), os.path.join(assets_out, "logo.png"))
-    for img in ("bootle-gui.png", "bootle-tui.png"):
-        src = os.path.join(REPO_ROOT, "docs", "screenshots", img)
-        if os.path.isfile(src):
-            shutil.copy2(src, os.path.join(assets_out, img))
+    shots_dir = os.path.join(REPO_ROOT, "docs", "screenshots")
+    if os.path.isdir(shots_dir):
+        for img in sorted(os.listdir(shots_dir)):
+            if img.endswith((".png", ".jpg", ".jpeg", ".webp")):
+                shutil.copy2(os.path.join(shots_dir, img), os.path.join(assets_out, img))
     open(os.path.join(out_dir, ".nojekyll"), "w").close()
 
 
