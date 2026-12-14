@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.15.5] - 2026-12-15
+
 ### Added
 - **Mouse-movement wake for `bootle-screensaver`**: moving the mouse now wakes the screensaver in both GUI/terminal emulators (`\033[?1003h` motion reporting with a 300 ms startup grace period) and on the bare Linux console (`tty1` via `evdev_ptr`).
 
