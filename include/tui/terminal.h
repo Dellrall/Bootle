@@ -209,6 +209,13 @@ void term_draw_box(int x, int y, int w, int h, const char *title, uint32_t borde
  */
 void term_present(void);
 
+/**
+ * @brief Save the screen as last presented (back buffer before the first present) as UTF-8 text:
+ *        one line per row, trailing spaces trimmed. Creates path with O_EXCL | O_NOFOLLOW.
+ * @return 0 on success, -1 on failure (no buffer, path exists or is a symlink, write error).
+ */
+int term_save_text_snapshot(const char *path);
+
 #ifdef __cplusplus
 }
 #endif

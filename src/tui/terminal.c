@@ -593,6 +593,35 @@ void term_present(void) {
     }
 }
 
+int term_save_text_snapshot(const char *path) {
+    const uint32_t *cells = g_front_chars ? g_front_chars : g_back_chars;
+    if (!path || !cells || g_cols <= 0) return -1;
+    int fd = open(path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) return -1;
+    FILE *f = fdopen(fd, "w");
+    if (!f) {
+        close(fd);
+        return -1;
+    }
+    bool ascii = g_ascii_only;
+    g_ascii_only = false; /* the file is UTF-8 whatever the console draws */
+    char enc[4];
+    int ok = 1;
+    for (int y = 0; y < g_rows && ok; y++) {
+        const uint32_t *row = cells + (size_t)y * (size_t)g_cols;
+        int len = g_cols;
+        while (len > 0 && (row[len - 1] == 0 || row[len - 1] == ' ')) len--;
+        for (int x = 0; x < len && ok; x++) {
+            size_t n = encode_cell(row[x], enc);
+            ok = fwrite(enc, 1, n, f) == n;
+        }
+        if (ok) ok = fputc('\n', f) != EOF;
+    }
+    g_ascii_only = ascii;
+    if (fclose(f) != 0) ok = 0;
+    return ok ? 0 : -1;
+}
+
 /* Decodes a complete CSI sequence s[0..len) (ESC '[' params final, len >= 3); leaves KEY_NONE if unknown. */
 /* Mouse button code (+32 motion, +64 wheel, bit 0 of a wheel = down) -> event; motion is a drag only with the left button held. */
 static void mouse_event(int btn, bool release, int x, int y, input_event_t *event) {

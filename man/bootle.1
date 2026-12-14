@@ -598,6 +598,20 @@ Export the case report (JSON, Markdown and HTML, with SHA-256 seals) to report s
 Toggle quarantine for the next scan (see
 .BR \-q ).
 .TP
+.B F8
+Take a screenshot: Enter captures now, 5 captures in 5 seconds (move to any
+pane or page meanwhile), Esc cancels.
+Under X11 it saves a PNG with
+.B xfce4\-screenshooter
+or
+.BR scrot ;
+on the text console, or when neither works, a UTF\-8 text copy of the screen.
+Files go to
+.I screenshots/
+on the unlocked report storage, else to
+.I /tmp/bootle_screenshots
+(RAM only, lost at power-off).
+.TP
 .B F3
 Unlock the selected LUKS or BitLocker drive read-only with its passphrase.
 For BitLocker, give its password or its 48-digit recovery key (the Windows login

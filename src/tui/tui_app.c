@@ -23,7 +23,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -475,6 +477,7 @@ static void render_help_modal(int rows, int cols) {
         {"F4", "Bootle storage: where reports are kept"}, {"1 2 3 4", "Panes, Findings, Firmware, Evidence pages"},
         {"f  /", "Findings: show only MEDIUM or HIGH; search by word"}, {"E", "Expert view: engines, log, pane layout"},
         {"Mouse", "Click to select, double-click to open, wheel to scroll"}, {"F10", "Power off, reboot, shell, desktop or quit"},
+        {"F8", "Screenshot now or in 5 s (USB storage when unlocked)"},
         {"Root shell", "bootle --acquire / --undelete / --hashlist (page 4)"},
     };
     enum { N = (int)(sizeof(keys) / sizeof(keys[0])) };
@@ -695,6 +698,112 @@ static void finish_forensic_scan(tui_app_state_t *app) {
     }
 }
 
+static long mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+
+/* USB storage when unlocked, else RAM. */
+static void screenshot_dir(const tui_app_state_t *app, char *out, size_t n) {
+    if (persistence_is_unlocked(&app->persist)) snprintf(out, n, "%s/screenshots", app->persist.mount_path);
+    else snprintf(out, n, "/tmp/bootle_screenshots");
+}
+
+/* Runs argv[0] from PATH with stdio on /dev/null; true when it exits 0 and path then exists. */
+static bool run_capture_tool(char *const argv[], const char *path) {
+    pid_t pid = fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        int fd = open("/dev/null", O_RDWR);
+        if (fd >= 0) {
+            dup2(fd, STDIN_FILENO);
+            dup2(fd, STDOUT_FILENO);
+            dup2(fd, STDERR_FILENO);
+            if (fd > STDERR_FILENO) close(fd);
+        }
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    int st = 0;
+    while (waitpid(pid, &st, 0) < 0) {
+        if (errno != EINTR) return false;
+    }
+    struct stat sb;
+    return WIFEXITED(st) && WEXITSTATUS(st) == 0 && lstat(path, &sb) == 0 && S_ISREG(sb.st_mode);
+}
+
+static void take_tui_screenshot(tui_app_state_t *app) {
+    bool on_usb = persistence_is_unlocked(&app->persist);
+    char dir[300];
+    screenshot_dir(app, dir, sizeof(dir));
+    bootle_error_t err = disk_ensure_report_dir(dir);
+    if (err != BOOTLE_OK) {
+        snprintf(app->status_msg, sizeof(app->status_msg), "Screenshot failed: cannot create %.150s (error %d)", dir, (int)err);
+        tui_app_append_log(app, LOG_LEVEL_ERROR, NULL, app->status_msg);
+        return;
+    }
+    char stamp[32] = "unknown";
+    time_t now = time(NULL);
+    struct tm tm;
+    if (localtime_r(&now, &tm)) strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", &tm);
+    char base[360], path[370];
+    snprintf(base, sizeof(base), "%s/bootle_screenshot_%s", dir, stamp);
+
+    bool saved = false;
+    struct stat sb;
+    if (getenv("DISPLAY")) {
+        snprintf(path, sizeof(path), "%s.png", base);
+        if (lstat(path, &sb) != 0) { /* the tools overwrite or follow: never hand them an existing name */
+            char *xfce[] = {"xfce4-screenshooter", "-f", "-s", path, NULL};
+            char *scrot[] = {"scrot", path, NULL};
+            saved = run_capture_tool(xfce, path) || run_capture_tool(scrot, path);
+        }
+    }
+    if (!saved) {
+        snprintf(path, sizeof(path), "%s.txt", base);
+        saved = term_save_text_snapshot(path) == 0;
+    }
+    if (!saved) {
+        snprintf(app->status_msg, sizeof(app->status_msg), "Screenshot failed: could not write %.180s", path);
+        tui_app_append_log(app, LOG_LEVEL_ERROR, NULL, app->status_msg);
+        return;
+    }
+    snprintf(app->status_msg, sizeof(app->status_msg), "Screenshot saved to %.170s%s", path,
+             on_usb ? "." : " (RAM only: lost at power-off, press F4 to unlock storage).");
+    tui_app_append_log(app, LOG_LEVEL_INFO, NULL, app->status_msg);
+}
+
+static void render_screenshot_modal(tui_app_state_t *app, int rows, int cols) {
+    char dir[300];
+    screenshot_dir(app, dir, sizeof(dir));
+    bool on_usb = persistence_is_unlocked(&app->persist);
+    int mx, my, mw, mh;
+    modal_frame(rows, cols, 64, 10, "Screenshot", &mx, &my, &mw, &mh);
+    int end = mx + mw - 2, btn_y = my + mh - 2, x;
+    const struct {
+        const char *text;
+        uint32_t attr;
+    } lines[] = {
+        {"Save to:", A_STRONG},
+        {dir, A_TEXT},
+        {on_usb ? "USB storage: kept across reboots." : "RAM only: press F4 to unlock USB storage.", on_usb ? A_OK : A_WARN},
+        {getenv("DISPLAY") ? "PNG via xfce4-screenshooter/scrot" : "UTF-8 screen snapshot (.txt)", A_MUTED},
+    };
+    for (int i = 0; i < 4 && my + 2 + i < btn_y; i++) {
+        x = mx + 3;
+        put_clip(&x, my + 2 + i, end, lines[i].text, lines[i].attr);
+    }
+    if (btn_y > my) {
+        x = modal_key(mx + 3, btn_y, end, " Enter ", " Capture now", KEY_ENTER) + 3;
+        int x0 = x;
+        put_clip(&x, btn_y, end, " 5 ", A_KEYCAP);
+        put_clip(&x, btn_y, end, " Wait 5 seconds", A_TEXT);
+        term_add_click_zone(x0, x, btn_y, KEY_CHAR, '5');
+        modal_key(x + 3, btn_y, end, " Esc ", " Cancel", KEY_ESC);
+    }
+}
+
 static void export_case_report(tui_app_state_t *app) {
     if (!app->last_scan) {
         snprintf(app->status_msg, sizeof(app->status_msg), "Nothing to export yet. Run a scan first.");
@@ -849,8 +958,19 @@ int tui_app_run(bootle_context_t *ctx) {
     long last_click_ms = 0;
     menu_item_t menu[MENU_MAX];
     int menu_n = 0, menu_cur = 0, menu_x = 0, menu_y = 0; /* menu_n > 0 = right-click menu open */
+    bool shoot = false; /* capture right after the next frame is drawn */
     while (app.running) {
         if (atomic_load(&app.scan_done)) finish_forensic_scan(&app);
+        if (app.screenshot_due_ms) {
+            long left = app.screenshot_due_ms - mono_ms();
+            if (left <= 0) {
+                app.screenshot_due_ms = 0;
+                app.status_msg[0] = '\0';
+                shoot = true;
+            } else {
+                snprintf(app.status_msg, sizeof(app.status_msg), "Screenshot in %lds...", (left + 999) / 1000);
+            }
+        }
 
         term_get_dimensions(&rows, &cols);
         int body_h = rows > 3 ? rows - 3 : 1;
@@ -879,7 +999,7 @@ int tui_app_run(bootle_context_t *ctx) {
         }
 
         // Border under the pointer: <-> or up-down arrow pointer; the dragged one also lights up.
-        bool modal = app.show_exit_modal || app.show_luks_modal || app.show_encrypted_modal || app.show_inspect || app.show_welcome || app.show_help || menu_n > 0;
+        bool modal = app.show_exit_modal || app.show_luks_modal || app.show_encrypted_modal || app.show_inspect || app.show_welcome || app.show_help || app.show_screenshot_modal || menu_n > 0;
         int px, py;
         wm_node_t *hover = drag_split;
         if (!hover && !modal && !page && !app.wm->zoomed_leaf && term_get_pointer(&px, &py))
@@ -905,6 +1025,8 @@ int tui_app_run(bootle_context_t *ctx) {
             render_welcome_modal(rows, cols);
         } else if (app.show_help) {
             render_help_modal(rows, cols);
+        } else if (app.show_screenshot_modal) {
+            render_screenshot_modal(&app, rows, cols);
         } else if (app.show_inspect) {
             render_inspect_modal(&app, rows, cols);
         } else if (menu_n > 0) {
@@ -913,6 +1035,10 @@ int tui_app_run(bootle_context_t *ctx) {
 
         // 4. Differential screen flush
         term_present();
+        if (shoot) {
+            shoot = false;
+            take_tui_screenshot(&app);
+        }
 
         // 5. Input event polling (the timeout keeps the loop redrawing ~20x/s while a scan runs)
         input_event_t event;
@@ -1067,6 +1193,20 @@ int tui_app_run(bootle_context_t *ctx) {
                     continue;
                 app.show_welcome = false;
                 if (t == KEY_ENTER || t == KEY_ESC || t == KEY_MOUSE_CLICK) continue;
+            }
+
+            if (app.show_screenshot_modal) {
+                if (event.type == KEY_ENTER || (event.type == KEY_CHAR && event.ch == '1')) {
+                    app.show_screenshot_modal = false;
+                    app.screenshot_due_ms = 0;
+                    shoot = true;
+                } else if (event.type == KEY_CHAR && event.ch == '5') {
+                    app.show_screenshot_modal = false;
+                    app.screenshot_due_ms = mono_ms() + 5000;
+                } else if (event.type == KEY_ESC || event.type == KEY_F8) {
+                    app.show_screenshot_modal = false;
+                }
+                continue;
             }
 
             if (app.show_help) {
@@ -1232,6 +1372,8 @@ int tui_app_run(bootle_context_t *ctx) {
                 const drive_item_t *t = target_drive(&app);
                 if (t && pane_drive_is_locked(t) && !atomic_load(&app.scan_active)) app.show_encrypted_modal = true;
                 else start_forensic_scan(&app);
+            } else if (event.type == KEY_F8) {
+                app.show_screenshot_modal = true;
             } else if (event.type == KEY_F7) {
                 app.quarantine = !app.quarantine;
                 snprintf(app.status_msg, sizeof(app.status_msg), "Quarantine %s for the next scan.",
