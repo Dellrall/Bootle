@@ -1,0 +1,48 @@
+#!/bin/sh
+# Auto-adjusts the live X11 desktop resolution when a VM window (VirtualBox, VMware, QEMU)
+# or a physical display changes size and emits a kernel DRM hotplug event.
+# Pass --once to apply the current preferred output mode once and exit.
+set -u
+
+apply_resize() {
+    command -v xrandr >/dev/null 2>&1 || return 1
+    out_list=$(xrandr 2>/dev/null | awk '$2 == "connected" {print $1}') || return 1
+    [ -n "$out_list" ] || return 0
+    for out in $out_list; do
+        xrandr --output "$out" --auto >/dev/null 2>&1 || true
+    done
+    if command -v xsetroot >/dev/null 2>&1; then
+        xsetroot -solid '#0f1419' >/dev/null 2>&1 || true
+    fi
+    if command -v xfconf-query >/dev/null 2>&1; then
+        for out in $out_list; do
+            p="/backdrop/screen0/monitor${out}/workspace0"
+            xfconf-query -c xfce4-desktop -p "$p/color-style" -n -t int -s 0 >/dev/null 2>&1 || true
+            xfconf-query -c xfce4-desktop -p "$p/image-style" -n -t int -s 0 >/dev/null 2>&1 || true
+            xfconf-query -c xfce4-desktop -p "$p/rgba1" -n -t double -s 0.0588 -t double -s 0.0784 -t double -s 0.098 -t double -s 1 >/dev/null 2>&1 || true
+        done
+    fi
+    return 0
+}
+
+apply_resize || exit 0
+if [ "${1:-}" = "--once" ]; then
+    exit 0
+fi
+
+command -v udevadm >/dev/null 2>&1 || exit 0
+
+last=0
+udevadm monitor --udev --subsystem-match=drm 2>/dev/null | while IFS= read -r line; do
+    case "$line" in
+        UDEV*change*drm*|UDEV*add*drm*)
+            now=$(date +%s 2>/dev/null || echo 0)
+            # Coalesce rapid bursts while dragging a VM window border.
+            if [ "$now" = "$last" ]; then
+                sleep 0.2 2>/dev/null || true
+            fi
+            last=$(date +%s 2>/dev/null || echo 0)
+            apply_resize || exit 0
+            ;;
+    esac
+done

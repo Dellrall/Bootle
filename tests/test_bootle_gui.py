@@ -1396,6 +1396,35 @@ class HealthMapTests(unittest.TestCase):
         self.assertTrue(core.health_map_block_text(d, 0).startswith("Block #0 | Offset 0x0 - 0x"))
 
 
+class ResponsiveSizingTests(unittest.TestCase):
+    def test_fit_window_size_clamps_to_small_monitors(self):
+        # 800x600: large dialogs must shrink inside workarea with margins
+        self.assertEqual(core.fit_window_size(1040, 760, 800, 600, margin_w=32, margin_h=56), (768, 544))
+        # 1280x720 laptop: Hardware Health Map (860x720) fits vertically without clipping
+        self.assertEqual(core.fit_window_size(860, 720, 1280, 720, margin_w=32, margin_h=56), (860, 664))
+        # 1366x768 laptop: Inspector (1020x680) keeps preferred size
+        self.assertEqual(core.fit_window_size(1020, 680, 1366, 768, margin_w=32, margin_h=56), (1020, 680))
+        # 1920x1080 and 3840x2160: preferred dialog sizes stay intact, full-workarea main window fills monitor
+        self.assertEqual(core.fit_window_size(1040, 620, 1920, 1080, margin_w=32, margin_h=56), (1040, 620))
+        self.assertEqual(core.fit_window_size(3840, 2110, 3840, 2110, margin_w=0, margin_h=0), (3840, 2110))
+
+    def test_fit_window_size_handles_tiny_and_invalid_monitors(self):
+        # Tiny 400x300 workarea: never exceeds available space even when min_w/min_h is larger
+        self.assertEqual(core.fit_window_size(800, 600, 400, 300, margin_w=32, margin_h=56, min_w=640, min_h=420),
+                         (368, 244))
+        # Missing or zero monitor size falls back cleanly to requested size
+        for bad_w, bad_h in ((0, 0), (-1, 768), (1920, None), (None, None)):
+            self.assertEqual(core.fit_window_size(820, 640, bad_w, bad_h), (820, 640))
+
+    def test_initial_pane_width_scales_proportionally(self):
+        self.assertEqual(core.initial_pane_width(1920), 390)
+        self.assertEqual(core.initial_pane_width(1366), 390)
+        self.assertEqual(core.initial_pane_width(1200), 360)
+        self.assertEqual(core.initial_pane_width(1024), 307)
+        self.assertEqual(core.initial_pane_width(800), 260)
+        self.assertEqual(core.initial_pane_width(640), 230)
+
+
 class SyntaxTests(unittest.TestCase):
     def test_gui_compiles(self):
         with tempfile.TemporaryDirectory() as d:

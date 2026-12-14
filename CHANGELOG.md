@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Responsive screen-size fitting & VM auto-resize (VirtualBox, VMware, QEMU)**:
+  - `bootle-gui`: opens maximized to the active monitor's workarea, dynamically scales the sidebar split and lowers minimum widget dimensions so 800×600, 1280×720, and 1366×768 screens never clip controls, clamps all 7 dialogs (including Hardware Health Map and Binary Inspector) to the monitor workarea, and listens for live GDK `"size-changed"` / `"monitors-changed"` events to re-fit the main window and open dialogs whenever a VM window resizes.
+  - `bootle` TUI: handles `SIGWINCH` immediately during `select()` (`EINTR`), detects `TIOCGWINSZ` changes even if a signal is missed, emits a clean screen clear on resize while clamping the mouse pointer, fixes `wm` layout origin/height preservation across zoom/split/resize actions, and clamps all modals inside short or narrow terminals.
+  - Live ISO: ships `spice-vdagent`, `open-vm-tools-desktop`, `xserver-xorg-video-qxl`, `xserver-xorg-video-vmware`, and the event-driven `bootle-display-autoresize` DRM hotplug listener (`xrandr --auto`) so VirtualBox, VMware, QEMU, and hotplugged displays auto-adjust resolution seamlessly; `scripts/run_qemu_vm.sh` now defaults to `-vga virtio`.
+
 ## [1.15.1] - 2026-12-14
 
 ### Changed

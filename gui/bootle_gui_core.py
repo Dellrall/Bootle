@@ -1701,3 +1701,26 @@ def mock_ram_health_map(mib=64, cells=256):
             "edac_ce": 0, "edac_ue": 0, "cells": cells, "ok": free_cells - len(slow) - len(dead),
             "slow": len(slow), "dead": len(dead), "reserved": cells - free_cells, "errors": 3,
             "elapsed_ms": 45, "blocks": blocks}
+
+
+# ---------- responsive window sizing ----------
+
+def fit_window_size(want_w, want_h, mon_w, mon_h, margin_w=24, margin_h=48, min_w=320, min_h=240):
+    """Clamp a window or dialog's (width, height) to the monitor workarea so it never overflows small screens."""
+    want_w = max(1, int(want_w))
+    want_h = max(1, int(want_h))
+    if not mon_w or not mon_h or int(mon_w) <= 0 or int(mon_h) <= 0:
+        return want_w, want_h
+    max_w = max(1, int(mon_w) - max(0, int(margin_w)))
+    max_h = max(1, int(mon_h) - max(0, int(margin_h)))
+    lo_w = min(max(1, int(min_w)), max_w)
+    lo_h = min(max(1, int(min_h)), max_h)
+    return max(lo_w, min(want_w, max_w)), max(lo_h, min(want_h, max_h))
+
+
+def initial_pane_width(win_w):
+    """Proportional left-column width for the main horizontal Gtk.Paned across 640px to 4K screens."""
+    w = max(1, int(win_w))
+    if w < 720:
+        return max(200, min(280, int(w * 0.36)))
+    return max(260, min(390, int(w * 0.30)))
