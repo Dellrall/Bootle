@@ -217,6 +217,7 @@ gtk-application-prefer-dark-theme=1
 gtk-icon-theme-name=Adwaita
 gtk-font-name=DejaVu Sans 10
 GTKCFG
+install -m 644 "${REPO_ROOT}/assets/xfce/gtk.css" "${ROOTFS_DIR}/root/.config/gtk-3.0/gtk.css"
 install -m 644 "${REPO_ROOT}"/assets/xfce/*.xml "${XFCONF_DIR}/"
 install -m 755 "${REPO_ROOT}/assets/xfce/xinitrc" "${ROOTFS_DIR}/root/.xinitrc"
 install -D -m 644 "${REPO_ROOT}/assets/xfce/terminalrc" "${ROOTFS_DIR}/root/.config/xfce4/terminal/terminalrc"
@@ -226,7 +227,7 @@ for app in bootle-gui bootle-tui bootle-reports bootle-manual; do
 done
 install -m 644 "${REPO_ROOT}/assets/xfce/bootle-gui.desktop" "${ROOTFS_DIR}/root/.config/autostart/"
 # Panel launcher N reads its item from launcher-N (plugin ids in xfce4-panel.xml).
-n=1
+n=2
 for item in bootle-gui.desktop bootle-tui.desktop bootle-reports.desktop xfce4-terminal.desktop; do
     install -D -m 644 "${ROOTFS_DIR}/usr/share/applications/${item}" "${ROOTFS_DIR}/root/.config/xfce4/panel/launcher-${n}/${item}"
     n=$((n + 1))

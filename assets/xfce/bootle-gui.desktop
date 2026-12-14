@@ -3,6 +3,6 @@ Type=Application
 Name=Bootle GUI
 Comment=Scan a drive for rootkits and bootkits (read-only)
 Exec=/usr/local/bin/bootle-gui
-Icon=/usr/local/share/bootle/logo.png
+Icon=security-high
 Terminal=false
 Categories=System;Security;

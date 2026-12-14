@@ -41,6 +41,35 @@ class DesktopAssets(unittest.TestCase):
         for icon in ("show-removable", "show-filesystem", "show-home", "show-trash"):
             self.assertEqual(prop("xfce4-desktop", "desktop-icons/file-icons/" + icon), "false", icon)
 
+    def test_panel_start_menu_and_launchers(self):
+        self.assertEqual(prop("xfce4-panel", "plugins/plugin-1"), "applicationsmenu")
+        self.assertEqual(prop("xfce4-panel", "plugins/plugin-1/button-icon"), "/usr/local/share/bootle/logo.png")
+        self.assertEqual(prop("xfce4-panel", "plugins/plugin-1/show-button-title"), "false")
+        root = ET.parse(os.path.join(XFCE, "xfce4-panel.xml")).getroot()
+        plugins = next(p for p in root.findall("property") if p.get("name") == "plugins")
+        launchers = {}
+        for p in plugins.findall("property"):
+            if p.get("value") == "launcher":
+                launchers[int(p.get("name").split("-")[1])] = p.find("property/value").get("value")
+        self.assertEqual(launchers[2], "bootle-gui.desktop")
+        panels = next(p for p in root.findall("property") if p.get("name") == "panels")
+        panel = next(p for p in panels.findall("property") if p.get("name") == "panel-1")
+        ids = [int(v.get("value")) for v in next(p for p in panel.findall("property") if p.get("name") == "plugin-ids")]
+        self.assertEqual(ids, list(range(1, 10)))
+        with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:
+            text = f.read()
+        start = int(text.split("\nn=", 1)[1].split("\n", 1)[0])
+        items = text.split("\nn=", 1)[1].split("for item in ", 1)[1].split("; do", 1)[0].split()
+        self.assertEqual(dict(enumerate(items, start)), launchers)
+        self.assertIn('install -m 644 "${REPO_ROOT}/assets/xfce/gtk.css" "${ROOTFS_DIR}/root/.config/gtk-3.0/gtk.css"', text)
+        with open(os.path.join(XFCE, "gtk.css")) as f:
+            css = f.read()
+        for colour in ("#0f1419", "#161d26", "#253040", "#e6edf3", "#58a6ff"):
+            self.assertIn(colour, css)
+        cp = configparser.RawConfigParser()
+        cp.read(os.path.join(XFCE, "bootle-gui.desktop"))
+        self.assertEqual(cp["Desktop Entry"]["Icon"], "security-high")
+
     def test_terminalrc_dark_palette_installed(self):
         cp = configparser.RawConfigParser()
         cp.optionxform = str
