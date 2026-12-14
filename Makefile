@@ -84,7 +84,7 @@ $(TARGET): $(BUILDDIR)/main.o $(OBJECTS) | $(BINDIR)
 $(VBOX_TARGET): $(BUILDDIR)/vbox_resize_main.o $(BUILDDIR)/vbox_resize.o | $(BINDIR)
 	$(CC) $(CFLAGS) $^ $(LDFLAGS) -o $@
 
-$(SS_TARGET): $(BUILDDIR)/screensaver_main.o $(BUILDDIR)/screensaver.o | $(BINDIR)
+$(SS_TARGET): $(BUILDDIR)/screensaver_main.o $(BUILDDIR)/screensaver.o $(BUILDDIR)/tui/evdev_ptr.o | $(BINDIR)
 	$(CC) $(CFLAGS) $^ $(LDFLAGS) -o $@
 
 $(BUILDDIR)/main.o: $(SRCDIR)/main.c include/version.h $(FLAGS_STAMP) | $(BUILDDIR)

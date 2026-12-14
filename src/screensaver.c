@@ -10,8 +10,10 @@
 #endif
 
 #include "screensaver.h"
+#include "tui/evdev_ptr.h"
 
 #include <errno.h>
+#include <linux/kd.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -272,8 +274,12 @@ size_t screensaver_render_frame(int rows, int cols, uint32_t frame, int effect, 
 
 /* ---------- interactive loop ---------- */
 
-static const char SS_ENTER[] = "\033[?1049h\033[?25l\033[?1000h\033[2J";
-static const char SS_LEAVE[] = "\033[?1000l\033[0m\033[?25h\033[?1049l";
+/* 1003: report every pointer motion too, so moving the mouse wakes the screen. */
+static const char SS_ENTER[] = "\033[?1049h\033[?25l\033[?1000h\033[?1003h\033[?1006h\033[2J";
+static const char SS_LEAVE[] = "\033[?1006l\033[?1003l\033[?1000l\033[0m\033[?25h\033[?1049l";
+/* First frames (~300 ms) ignore pointer reports: jitter as the screensaver opens must not dismiss it. */
+#define GRACE_FRAMES ((SCREENSAVER_FPS * 3 + 9) / 10)
+#define MAX_PTRS 8
 static struct termios g_saved_termios;
 static volatile sig_atomic_t g_dirty = 0, g_stop = 0, g_winch = 0;
 static bool g_atexit = false;
@@ -340,6 +346,12 @@ int screensaver_run_interactive(int effect) {
     tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw);
     write_all(SS_ENTER, sizeof(SS_ENTER) - 1);
 
+    /* Only on a Linux console: grabbing in a desktop terminal would steal the machine's own pointer. */
+    term_abs_ptr_t ptrs[MAX_PTRS];
+    memset(ptrs, 0, sizeof(ptrs));
+    char kb = 0;
+    int nptrs = ioctl(STDIN_FILENO, KDGKBTYPE, &kb) == 0 ? evdev_ptr_open_all(ptrs, MAX_PTRS) : 0;
+
     char *buf = NULL;
     size_t cap = 0;
     int rows = 0, cols = 0;
@@ -361,20 +373,37 @@ int screensaver_run_interactive(int effect) {
         size_t n = screensaver_render_frame(rows, cols, frame, effect, ascii, no_color, buf, cap);
         write_all(buf, n);
 
+        bool grace = frame < GRACE_FRAMES;
         fd_set rd;
         FD_ZERO(&rd);
         FD_SET(STDIN_FILENO, &rd);
+        int maxfd = STDIN_FILENO;
+        for (int i = 0; i < nptrs; i++)
+            if (ptrs[i].fd >= 0 && ptrs[i].fd < FD_SETSIZE) {
+                FD_SET(ptrs[i].fd, &rd);
+                if (ptrs[i].fd > maxfd) maxfd = ptrs[i].fd;
+            }
         struct timeval tv = {0, 1000000 / SCREENSAVER_FPS};
-        int r = select(STDIN_FILENO + 1, &rd, NULL, NULL, &tv);
-        if (r > 0) {
+        int r = select(maxfd + 1, &rd, NULL, NULL, &tv);
+        if (r < 0 && errno != EINTR) break;
+        if (r <= 0) continue;
+        bool wake = false;
+        if (FD_ISSET(STDIN_FILENO, &rd)) {
             char junk[64] = {0};
             ssize_t got = read(STDIN_FILENO, junk, sizeof(junk));
-            (void)got;
-            break; /* a key, a click, or a hangup: stop either way */
-        } else if (r < 0 && errno != EINTR) {
-            break;
+            /* shortcut: a read that starts with a mouse report counts as all mouse; a key typed in the same 60 ms is lost to the grace. */
+            bool mouse = got >= 3 && junk[0] == '\033' && junk[1] == '[' && (junk[2] == '<' || junk[2] == 'M');
+            wake = !grace || !mouse; /* a key, a click, motion, or a hangup (got <= 0) */
         }
+        for (int i = 0; i < nptrs; i++) {
+            if (ptrs[i].fd < 0 || ptrs[i].fd >= FD_SETSIZE || !FD_ISSET(ptrs[i].fd, &rd)) continue;
+            if (grace) (void)evdev_ptr_read(&ptrs[i], rows, cols); /* drain the jitter */
+            else wake = true;
+        }
+        if (wake) break;
     }
+    for (int i = 0; i < nptrs; i++)
+        if (ptrs[i].fd >= 0) close(ptrs[i].fd); /* closing drops the grab: the TUI gets the console mouse back */
     free(buf);
     ss_restore();
     sigaction(SIGWINCH, &old_winch, NULL);
