@@ -19,6 +19,8 @@ for out in $(xrandr 2>/dev/null | awk '$2 == "connected" {print $1}'); do
     xfconf-query -c xfce4-desktop -p "$p/image-style" -n -t int -s 0
     xfconf-query -c xfce4-desktop -p "$p/rgba1" -n -t double -s 0.0588 -t double -s 0.0784 -t double -s 0.098 -t double -s 1
 done
+# Release stock XFCE Print grab so bootle-gui's Print shortcut saves to /persistence/screenshots.
+xfconf-query -c xfce4-keyboard-shortcuts -p /commands/default/Print -r > /dev/null 2>&1 || true
 # Auto-adjust the X11 resolution when a VM window (VirtualBox, VMware, QEMU) or monitor changes size.
 if [ -x /usr/local/bin/bootle-display-autoresize ]; then
     /usr/local/bin/bootle-display-autoresize > /dev/null 2>&1 &
