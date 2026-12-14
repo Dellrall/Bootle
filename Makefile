@@ -38,6 +38,7 @@ SOURCES = $(SRCDIR)/logger.c \
           $(SRCDIR)/ntfs_undelete.c \
           $(SRCDIR)/health_map.c \
           $(SRCDIR)/vbox_resize.c \
+          $(SRCDIR)/screensaver.c \
           $(SRCDIR)/tui/terminal.c \
           $(SRCDIR)/tui/evdev_ptr.c \
           $(SRCDIR)/tui/wm.c \
@@ -52,10 +53,12 @@ TEST_BINS = $(patsubst $(TESTDIR)/%.c, $(BUILDDIR)/%, $(TEST_SOURCES))
 TARGET = $(BINDIR)/bootle
 # VirtualBox auto-resize helper for the live desktop; needs no library beyond libc.
 VBOX_TARGET = $(BINDIR)/bootle-vbox-resize
+# Logo screensaver for the live desktop terminal; the TUI links the same renderer in-process.
+SS_TARGET = $(BINDIR)/bootle-screensaver
 
 .PHONY: all clean test test-gui run version iso dry-run asan fuzz coverage zoo
 
-all: version $(TARGET) $(VBOX_TARGET)
+all: version $(TARGET) $(VBOX_TARGET) $(SS_TARGET)
 
 version: include/version.h
 
@@ -81,6 +84,9 @@ $(TARGET): $(BUILDDIR)/main.o $(OBJECTS) | $(BINDIR)
 $(VBOX_TARGET): $(BUILDDIR)/vbox_resize_main.o $(BUILDDIR)/vbox_resize.o | $(BINDIR)
 	$(CC) $(CFLAGS) $^ $(LDFLAGS) -o $@
 
+$(SS_TARGET): $(BUILDDIR)/screensaver_main.o $(BUILDDIR)/screensaver.o | $(BINDIR)
+	$(CC) $(CFLAGS) $^ $(LDFLAGS) -o $@
+
 $(BUILDDIR)/main.o: $(SRCDIR)/main.c include/version.h $(FLAGS_STAMP) | $(BUILDDIR)
 	@mkdir -p $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
@@ -94,7 +100,7 @@ $(BINDIR):
 $(BUILDDIR)/test_%: $(TESTDIR)/test_%.c $(OBJECTS) | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -MMD -MP $< $(OBJECTS) $(LDFLAGS) $(LDLIBS) -o $@
 
-test: version $(TARGET) $(VBOX_TARGET) $(TEST_BINS)
+test: version $(TARGET) $(VBOX_TARGET) $(SS_TARGET) $(TEST_BINS)
 	@echo "--- Running Test Suite ---"
 	@for t in $(TEST_BINS); do \
 		echo "Executing $$t..."; \
@@ -183,4 +189,4 @@ clean:
 	rm -rf $(BUILDDIR) $(BINDIR) include/version.h *.gcda *.gcno
 
 # Header dependencies written by -MMD: a changed header rebuilds every object that includes it.
--include $(OBJECTS:.o=.d) $(BUILDDIR)/main.d $(BUILDDIR)/vbox_resize_main.d $(TEST_BINS:=.d)
+-include $(OBJECTS:.o=.d) $(BUILDDIR)/main.d $(BUILDDIR)/vbox_resize_main.d $(BUILDDIR)/screensaver_main.d $(TEST_BINS:=.d)

@@ -96,6 +96,7 @@ HELP_PAGES = (
                "<b>Live Log</b>: bootle's output while a scan or tool runs."),
     ("Shortcuts", "<tt>F5</tt>        Scan\n<tt>F6</tt>        Export report\n<tt>F4</tt>        USB storage\n"
                   "<tt>Ctrl+F</tt>    Search findings\n<tt>Ctrl+Shift+S</tt> / <tt>Print</tt>  Take screenshot\n"
+                  "<tt>F9</tt>        Screensaver (any key returns)\n"
                   "<tt>Ctrl+E</tt>    Toggle Expert view\n<tt>F1</tt>        Help\n<tt>Ctrl+Q</tt>    Quit"),
     ("Why offline?", "A rootkit runs with the same power as the system it hides in, so a program running "
                      "inside an infected system can be lied to: files, processes, network traffic and GPU use "
@@ -1434,6 +1435,10 @@ class BootleWindow(Gtk.ApplicationWindow):
         b.set_tooltip_text("Save a PNG of the screen, a window or a region (Ctrl+Shift+S / Print)")
         b.connect("clicked", lambda *_: self.on_screenshot())
         btns.append(b)
+        b = Gtk.Button(label="Screensaver")
+        b.set_tooltip_text("Fullscreen BOOTLE logo animation; any key returns (F9)")
+        b.connect("clicked", lambda *_: self.on_screensaver())
+        btns.append(b)
         for i, b in enumerate(btns):
             tools.attach(b, i % 2, i // 2, 1, 1)
         box.pack_start(tools, False, False, 0)
@@ -2047,6 +2052,12 @@ class BootleWindow(Gtk.ApplicationWindow):
             self.message("No terminal", "No terminal emulator is installed. Press Ctrl+Alt+F2 and run:\n\n"
                          "    %s%s" % (self.bootle, " -m" if self.mock else ""))
 
+    def on_screensaver(self):
+        sibling = os.path.join(os.path.dirname(os.path.abspath(self.bootle)), "bootle-screensaver")
+        argv = core.build_screensaver_args(sibling)
+        if not argv or not spawn(argv):
+            self.message("No screensaver", "bootle-screensaver or a terminal emulator is not installed.")
+
     def on_help(self):
         dlg = Gtk.Dialog(title="Bootle help", transient_for=self, modal=True)
         dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
@@ -2133,6 +2144,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         binds = (("F5", 0, self.on_scan), ("F6", 0, self.on_export), ("F1", 0, self.on_help),
                  ("F4", 0, self.on_storage),
                  ("s", ctrl | Gdk.ModifierType.SHIFT_MASK, self.on_screenshot), ("Print", 0, self.on_screenshot),
+                 ("F9", 0, self.on_screensaver),
                  ("f", ctrl, self.search.grab_focus),
                  ("e", ctrl, lambda: self.expert_btn.set_active(not self.expert_btn.get_active())),
                  ("q", ctrl, self.close))

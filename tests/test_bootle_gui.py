@@ -255,6 +255,34 @@ class CaseIdTests(unittest.TestCase):
         self.assertTrue(core.is_safe_case_id(core.make_case_id()))
 
 
+class ScreensaverTests(unittest.TestCase):
+    def test_terminal_wraps_screensaver(self):
+        which = {"xfce4-terminal": "/usr/bin/xfce4-terminal", "bootle-screensaver": "/usr/local/bin/bootle-screensaver"}.get
+        self.assertEqual(core.build_screensaver_args(None, which),
+                         ["/usr/bin/xfce4-terminal", "--fullscreen", "--hide-menubar", "--hide-borders",
+                          "--hide-scrollbar", "--title=Bootle Screensaver", "-e", "/usr/local/bin/bootle-screensaver"])
+        self.assertEqual(core.build_screensaver_args(None, {"xterm": "/x", "bootle-screensaver": "/s"}.get),
+                         ["/x", "-fullscreen", "-e", "/s"])
+        self.assertEqual(core.build_screensaver_args(None, {"x-terminal-emulator": "/t", "bootle-screensaver": "/s"}.get),
+                         ["/t", "-e", "/s"])
+
+    def test_prefers_given_binary(self):
+        with tempfile.TemporaryDirectory() as d:
+            ss = os.path.join(d, "a b", "bootle-screensaver")
+            os.makedirs(os.path.dirname(ss))
+            with open(ss, "w") as f:
+                f.write("#!/bin/sh\n")
+            os.chmod(ss, 0o755)
+            args = core.build_screensaver_args(ss, {"xfce4-terminal": "/t"}.get)
+            self.assertEqual(args[-1], "'%s'" % ss)
+            # A given path that is not executable falls back to PATH.
+            self.assertEqual(core.build_screensaver_args(d + "/missing", {"xterm": "/x", "bootle-screensaver": "/s"}.get)[-1], "/s")
+
+    def test_missing(self):
+        self.assertIsNone(core.build_screensaver_args(None, {"xterm": "/x"}.get))
+        self.assertIsNone(core.build_screensaver_args(None, {"bootle-screensaver": "/s"}.get))
+
+
 class ArgTests(unittest.TestCase):
     def test_list_drives(self):
         self.assertEqual(core.build_list_drives_args("/b"), ["/b", "--list-drives"])

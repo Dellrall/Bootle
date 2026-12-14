@@ -17,6 +17,7 @@
 #include "disk_mount.h"
 #include "forensic_scan.h"
 #include "logger.h"
+#include "screensaver.h"
 #include "version.h"
 
 #include <stdio.h>
@@ -478,6 +479,7 @@ static void render_help_modal(int rows, int cols) {
         {"f  /", "Findings: show only MEDIUM or HIGH; search by word"}, {"E", "Expert view: engines, log, pane layout"},
         {"Mouse", "Click to select, double-click to open, wheel to scroll"}, {"F10", "Power off, reboot, shell, desktop or quit"},
         {"F8", "Screenshot now or in 5 s (USB storage when unlocked)"},
+        {"F9", "Screensaver; starts after 5 min idle, any key returns"},
         {"Root shell", "bootle --acquire / --undelete / --hashlist (page 4)"},
     };
     enum { N = (int)(sizeof(keys) / sizeof(keys[0])) };
@@ -902,6 +904,22 @@ static bool run_shell(const char *cmd) {
     return term_init() == 0; /* re-entering resets the front buffer, so the next frame repaints fully */
 }
 
+/* Logo screensaver on a clean screen until any key; scans keep running behind it. */
+static bool run_screensaver(void) {
+    term_shutdown();
+    screensaver_run_interactive(SCREENSAVER_CYCLE);
+    return term_init() == 0;
+}
+
+/* Seconds of no input before the screensaver starts: BOOTLE_SCREENSAVER_IDLE, default 300, 0 = never. */
+static long screensaver_idle_ms(void) {
+    const char *v = getenv("BOOTLE_SCREENSAVER_IDLE");
+    char *end = NULL;
+    long s = v && *v ? strtol(v, &end, 10) : 300;
+    if (v && *v && (*end || s < 0 || s > 86400)) s = 300;
+    return s * 1000L;
+}
+
 /* Report storage: encrypted -> ask for the passphrase now (Esc skips); plain -> mount without asking. */
 static void attach_storage(tui_app_state_t *app) {
     if (persistence_init(&app->persist, NULL) == BOOTLE_OK && app->persist.state == PERSISTENCE_STATE_LOCKED) {
@@ -959,6 +977,8 @@ int tui_app_run(bootle_context_t *ctx) {
     menu_item_t menu[MENU_MAX];
     int menu_n = 0, menu_cur = 0, menu_x = 0, menu_y = 0; /* menu_n > 0 = right-click menu open */
     bool shoot = false; /* capture right after the next frame is drawn */
+    const long idle_ms = screensaver_idle_ms();
+    long last_input_ms = mono_ms();
     while (app.running) {
         if (atomic_load(&app.scan_done)) finish_forensic_scan(&app);
         if (app.screenshot_due_ms) {
@@ -1042,7 +1062,13 @@ int tui_app_run(bootle_context_t *ctx) {
 
         // 5. Input event polling (the timeout keeps the loop redrawing ~20x/s while a scan runs)
         input_event_t event;
-        if (term_poll_event(&event, 50)) {
+        if (!term_poll_event(&event, 50)) {
+            if (idle_ms > 0 && !modal && !atomic_load(&app.scan_active) && mono_ms() - last_input_ms >= idle_ms) {
+                if (!run_screensaver()) app.running = false;
+                last_input_ms = mono_ms();
+            }
+        } else {
+            if (event.type != KEY_NONE && event.type != KEY_RESIZE) last_input_ms = mono_ms();
             term_apply_click_zone(&event); /* bottom-bar hints and modal buttons act as their keys */
             if (app.show_exit_modal && app.exit_confirm) {
                 char c = app.exit_confirm;
@@ -1374,6 +1400,9 @@ int tui_app_run(bootle_context_t *ctx) {
                 else start_forensic_scan(&app);
             } else if (event.type == KEY_F8) {
                 app.show_screenshot_modal = true;
+            } else if (event.type == KEY_F9) {
+                if (!run_screensaver()) app.running = false;
+                last_input_ms = mono_ms();
             } else if (event.type == KEY_F7) {
                 app.quarantine = !app.quarantine;
                 snprintf(app.status_msg, sizeof(app.status_msg), "Quarantine %s for the next scan.",
