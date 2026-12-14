@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Built-in Screenshot tool for GUI & TUI with 5-second delay and USB persistence storage**:
+  - Live ISO installs `xfce4-screenshooter` by default (zero automounters) and releases the stock XFCE `Print` shortcut so Bootle captures directly to `/persistence/screenshots` when `BOOTLE_DATA` is unlocked (or `/tmp/bootle_screenshots` in RAM-only mode).
+  - `bootle-gui`: HeaderBar camera button, `Ctrl+Shift+S` / `Print` keybinds, and `Case & Tools` button opening a Screenshot dialog with **Full Screen / Active Window / Select Region**, **Wait 5 seconds** option, custom safe folder picker (never writing to suspect targets), and post-capture SHA-256 display.
+  - `bootle` TUI: `F8` Screenshot modal with **Capture now** (`Enter`/`1`) or **Wait 5 seconds** (`5`, non-blocking status-bar countdown), capturing PNG via `xfce4-screenshooter` (with `scrot` fallback) on X11 or clean UTF-8 screen snapshots (`O_NOFOLLOW`) on text consoles/SSH.
+
 ### Fixed
 - **Live desktop window-drag tearing**: `xfwm4` now runs its lightweight 2D XRender compositor with XPresent vblank-synced double-buffering (`use_compositing=true`, `vblank_mode=xpresent`, shadows off), so moving windows no longer tears or leaves trails, without needing 3D/GLX acceleration.
 
