@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Mouse-movement wake for `bootle-screensaver`**: moving the mouse now wakes the screensaver in both GUI/terminal emulators (`\033[?1003h` motion reporting with a 300 ms startup grace period) and on the bare Linux console (`tty1` via `evdev_ptr`).
+
 ### Fixed
 - **Readable `bootle-gui` dialogs**: the Yotsugi orange background is scoped to the main window, so modal dialogs (Take Screenshot, Help, Compare, SMART, Hardware Health Map, file choosers) stay dark `#161d26` with readable labels.
 

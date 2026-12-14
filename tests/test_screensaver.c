@@ -2,10 +2,20 @@
  * @file test_screensaver.c
  * @brief Tests for the screensaver frame renderer and the bootle-screensaver binary.
  */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* posix_openpt, ptsname */
+#endif
 #include "test_framework.h"
 #include "screensaver.h"
 
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <sys/ioctl.h>
 #include <sys/wait.h>
+#include <termios.h>
+#include <time.h>
 #include <unistd.h>
 
 #define BIG (1u << 20)
@@ -124,6 +134,77 @@ static void test_binary(void) {
     TEST_PASS("test_binary");
 }
 
+/* Pty output: the first bytes (SS_ENTER) and the last bytes (SS_LEAVE). */
+static char g_head[128], g_tail[128];
+static size_t g_head_n, g_tail_n;
+
+static long now_ms(void) {
+    struct timespec ts = {0, 0};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+
+/* Reads the pty for ms milliseconds (frames would fill it and block the child); stops early once pid exits. */
+static int pump(int master, pid_t pid, long ms) {
+    long end = now_ms() + ms;
+    while (now_ms() < end) {
+        int st = 0;
+        if (pid > 0 && waitpid(pid, &st, WNOHANG) == pid) return WIFEXITED(st) ? WEXITSTATUS(st) : 128;
+        struct pollfd pfd = {master, POLLIN, 0};
+        if (poll(&pfd, 1, 10) <= 0) continue;
+        char b[4096];
+        ssize_t n = read(master, b, sizeof(b));
+        if (n <= 0) continue;
+        for (ssize_t i = 0; i < n; i++) {
+            if (g_head_n < sizeof(g_head) - 1) g_head[g_head_n++] = b[i];
+            if (g_tail_n == sizeof(g_tail) - 1) memmove(g_tail, g_tail + 1, --g_tail_n);
+            g_tail[g_tail_n++] = b[i];
+        }
+    }
+    return -1; /* still running */
+}
+
+static void test_mouse_motion_wakes(void) {
+    TEST_START("test_mouse_motion_wakes");
+    int master = posix_openpt(O_RDWR | O_NOCTTY);
+    ASSERT_TRUE(master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0, "pty opened");
+    struct winsize ws = {24, 80, 0, 0};
+    ioctl(master, TIOCSWINSZ, &ws);
+    const char *slave = ptsname(master);
+    ASSERT_TRUE(slave != NULL, "pty slave name");
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        int fd = open(slave, O_RDWR);
+        if (fd < 0) _exit(126);
+        dup2(fd, 0);
+        dup2(fd, 1);
+        dup2(fd, 2);
+        execl("bin/bootle-screensaver", "bootle-screensaver", (char *)NULL);
+        _exit(127);
+    }
+    ASSERT_TRUE(pid > 0, "forked");
+    g_head_n = g_tail_n = 0;
+    static const char MOTION[] = "\033[<35;10;10M";
+    ASSERT_INT_EQ(pump(master, pid, 100), -1, "running");
+    ASSERT_TRUE(write(master, MOTION, sizeof(MOTION) - 1) > 0, "jitter sent in the grace period");
+    ASSERT_INT_EQ(pump(master, pid, 400), -1, "jitter in the first 300 ms does not wake it");
+    ASSERT_TRUE(write(master, MOTION, sizeof(MOTION) - 1) > 0, "motion sent after the grace period");
+    int rc = pump(master, pid, 2000);
+    if (rc == -1) {
+        kill(pid, SIGKILL);
+        waitpid(pid, NULL, 0);
+    }
+    pump(master, -1, 50);
+    close(master);
+    ASSERT_INT_EQ(rc, 0, "mouse motion wakes it and it exits 0");
+    g_head[g_head_n] = g_tail[g_tail_n] = '\0';
+    ASSERT_TRUE(strstr(g_head, "\033[?1000h\033[?1003h\033[?1006h") != NULL, "enter turns on clicks, motion, SGR");
+    ASSERT_TRUE(strstr(g_tail, "\033[?1006l\033[?1003l\033[?1000l") != NULL, "leave turns them all off");
+    TEST_PASS("test_mouse_motion_wakes");
+}
+
 int main(void) {
     printf("--- Running screensaver tests ---\n");
     test_effect_names();
@@ -132,5 +213,6 @@ int main(void) {
     test_tiny_and_large();
     test_small_buffer();
     test_binary();
+    test_mouse_motion_wakes();
     TEST_SUMMARY();
 }
