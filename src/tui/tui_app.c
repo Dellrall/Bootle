@@ -479,7 +479,7 @@ static void render_help_modal(int rows, int cols) {
         {"f  /", "Findings: show only MEDIUM or HIGH; search by word"}, {"E", "Expert view: engines, log, pane layout"},
         {"Mouse", "Click to select, double-click to open, wheel to scroll"}, {"F10", "Power off, reboot, shell, desktop or quit"},
         {"F8", "Screenshot now or in 5 s (USB storage when unlocked)"},
-        {"F9", "Screensaver; starts after 5 min idle, any key returns"},
+        {"F9", "Idle screensaver on/off (starts after 5 min idle)"},
         {"Root shell", "bootle --acquire / --undelete / --hashlist (page 4)"},
     };
     enum { N = (int)(sizeof(keys) / sizeof(keys[0])) };
@@ -977,7 +977,8 @@ int tui_app_run(bootle_context_t *ctx) {
     menu_item_t menu[MENU_MAX];
     int menu_n = 0, menu_cur = 0, menu_x = 0, menu_y = 0; /* menu_n > 0 = right-click menu open */
     bool shoot = false; /* capture right after the next frame is drawn */
-    const long idle_ms = screensaver_idle_ms();
+    long idle_ms = screensaver_idle_ms();
+    app.screensaver_enabled = idle_ms > 0;
     long last_input_ms = mono_ms();
     while (app.running) {
         if (atomic_load(&app.scan_done)) finish_forensic_scan(&app);
@@ -1063,7 +1064,7 @@ int tui_app_run(bootle_context_t *ctx) {
         // 5. Input event polling (the timeout keeps the loop redrawing ~20x/s while a scan runs)
         input_event_t event;
         if (!term_poll_event(&event, 50)) {
-            if (idle_ms > 0 && !modal && !atomic_load(&app.scan_active) && mono_ms() - last_input_ms >= idle_ms) {
+            if (app.screensaver_enabled && !modal && !atomic_load(&app.scan_active) && mono_ms() - last_input_ms >= idle_ms) {
                 if (!run_screensaver()) app.running = false;
                 last_input_ms = mono_ms();
             }
@@ -1401,8 +1402,15 @@ int tui_app_run(bootle_context_t *ctx) {
             } else if (event.type == KEY_F8) {
                 app.show_screenshot_modal = true;
             } else if (event.type == KEY_F9) {
-                if (!run_screensaver()) app.running = false;
-                last_input_ms = mono_ms();
+                app.screensaver_enabled = !app.screensaver_enabled;
+                if (app.screensaver_enabled) {
+                    if (idle_ms <= 0) idle_ms = 300 * 1000L;
+                    last_input_ms = mono_ms();
+                    snprintf(app.status_msg, sizeof(app.status_msg), "Idle screensaver on (%ld %s idle).",
+                             idle_ms % 60000 ? idle_ms / 1000 : idle_ms / 60000, idle_ms % 60000 ? "s" : "min");
+                } else {
+                    snprintf(app.status_msg, sizeof(app.status_msg), "Idle screensaver off.");
+                }
             } else if (event.type == KEY_F7) {
                 app.quarantine = !app.quarantine;
                 snprintf(app.status_msg, sizeof(app.status_msg), "Quarantine %s for the next scan.",
