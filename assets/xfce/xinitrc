@@ -23,4 +23,8 @@ done
 if [ -x /usr/local/bin/bootle-display-autoresize ]; then
     /usr/local/bin/bootle-display-autoresize > /dev/null 2>&1 &
 fi
+# VirtualBox "Auto-resize Guest Display" without Guest Additions; exits at once outside VirtualBox.
+if [ -x /usr/local/bin/bootle-vbox-resize ]; then
+    /usr/local/bin/bootle-vbox-resize > /dev/null 2>&1 &
+fi
 exec startxfce4

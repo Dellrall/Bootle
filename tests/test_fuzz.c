@@ -26,6 +26,7 @@
 #include "pe_fixture.h"
 #include "tui/pane.h"
 #undef build_pe
+#include "vbox_resize.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -452,6 +453,18 @@ static void target_mdadm_uuid(const uint8_t *buf, size_t len) {
         if (!(uuid[i] == ':' || (uuid[i] >= '0' && uuid[i] <= '9') || (uuid[i] >= 'a' && uuid[i] <= 'f'))) g_mduuid_bad = true;
 }
 
+/* xrandr output names end up in xrandr argv: whatever the text holds, a parsed name is [A-Za-z0-9._-] only. */
+static bool g_xrandr_bad;
+static void target_xrandr_output(const uint8_t *buf, size_t len) {
+    char txt[512], name[32];
+    size_t n = len < sizeof(txt) - 1 ? len : sizeof(txt) - 1;
+    memcpy(txt, buf, n), txt[n] = '\0';
+    if (!vbox_resize_parse_xrandr_output(txt, name, sizeof(name))) return;
+    if (name[0] == '\0' || name[0] == '-') g_xrandr_bad = true;
+    for (const char *c = name; *c; c++)
+        if (!strchr("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-", *c)) g_xrandr_bad = true;
+}
+
 static void target_yara_version(const uint8_t *buf, size_t len) {
     (void)rules_yara_version((const char *)buf, len);
 }
@@ -741,6 +754,18 @@ static void test_fuzz_mdadm_uuid(void) {
     TEST_PASS("test_fuzz_mdadm_uuid");
 }
 
+static void test_fuzz_xrandr_output(void) {
+    TEST_START("test_fuzz_xrandr_output");
+    static const char txt[] = "Screen 0: minimum 1 x 1\nHDMI-1 disconnected\nVirtual-1 connected primary 1024x768+0+0\n";
+    size_t len = sizeof(txt) - 1;
+    memcpy(g_seed_a, txt, len);
+    static const fuzz_region_t hot[] = {{24, 60}};
+    fuzz_seed_t seed = {g_seed_a, len, hot, 1};
+    ASSERT_TRUE(fuzz_run(target_xrandr_output, &seed, 1, 0x9E3779B97F4A7C15ULL), "xrandr output fuzz run");
+    ASSERT_TRUE(!g_xrandr_bad, "A parsed output name holds only [A-Za-z0-9._-] and never starts with '-'");
+    TEST_PASS("test_fuzz_xrandr_output");
+}
+
 static void test_fuzz_ifd(void) {
     TEST_START("test_fuzz_ifd");
     uint8_t *b = g_seed_a;
@@ -959,6 +984,7 @@ int main(void) {
     test_fuzz_volatility();
     test_fuzz_drives_json();
     test_fuzz_mdadm_uuid();
+    test_fuzz_xrandr_output();
     test_fuzz_yara_version();
     test_fuzz_reg_hive();
     test_fuzz_evtx();
