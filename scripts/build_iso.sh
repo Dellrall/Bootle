@@ -75,6 +75,7 @@ mkdir -p "${ROOTFS_DIR}/tmp/bootle-src"
     tar -C "${REPO_ROOT}" --null -T - -cf - | tar -C "${ROOTFS_DIR}/tmp/bootle-src" -xf -
 in_chroot make -C /tmp/bootle-src all
 install -m 755 "${ROOTFS_DIR}/tmp/bootle-src/bin/bootle" "${ROOTFS_DIR}/usr/local/bin/bootle"
+install -m 755 "${ROOTFS_DIR}/tmp/bootle-src/bin/bootle-vbox-resize" "${ROOTFS_DIR}/usr/local/bin/bootle-vbox-resize"
 rm -rf "${ROOTFS_DIR}/tmp/bootle-src"
 in_chroot apt-get -y purge ${BUILD_DEPS}
 # Default autoremove keeps Suggests/Recommends (apt -> dpkg-dev -> gcc/binutils/sanitizers, ~200 MiB).
@@ -110,6 +111,7 @@ in_chroot python3 -c 'import gi; gi.require_version("Gtk", "3.0"); from gi.repos
 in_chroot python3 -c 'import capstone' || { echo "[-] Error: capstone for Python does not load in the live system."; exit 1; }
 in_chroot /usr/local/bin/bootle-gui --help > /dev/null || { echo "[-] Error: bootle-gui does not start."; exit 1; }
 in_chroot /usr/local/bin/bootle-splash --help > /dev/null || { echo "[-] Error: bootle-splash does not start."; exit 1; }
+in_chroot /usr/local/bin/bootle-vbox-resize --help > /dev/null || { echo "[-] Error: bootle-vbox-resize does not start."; exit 1; }
 # Precompile GUI bytecode with checked-hash so SOURCE_DATE_EPOCH mtime clamping never invalidates .pyc files.
 in_chroot python3 -m compileall -q --invalidation-mode checked-hash /usr/local/share/bootle/gui
 # Secure Boot: Debian's shim (signed by Microsoft) loads Debian's signed GRUB, which checks Debian's signed kernel.
@@ -128,7 +130,7 @@ fi
 # Every program bootle runs at scan time (grep execlp/execvp in src/ when adding one).
 # Then everything the desktop session runs (assets/xfce).
 for tool in bash cryptsetup vgchange lvs pvs xz gzip zstd lz4 bzip2 flashrom systemctl man vi nano sgdisk partx wipefs mkfs.ext4 udevadm \
-            bootle-gui bootle-splash bootle-desktop bootle-reports bootle-display-autoresize startx Xorg xsetroot xrandr xfconf-query dbus-launch startxfce4 thunar xfce4-terminal \
+            bootle-gui bootle-splash bootle-desktop bootle-reports bootle-display-autoresize bootle-vbox-resize startx Xorg xsetroot xrandr xfconf-query dbus-launch startxfce4 thunar xfce4-terminal \
             spice-vdagent vmtoolsd mactime smartctl nvme; do
     in_chroot sh -c "command -v ${tool}" > /dev/null || { echo "[-] Error: live system lacks ${tool}."; exit 1; }
 done

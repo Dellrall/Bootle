@@ -37,6 +37,7 @@ SOURCES = $(SRCDIR)/logger.c \
           $(SRCDIR)/disk_image.c \
           $(SRCDIR)/ntfs_undelete.c \
           $(SRCDIR)/health_map.c \
+          $(SRCDIR)/vbox_resize.c \
           $(SRCDIR)/tui/terminal.c \
           $(SRCDIR)/tui/evdev_ptr.c \
           $(SRCDIR)/tui/wm.c \
@@ -49,10 +50,12 @@ TEST_SOURCES = $(wildcard $(TESTDIR)/*.c)
 TEST_BINS = $(patsubst $(TESTDIR)/%.c, $(BUILDDIR)/%, $(TEST_SOURCES))
 
 TARGET = $(BINDIR)/bootle
+# VirtualBox auto-resize helper for the live desktop; needs no library beyond libc.
+VBOX_TARGET = $(BINDIR)/bootle-vbox-resize
 
 .PHONY: all clean test test-gui run version iso dry-run asan fuzz coverage zoo
 
-all: version $(TARGET)
+all: version $(TARGET) $(VBOX_TARGET)
 
 version: include/version.h
 
@@ -75,6 +78,9 @@ $(BUILDDIR)/%.o: $(SRCDIR)/%.c include/version.h $(FLAGS_STAMP) | $(BUILDDIR)
 $(TARGET): $(BUILDDIR)/main.o $(OBJECTS) | $(BINDIR)
 	$(CC) $(CFLAGS) $^ $(LDFLAGS) $(LDLIBS) -o $@
 
+$(VBOX_TARGET): $(BUILDDIR)/vbox_resize_main.o $(BUILDDIR)/vbox_resize.o | $(BINDIR)
+	$(CC) $(CFLAGS) $^ $(LDFLAGS) -o $@
+
 $(BUILDDIR)/main.o: $(SRCDIR)/main.c include/version.h $(FLAGS_STAMP) | $(BUILDDIR)
 	@mkdir -p $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -MMD -MP -c $< -o $@
@@ -88,7 +94,7 @@ $(BINDIR):
 $(BUILDDIR)/test_%: $(TESTDIR)/test_%.c $(OBJECTS) | $(BUILDDIR)
 	$(CC) $(CFLAGS) $(INCLUDES) -MMD -MP $< $(OBJECTS) $(LDFLAGS) $(LDLIBS) -o $@
 
-test: version $(TARGET) $(TEST_BINS)
+test: version $(TARGET) $(VBOX_TARGET) $(TEST_BINS)
 	@echo "--- Running Test Suite ---"
 	@for t in $(TEST_BINS); do \
 		echo "Executing $$t..."; \
@@ -177,4 +183,4 @@ clean:
 	rm -rf $(BUILDDIR) $(BINDIR) include/version.h *.gcda *.gcno
 
 # Header dependencies written by -MMD: a changed header rebuilds every object that includes it.
--include $(OBJECTS:.o=.d) $(BUILDDIR)/main.d $(TEST_BINS:=.d)
+-include $(OBJECTS:.o=.d) $(BUILDDIR)/main.d $(BUILDDIR)/vbox_resize_main.d $(TEST_BINS:=.d)

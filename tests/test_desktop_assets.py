@@ -130,7 +130,8 @@ class DesktopAssets(unittest.TestCase):
             text = f.read()
         order = [text.index(k) for k in ("xsetroot", "rm -f /tmp/bootle-gui.ready /tmp/bootle-splash.pid",
                                          "/usr/local/bin/bootle-splash --timeout 12", "xfconf-query",
-                                         "/usr/local/bin/bootle-display-autoresize", "exec startxfce4")]
+                                         "/usr/local/bin/bootle-display-autoresize",
+                                         "/usr/local/bin/bootle-vbox-resize > /dev/null 2>&1 &", "exec startxfce4")]
         self.assertEqual(order, sorted(order))
 
     def test_display_autoresize_once_and_hotplug(self):
@@ -170,6 +171,8 @@ class DesktopAssets(unittest.TestCase):
         for pkg in ("spice-vdagent", "open-vm-tools-desktop", "xserver-xorg-video-qxl", "xserver-xorg-video-vmware"):
             self.assertIn(pkg, pkgs)
         self.assertIn("bootle-display-autoresize", text)
+        self.assertIn('install -m 755 "${ROOTFS_DIR}/tmp/bootle-src/bin/bootle-vbox-resize" "${ROOTFS_DIR}/usr/local/bin/bootle-vbox-resize"', text)
+        self.assertIn("in_chroot /usr/local/bin/bootle-vbox-resize --help", text)
         for bad in ("udisks2", "gvfs", "thunar-volman"):
             self.assertNotIn(bad, pkgs)
 

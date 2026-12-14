@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **VirtualBox guest auto-resize daemon (`bootle-vbox-resize`)**: standalone C11 helper using the upstream Linux kernel `/dev/vboxguest` driver (`VMMDEV_GUEST_SUPPORTS_GRAPHICS` + `VMMDEV_EVENT_DISPLAY_CHANGE_REQUEST`) and a pure-C 60 Hz CVT reduced-blanking modeline generator applied via `xrandr`, enabling VirtualBox's **Auto-resize Guest Display** out of the box on Debian 12 without VirtualBox Guest Additions.
+
 ### Fixed
 - **Live desktop terminal**: `xfce4-terminal` windows keep their titlebar and borders (`MiscBordersDefault=TRUE`), so they can be moved, minimized and closed; the live system sets `LANG=C.UTF-8` (`/etc/environment`, `/etc/default/locale`, X session) and the terminal encoding to UTF-8, so the TUI's box-drawing glyphs no longer render as `???`.
 
