@@ -410,6 +410,7 @@ class HealthMapPanel(Gtk.Box):
 class BootleWindow(Gtk.ApplicationWindow):
     def __init__(self, app, opts):
         super().__init__(application=app, title="Bootle")
+        self.get_style_context().add_class("bootle-main")
         self.opts = opts
         self.bootle = opts.bootle_bin
         self._bootle_cwd = core.bootle_cwd(self.bootle)

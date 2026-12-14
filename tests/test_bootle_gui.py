@@ -1471,6 +1471,12 @@ class SyntaxTests(unittest.TestCase):
             css = f.read()
         for colour in ("#0f1419", "#161d26", "#253040", "#e6edf3", "#2ea043", "#d29922", "#f85149", "#58a6ff", "#e86f2c"):
             self.assertIn(colour, css)
+        # Orange is scoped to the main window; dialogs (which also carry .background) stay dark.
+        self.assertRegex(css, r"window\.bootle-main[^{]*\{\s*background-color: #e86f2c")
+        self.assertRegex(css, r"dialog\.background[^{]*\{\s*background-color: #161d26")
+        self.assertRegex(css, r"window, \.background \{\s*background-color: #161d26")
+        with open(os.path.join(GUI, "bootle_gui.py")) as f:
+            self.assertIn('add_class("bootle-main")', f.read())
 
 
 class ScreenshotTests(unittest.TestCase):
