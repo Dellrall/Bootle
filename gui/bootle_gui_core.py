@@ -541,6 +541,17 @@ def build_terminal_args(command, which=shutil.which):
     return None
 
 
+def screensaver_idle_seconds(env=None):
+    """Idle seconds before the screensaver starts: BOOTLE_SCREENSAVER_IDLE, default 300, 0 = starts off.
+    Invalid, negative or over-a-day values fall back to 300, as in the TUI."""
+    v = (os.environ if env is None else env).get("BOOTLE_SCREENSAVER_IDLE", "").strip()
+    try:
+        s = int(v) if v else 300
+    except ValueError:
+        return 300
+    return s if 0 <= s <= 86400 else 300
+
+
 def build_screensaver_args(screensaver_bin=None, which=shutil.which):
     """Fullscreen terminal running bootle-screensaver (screensaver_bin if executable, else from PATH); None if
     the screensaver or every terminal is missing."""

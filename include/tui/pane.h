@@ -211,6 +211,7 @@ typedef struct {
     bool scan_enabled[SCAN_MOD_COUNT];
     char scan_quarantine_dir[300];      // "" = no quarantine export for this scan
     bool quarantine;                    // F7: export flagged files to <report storage>/quarantine
+    bool screensaver_enabled;           // F9: start the screensaver after the idle timeout
 
     // Persistence state: luks_unlocked = scan target opened via F3; persist = report storage on the boot USB
     bool luks_unlocked;

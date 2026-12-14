@@ -613,11 +613,11 @@ on the unlocked report storage, else to
 (RAM only, lost at power-off).
 .TP
 .B F9
-Show the BOOTLE logo screensaver until any key is pressed; a running scan keeps
-going behind it.
-It also starts after 5 minutes without input when no scan runs and no dialog
-is open (see
-.BR BOOTLE_SCREENSAVER_IDLE ).
+Turn the idle screensaver on or off.
+When on, the BOOTLE logo screensaver starts after 5 minutes without input
+when no scan runs and no dialog is open (see
+.BR BOOTLE_SCREENSAVER_IDLE ),
+and any key returns.
 The live desktop has the same screensaver as
 .BR bootle\-screensaver .
 .TP
@@ -845,9 +845,13 @@ run the TUI keyboard only, as with
 .BR \-\-no\-mouse .
 .TP
 .B BOOTLE_SCREENSAVER_IDLE
-Seconds without input before the TUI starts the screensaver; default 300,
+Seconds without input before the TUI and
+.B bootle\-gui
+start the screensaver; default 300,
 .B 0
-never.
+starts with it off
+.RB ( F9
+then turns it on at 300).
 .TP
 .B NO_COLOR
 When set, print no colors.

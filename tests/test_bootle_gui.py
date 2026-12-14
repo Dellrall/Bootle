@@ -256,6 +256,13 @@ class CaseIdTests(unittest.TestCase):
 
 
 class ScreensaverTests(unittest.TestCase):
+    def test_idle_seconds(self):
+        self.assertEqual(core.screensaver_idle_seconds({}), 300)
+        self.assertEqual(core.screensaver_idle_seconds({"BOOTLE_SCREENSAVER_IDLE": "0"}), 0)
+        self.assertEqual(core.screensaver_idle_seconds({"BOOTLE_SCREENSAVER_IDLE": "60"}), 60)
+        for bad in ("", "abc", "-5", "1.5", "999999"):
+            self.assertEqual(core.screensaver_idle_seconds({"BOOTLE_SCREENSAVER_IDLE": bad}), 300, bad)
+
     def test_terminal_wraps_screensaver(self):
         which = {"xfce4-terminal": "/usr/bin/xfce4-terminal", "bootle-screensaver": "/usr/local/bin/bootle-screensaver"}.get
         self.assertEqual(core.build_screensaver_args(None, which),
