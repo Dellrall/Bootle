@@ -29,6 +29,7 @@ typedef struct {
     live_medium_mode_t live_mode;
     char live_disk[64];         /* whole disk the live medium is on, e.g. "sdb"; "" if unknown */
     bool live_present;
+    bool relabel_pending;       /* toram, live USB gone, a block add seen: look for the label link */
 } usb_monitor_t;
 
 /** Parses one kernel uevent datagram (NUL-separated KEY=VALUE, any header token ignored).
@@ -51,8 +52,13 @@ live_medium_mode_t usb_monitor_detect_live_medium(char *live_disk_out, size_t li
 int usb_monitor_open(usb_monitor_t *mon);
 void usb_monitor_close(usb_monitor_t *mon);
 
-/** Drains pending uevents without blocking. Sets (never clears) the flags; returns the number of block events. */
+/** Drains pending uevents without blocking, then checks the toram label link after a block add. Sets (never clears) the flags;
+ *  returns the number of block events. A backed-mode re-plug never sets live_reinserted. */
 int usb_monitor_poll(usb_monitor_t *mon, bool *drives_changed, bool *live_removed, bool *live_reinserted);
+
+/** toram, live USB gone, relabel_pending (a block add or lost events since): when label_link (/dev/disk/by-label/BOOTLE_LIVE) resolves again, takes its whole disk
+ *  as mon->live_disk (it may come back as sdc, not sdb), marks it present and sets *live_reinserted. */
+bool usb_monitor_check_relabel(usb_monitor_t *mon, const char *label_link, bool *live_reinserted);
 
 /** Applies one parsed event to mon's live state and the flags (what usb_monitor_poll does per event). */
 void usb_monitor_apply_event(usb_monitor_t *mon, const usb_uevent_t *ev, bool *drives_changed, bool *live_removed,

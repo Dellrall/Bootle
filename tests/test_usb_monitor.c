@@ -7,7 +7,10 @@
 #include "logger.h"
 #include "tui/pane.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define UEV(s) (s), sizeof(s) - 1
 
@@ -113,13 +116,49 @@ static void test_live_remove_reinsert(void) {
     ASSERT_TRUE(!rm, "The disk's own remove event does not fire twice");
     usb_uevent_t back = {USB_EVT_ADD, "block", "disk", "sdb"};
     usb_monitor_apply_event(&mon, &back, &ch, &rm, &re);
-    ASSERT_TRUE(re && mon.live_present, "Re-inserted under the same name");
+    ASSERT_TRUE(!re && !mon.live_present, "Backed: a re-plug does not clear the warning (squashfs stays dead)");
+
+    mon.live_mode = LIVE_MEDIUM_TORAM;
+    usb_monitor_apply_event(&mon, &back, &ch, &rm, &re);
+    ASSERT_TRUE(re && mon.live_present, "toram: re-inserted under the same name");
 
     ch = false;
     ASSERT_INT_EQ(usb_monitor_poll(&mon, &ch, &rm, &re), 0, "Poll with no socket is a no-op");
     ASSERT_TRUE(!ch, "No socket: nothing changes");
     usb_monitor_close(&mon);
     TEST_PASS("test_live_remove_reinsert");
+}
+
+static void test_toram_relabel(void) {
+    TEST_START("test_toram_relabel");
+    char dir[] = "/tmp/bootle_relabel_XXXXXX";
+    ASSERT_TRUE(mkdtemp(dir) != NULL, "Temp dir");
+    char dev[128], link[128];
+    snprintf(dev, sizeof(dev), "%s/sdc1", dir);
+    snprintf(link, sizeof(link), "%s/BOOTLE_LIVE", dir);
+    usb_monitor_t mon = {.fd = -1, .live_mode = LIVE_MEDIUM_TORAM, .live_disk = "sdb", .live_present = false};
+    bool re = false;
+    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, link, &re) && !re, "No label link yet");
+    FILE *f = fopen(dev, "w");
+    ASSERT_TRUE(f != NULL, "Fake partition");
+    if (f) fclose(f);
+    ASSERT_INT_EQ(symlink(dev, link), 0, "Label link");
+    mon.live_mode = LIVE_MEDIUM_BACKED;
+    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, link, &re) && !re, "Backed mode ignores the label");
+    mon.live_mode = LIVE_MEDIUM_TORAM;
+    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, link, &re) && !re, "No block add yet (mid-unplug): no re-insert");
+    usb_uevent_t add = {USB_EVT_ADD, "block", "disk", "sdc"};
+    bool ch = false, rm = false;
+    usb_monitor_apply_event(&mon, &add, &ch, &rm, &re);
+    ASSERT_TRUE(mon.relabel_pending && !re, "Add of another name arms the label check");
+    ASSERT_TRUE(usb_monitor_check_relabel(&mon, link, &re) && re && mon.live_present, "toram: label found again");
+    ASSERT_STR_EQ(mon.live_disk, "sdc", "Re-inserted under a new name");
+    re = false;
+    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, link, &re) && !re, "Already present: no repeat");
+    unlink(link);
+    unlink(dev);
+    rmdir(dir);
+    TEST_PASS("test_toram_relabel");
 }
 
 static void test_refresh_keeps_target(void) {
@@ -164,6 +203,7 @@ int main(void) {
     test_parse_live_mount();
     test_dev_matches_disk();
     test_live_remove_reinsert();
+    test_toram_relabel();
     test_refresh_keeps_target();
     TEST_SUMMARY();
     return 0;

@@ -196,15 +196,33 @@ void usb_monitor_apply_event(usb_monitor_t *mon, const usb_uevent_t *ev, bool *d
                              bool *live_reinserted) {
     if (!mon || !ev) return;
     if (drives_changed) *drives_changed = true;
-    /* shortcut: matched by kernel name only; a stick re-plugged as a new name (sdc) is not seen as the live USB. */
+    if (ev->action == USB_EVT_ADD && mon->live_mode == LIVE_MEDIUM_TORAM && !mon->live_present)
+        mon->relabel_pending = true;
+    /* A stick re-plugged under a new name (sdc) is found by its ISO label in usb_monitor_check_relabel. */
     if (!mon->live_disk[0] || !usb_monitor_dev_matches_disk(ev->devname, mon->live_disk)) return;
     if (ev->action == USB_EVT_REMOVE && mon->live_present) {
         mon->live_present = false;
         if (live_removed) *live_removed = true;
-    } else if (ev->action == USB_EVT_ADD && !mon->live_present && strcmp(ev->devname, mon->live_disk) == 0) {
+    } else if (ev->action == USB_EVT_ADD && mon->live_mode == LIVE_MEDIUM_TORAM && !mon->live_present &&
+               strcmp(ev->devname, mon->live_disk) == 0) {
+        /* backed: the dead squashfs loop is not remounted, so a re-plug never clears the warning */
         mon->live_present = true;
         if (live_reinserted) *live_reinserted = true;
     }
+}
+
+bool usb_monitor_check_relabel(usb_monitor_t *mon, const char *label_link, bool *live_reinserted) {
+    if (!mon || !label_link || mon->live_mode != LIVE_MEDIUM_TORAM || mon->live_present || !mon->relabel_pending)
+        return false;
+    char dev[PATH_MAX], disk[sizeof(mon->live_disk)];
+    if (!realpath(label_link, dev)) return false;
+    whole_disk_of(dev, disk, sizeof(disk));
+    if (!disk[0]) return false;
+    memcpy(mon->live_disk, disk, sizeof(disk));
+    mon->live_present = true;
+    mon->relabel_pending = false;
+    if (live_reinserted) *live_reinserted = true;
+    return true;
 }
 
 int usb_monitor_poll(usb_monitor_t *mon, bool *drives_changed, bool *live_removed, bool *live_reinserted) {
@@ -221,6 +239,7 @@ int usb_monitor_poll(usb_monitor_t *mon, bool *drives_changed, bool *live_remove
             if (errno != ENOBUFS) break; /* EAGAIN: drained */
             /* Events lost: rescan anyway, and ask sysfs whether the live disk is still there. */
             if (drives_changed) *drives_changed = true;
+            if (mon->live_mode == LIVE_MEDIUM_TORAM && !mon->live_present) mon->relabel_pending = true;
             if (mon->live_disk[0]) {
                 char path[128];
                 snprintf(path, sizeof(path), "/sys/class/block/%.60s", mon->live_disk);
@@ -238,5 +257,8 @@ int usb_monitor_poll(usb_monitor_t *mon, bool *drives_changed, bool *live_remove
         events++;
         usb_monitor_apply_event(mon, &ev, drives_changed, live_removed, live_reinserted);
     }
+    /* Armed by an add, checked every poll until found: udev makes the link after the kernel add has been read.
+     * Not before an add: mid-unplug the link can still name the whole disk (isohybrid) between partition removes. */
+    usb_monitor_check_relabel(mon, LIVE_ISO_LABEL_LINK, live_reinserted);
     return events;
 }
