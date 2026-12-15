@@ -20,6 +20,7 @@ DEFAULT_OUT = os.path.join(REPO_ROOT, "build", "web-dist")
 WASM_SOURCES = [
     "src/logger.c",
     "src/crypto_utils.c",
+    "src/scan_io.c",
     "src/rules_loader.c",
     "src/mbr_auditor.c",
     "src/elf_analyzer.c",
