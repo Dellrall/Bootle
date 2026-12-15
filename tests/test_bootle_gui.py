@@ -1585,7 +1585,7 @@ class UsbHotplugTests(unittest.TestCase):
                 for path, text in ((cmd, cmdline), (mnt, mounts)):
                     with open(path, "w") as f:
                         f.write(text)
-                return core.detect_live_medium(cmd, mnt)
+                return core.detect_live_medium(cmd, mnt, os.path.join(d, "no-label"))
             medium = "/dev/sdb1 /run/live/medium vfat ro 0 0\n"
             self.assertEqual(detect("quiet", "proc /proc proc rw 0 0\n"), {"mode": "none", "live_disk": None})
             self.assertEqual(detect("boot=live", medium), {"mode": "backed", "live_disk": "/dev/sdb1"})
@@ -1593,6 +1593,46 @@ class UsbHotplugTests(unittest.TestCase):
             self.assertEqual(detect("boot=live toram", medium), {"mode": "toram", "live_disk": "/dev/sdb1"})
             self.assertEqual(core.detect_live_medium(os.path.join(d, "no"), os.path.join(d, "no")),
                              {"mode": "none", "live_disk": None})
+            dev, link = os.path.join(d, "sdc1"), os.path.join(d, "BOOTLE_LIVE")
+            open(dev, "w").close()
+            os.symlink(dev, link)
+            detect("boot=live toram", "")
+            self.assertEqual(core.detect_live_medium(cmd, mnt, link), {"mode": "toram", "live_disk": dev})
+            with open(cmd, "w") as f:
+                f.write("boot=live")
+            self.assertEqual(core.detect_live_medium(cmd, mnt, link), {"mode": "none", "live_disk": None})
+
+    def test_check_toram_reinserted(self):
+        with tempfile.TemporaryDirectory() as d:
+            dev, link = os.path.join(d, "sdc1"), os.path.join(d, "BOOTLE_LIVE")
+            toram = {"mode": "toram", "live_disk": "/dev/sdb1"}
+            self.assertIsNone(core.check_toram_reinserted(toram, link))
+            open(dev, "w").close()
+            os.symlink(dev, link)
+            self.assertEqual(core.check_toram_reinserted(toram, link), dev)  # back under a new name
+            self.assertIsNone(core.check_toram_reinserted({"mode": "backed", "live_disk": "/dev/sdb1"}, link))
+            self.assertIsNone(core.check_toram_reinserted(None, link))
+
+    def test_kernel_power_fallback(self):
+        for bad in ("halt", "", None):
+            with mock.patch.object(core.ctypes, "CDLL") as cdll, mock.patch.object(core.os, "sync") as sync:
+                with self.assertRaises(ValueError):
+                    core.kernel_power_fallback(bad)
+                cdll.assert_not_called()
+                sync.assert_not_called()
+        for action, cmd in (("reboot", 0x01234567), ("poweroff", 0x4321FEDC)):
+            with mock.patch.object(core.ctypes, "CDLL") as cdll, mock.patch.object(core.os, "sync") as sync:
+                cdll.return_value.reboot.return_value = 0
+                core.kernel_power_fallback(action)
+                sync.assert_called_once_with()
+                cdll.assert_called_once_with(None, use_errno=True)
+                cdll.return_value.reboot.assert_called_once_with(cmd)
+        with mock.patch.object(core.ctypes, "CDLL") as cdll, mock.patch.object(core.os, "sync"), \
+                mock.patch.object(core.ctypes, "get_errno", return_value=1):
+            cdll.return_value.reboot.return_value = -1
+            with self.assertRaises(OSError) as cm:
+                core.kernel_power_fallback("reboot")
+            self.assertEqual(cm.exception.errno, 1)
 
     def test_classify_usb_event(self):
         backed = {"mode": "backed", "live_disk": "/dev/sdb1"}
@@ -1610,9 +1650,11 @@ class UsbHotplugTests(unittest.TestCase):
         self.assertEqual(r, {"refresh_drives": True, "live_removed": True, "live_reinserted": False, "toram": False})
         r = core.classify_usb_event(ev("remove", "/dev/sdb2"), toram)
         self.assertEqual(r, {"refresh_drives": True, "live_removed": True, "live_reinserted": False, "toram": True})
+        r = core.classify_usb_event(ev("add", "sdb"), toram)
+        self.assertTrue(r["live_reinserted"] and not r["live_removed"])
+        r = core.classify_usb_event(ev("add", "sdb"), backed)  # the dead squashfs is not remounted
+        self.assertFalse(r["live_reinserted"] or r["live_removed"])
         for info in (backed, toram):
-            r = core.classify_usb_event(ev("add", "sdb"), info)
-            self.assertTrue(r["live_reinserted"] and not r["live_removed"])
             self.assertFalse(core.classify_usb_event(ev("change", "sdb"), info)["live_removed"])
         self.assertFalse(core.classify_usb_event(ev("remove", "sdb1"), none)["live_removed"])
         self.assertFalse(core.classify_usb_event(None, backed)["refresh_drives"])

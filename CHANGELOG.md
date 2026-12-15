@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Real-time USB hotplug auto-refresh & Live USB removal warning (TUI, GUI, and Live ISO)**:
   - Pure-C11 `NETLINK_KOBJECT_UEVENT` block-device monitor (`src/usb_monitor.c`) and Python GUI netlink listener automatically detect newly plugged-in or unplugged USB drives and refresh the drive list (and `BOOTLE_DATA` storage state) in real time with a ~400–450 ms debounce, deferring refreshes while a scan is active. Added `F2` manual drive refresh in the TUI.
   - Detects when the Bootle Live USB is unplugged: displays a high-contrast in-RAM warning modal/banner in SquashFS-backed mode (offering **Continue in RAM (Risky)** or **Restart / Power**) or a calm RAM-mode notice when booted with `toram`.
+  - `toram` mode finds the stick by its `BOOTLE_LIVE` label, so it is recognized when re-inserted under a new name (`sdb` -> `sdc`). In SquashFS-backed mode the warning now says a restart is required (re-inserting does not restore the running system) and is no longer cleared by a re-plug; confirmed Reboot / Power Off fall back to an in-RAM kernel `reboot()` when `systemctl` fails with I/O errors.
   - Added a **`Bootle - Graphical Desktop (Copy to RAM - Safe to Unplug USB)`** (`toram`) GRUB boot option to the Live ISO so the whole SquashFS can be copied to RAM at boot and the USB stick unplugged freely.
 
 ## [1.15.5] - 2026-12-15

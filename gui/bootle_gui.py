@@ -685,18 +685,26 @@ class BootleWindow(Gtk.ApplicationWindow):
         if info["live_removed"] and not self._live_gone:  # one unplug sends remove for each partition, then the disk
             self._live_gone = True
             self.show_live_removed(info["toram"])
-        elif info["live_reinserted"] and self._live_gone:
-            self._live_gone = False
-            self.live_banner.hide()
-            self.append_log("[bootle-gui] Bootle Live USB re-inserted\n")
+        elif info["live_reinserted"] and self._live_gone:  # toram only
+            self._toram_back(self._live["live_disk"])
         if info["refresh_drives"]:
             if self._hotplug_timer:
                 GLib.source_remove(self._hotplug_timer)
             self._hotplug_timer = GLib.timeout_add(450, self._on_hotplug_settled)
         return False
 
+    def _toram_back(self, dev):
+        self._live["live_disk"] = dev
+        self._live_gone = False
+        self.live_banner.hide()
+        self.append_log("[bootle-gui] Bootle Live USB re-inserted as %s\n" % dev)
+
     def _on_hotplug_settled(self):
         self._hotplug_timer = None
+        if self._live_gone and self._live["mode"] == "toram":
+            dev = core.check_toram_reinserted(self._live)  # udev has made the label link by now
+            if dev:
+                self._toram_back(dev)
         if self.proc is not None:
             self._pending_drive_refresh = True
         else:
@@ -727,7 +735,8 @@ class BootleWindow(Gtk.ApplicationWindow):
                                            "scanning; BOOTLE_DATA report storage is unavailable until re-inserted.")
         else:
             self.live_banner_text.set_text("Bootle Live USB was unplugged while the system is still reading from it. "
-                                           "Re-insert the USB stick or restart to avoid I/O errors.")
+                                           "Restart required: re-inserting the stick does not restore the running "
+                                           "system.")
         self.live_banner.show()
         self.append_log("[bootle-gui] Bootle Live USB unplugged (%s)\n" % ("running in RAM" if toram else "backed"))
         if toram:
@@ -735,8 +744,9 @@ class BootleWindow(Gtk.ApplicationWindow):
         dlg = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.WARNING,
                                 buttons=Gtk.ButtonsType.NONE, text="Bootle Live USB unplugged")
         dlg.format_secondary_text(
-            "The running system still reads programs and files from the USB stick. Until it is re-inserted, "
-            "scans and tools may fail with I/O errors or freeze. Re-insert the stick, or restart.\n\n"
+            "The running system still reads programs and files from the USB stick. Re-inserting it does not "
+            "restore the running filesystem: uncached programs and scans may fail with I/O errors or freeze. "
+            "Restart is required.\n\n"
             "To unplug the stick freely, boot the \"Copy to RAM (toram)\" GRUB option next time.")
         dlg.add_buttons("Continue in RAM (Risky)", Gtk.ResponseType.CANCEL, "Restart / Power", Gtk.ResponseType.OK)
         resp = dlg.run()
@@ -2305,7 +2315,17 @@ class BootleWindow(Gtk.ApplicationWindow):
                     self.on_cancel()
                 elif want_lock:
                     self.lock_storage_now()
-                spawn(argv)
+                try:
+                    # negative: killed by a signal, i.e. the shutdown is already under way
+                    ok = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL, timeout=30).returncode <= 0
+                except (OSError, subprocess.TimeoutExpired):
+                    ok = False
+                if not ok and not self.mock:  # systemctl lives on the squashfs: EIO once the backed USB is pulled
+                    try:
+                        core.kernel_power_fallback(key)
+                    except OSError as e:
+                        self.message("Could not %s" % verb, str(e))
 
     def lock_storage_now(self):
         """Lock BOOTLE_DATA before leaving; waits, since a power-off right after must not race the unmount."""

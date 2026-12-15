@@ -9,6 +9,7 @@ import base64
 import binascii
 import collections
 import csv
+import ctypes
 import datetime
 import hashlib
 import io
@@ -1842,7 +1843,10 @@ def dev_matches_disk(devname, live_disk):
     return bool(live_disk) and base_disk_name(devname) == base_disk_name(live_disk)
 
 
-def detect_live_medium(cmdline_path="/proc/cmdline", mounts_path="/proc/mounts"):
+LIVE_LABEL_LINK = "/dev/disk/by-label/BOOTLE_LIVE"  # -volid in build_iso.sh
+
+
+def detect_live_medium(cmdline_path="/proc/cmdline", mounts_path="/proc/mounts", label_link=LIVE_LABEL_LINK):
     """{"mode": "none" | "toram" | "backed", "live_disk": "/dev/..." or None} for the running live system."""
     def read(path):
         try:
@@ -1852,6 +1856,9 @@ def detect_live_medium(cmdline_path="/proc/cmdline", mounts_path="/proc/mounts")
             return ""
     disk = parse_live_medium_source(read(mounts_path))
     if cmdline_has_toram(read(cmdline_path)):
+        # toram often leaves /run/live/medium unmounted; the ISO label still names the stick
+        if disk is None and os.path.exists(label_link):
+            disk = os.path.realpath(label_link)
         return {"mode": "toram", "live_disk": disk}
     return {"mode": "backed" if disk else "none", "live_disk": disk}
 
@@ -1864,5 +1871,29 @@ def classify_usb_event(event, live_info):
                                                              (live_info or {}).get("live_disk"))
     return {"refresh_drives": action in UEVENT_ACTIONS,
             "live_removed": live and action == "remove",
-            "live_reinserted": live and action == "add",
+            # backed: the dead squashfs loop is not remounted, so a re-plug never clears the warning
+            "live_reinserted": live and action == "add" and mode == "toram",
             "toram": mode == "toram"}
+
+
+def check_toram_reinserted(live_info, label_link=LIVE_LABEL_LINK):
+    """toram: the /dev path the BOOTLE_LIVE label points at now (it may come back as sdc, not sdb), else None."""
+    if (live_info or {}).get("mode") != "toram" or not os.path.exists(label_link):
+        return None
+    return os.path.realpath(label_link)
+
+
+LINUX_REBOOT_CMD_RESTART = 0x01234567
+LINUX_REBOOT_CMD_POWER_OFF = 0x4321FEDC
+
+
+def kernel_power_fallback(action):
+    """sync + reboot(2) for 'reboot'/'poweroff' when systemctl cannot run (squashfs EIO after the backed USB
+    was pulled). Raises ValueError for another action, OSError when the kernel refuses (not root)."""
+    cmd = {"reboot": LINUX_REBOOT_CMD_RESTART, "poweroff": LINUX_REBOOT_CMD_POWER_OFF}.get(action)
+    if cmd is None:
+        raise ValueError("unknown power action: %r" % (action,))
+    os.sync()
+    if ctypes.CDLL(None, use_errno=True).reboot(cmd) != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err))

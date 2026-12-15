@@ -27,6 +27,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/reboot.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -441,14 +442,16 @@ static void render_encrypted_modal(tui_app_state_t *app, int rows, int cols) {
     }
 }
 
-/* The squashfs root still reads from the unplugged stick: say so, never power off from here. */
+/* The squashfs root still reads from the unplugged stick: say so, never power off from here.
+ * A re-plug does not remount the dead squashfs loop device, so only a restart recovers. */
 static void render_live_usb_modal(int rows, int cols) {
     static const char *const lines[] = {
         "The Bootle Live USB was unplugged while this system",
-        "still reads its programs from it. Continuing risks",
-        "SquashFS I/O errors and crashes.",
+        "still reads its programs from it. Uncached programs",
+        "and scans may fail with I/O errors or freeze.",
         "",
-        "Re-insert the USB now, or reboot. Next time, boot the",
+        "Restart required: re-inserting the USB does not",
+        "restore the running system. Next time, boot the",
         "\"Copy to RAM (toram)\" entry to unplug the USB freely.",
     };
     enum { N = (int)(sizeof(lines) / sizeof(lines[0])) };
@@ -1036,17 +1039,15 @@ int tui_app_run(bootle_context_t *ctx) {
             app.live_usb_removed = true;
             app.show_live_usb_modal = true;
             tui_app_append_log(&app, LOG_LEVEL_CRITICAL, NULL,
-                               "Bootle Live USB removed while the system still reads from it: re-insert it or reboot.");
+                               "Bootle Live USB removed while the system still reads from it: restart required.");
         } else if (live_removed && usb_mon.live_mode == LIVE_MEDIUM_TORAM) {
             snprintf(app.status_msg, sizeof(app.status_msg),
                      "Bootle USB unplugged - running in RAM (safe to continue; BOOTLE_DATA unavailable)");
             tui_app_append_log(&app, LOG_LEVEL_INFO, NULL, app.status_msg);
         }
-        if (live_reinserted && app.live_usb_removed) {
-            app.live_usb_removed = false;
-            app.show_live_usb_modal = false;
-            tui_app_append_log(&app, LOG_LEVEL_INFO, NULL, "Bootle Live USB re-inserted.");
-            snprintf(app.status_msg, sizeof(app.status_msg), "Bootle Live USB re-inserted.");
+        if (live_reinserted) { /* toram only: a backed-mode warning stays until restart */
+            snprintf(app.status_msg, sizeof(app.status_msg), "Bootle Live USB re-inserted as /dev/%s.", usb_mon.live_disk);
+            tui_app_append_log(&app, LOG_LEVEL_INFO, NULL, app.status_msg);
         }
         if (app.screenshot_due_ms) {
             long left = app.screenshot_due_ms - mono_ms();
@@ -1149,7 +1150,14 @@ int tui_app_run(bootle_context_t *ctx) {
                     fflush(stdout);
                     int res = system(c == 'p' ? "systemctl poweroff -i 2>/dev/null || poweroff -f 2>/dev/null || halt -p 2>/dev/null"
                                               : "systemctl reboot -i 2>/dev/null || reboot -f 2>/dev/null");
-                    (void)res;
+                    /* All of those live on the squashfs: with the backed Live USB pulled they fail with EIO.
+                     * The reboot syscall needs nothing from disk. Never in mock mode. */
+                    /* a signal (systemd stopping us mid-shutdown) is not a failure */
+                    bool failed = res == -1 || (WIFEXITED(res) && WEXITSTATUS(res) != 0);
+                    if (failed && !(ctx && ctx->mock_drives)) {
+                        sync();
+                        reboot(c == 'p' ? RB_POWER_OFF : RB_AUTOBOOT);
+                    }
                     exit(0);
                 } else if (event.type == KEY_ESC || event.type == KEY_F10 || (event.type == KEY_CHAR && (event.ch == 'n' || event.ch == 'N'))) {
                     app.exit_confirm = 0;
@@ -1178,7 +1186,7 @@ int tui_app_run(bootle_context_t *ctx) {
             if (app.show_live_usb_modal) {
                 if (event.type == KEY_ENTER || event.type == KEY_ESC || (event.type == KEY_CHAR && (event.ch == 'c' || event.ch == 'C'))) {
                     app.show_live_usb_modal = false;
-                    snprintf(app.status_msg, sizeof(app.status_msg), "Live USB removed: running on is risky. Re-insert it or reboot (F10).");
+                    snprintf(app.status_msg, sizeof(app.status_msg), "Live USB removed: restart required (F10); re-inserting it does not help.");
                 } else if (event.type == KEY_F10 || (event.type == KEY_CHAR && (event.ch == 'r' || event.ch == 'R'))) {
                     app.show_live_usb_modal = false; /* the exit menu still asks before rebooting */
                     app.show_exit_modal = true;
