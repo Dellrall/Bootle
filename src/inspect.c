@@ -31,15 +31,20 @@ static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
 static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 static uint64_t rd64(const uint8_t *p) { return rd32(p) | (uint64_t)rd32(p + 4) << 32; }
 
-static const char *machine_name(uint16_t m) {
-    switch (m) {
-        case 0x8664: case 62: return "x86-64";
-        case 0x14c: case 3: return "i386";
-        case 0xaa64: case 183: return "ARM64";
-        case 0x1c0: case 0x1c4: case 40: return "ARM";
-        case 0x5064: case 243: return "RISC-V";
-        default: return "unknown machine";
-    }
+/* PE and ELF machine numbers: display name for the format line, short tag for s->arch. */
+static const struct { uint16_t m[4]; const char *name, *tag; } ARCHES[] = {
+    {{0x8664, 62}, "x86-64", "x86_64"},
+    {{0x14c, 3}, "i386", "i386"},
+    {{0xaa64, 183}, "ARM64", "arm64"},
+    {{0x1c0, 0x1c4, 40}, "ARM", "arm"},
+    {{0x5032, 0x5064, 0x5128, 243}, "RISC-V", "riscv"},
+};
+
+static const char *arch_lookup(uint16_t m, bool tag) {
+    for (size_t i = 0; m && i < sizeof(ARCHES) / sizeof(ARCHES[0]); i++)
+        for (size_t k = 0; k < 4; k++)
+            if (ARCHES[i].m[k] == m) return tag ? ARCHES[i].tag : ARCHES[i].name;
+    return tag ? "" : "unknown machine";
 }
 
 static void add_region(inspect_sample_t *s, const char *name, uint64_t off, uint64_t size, bool exec) {
@@ -60,7 +65,7 @@ static bool map_pe(inspect_sample_t *s) {
     if (pe > s->len - 24 || memcmp(d + pe, "PE\0\0", 4) != 0) return false;
     uint16_t machine = rd16(d + pe + 4), nsec = rd16(d + pe + 6), opt = rd16(d + pe + 20);
     uint16_t magic = s->len - (pe + 24) >= 2 ? rd16(d + pe + 24) : 0;
-    snprintf(s->format, sizeof(s->format), "%s %s", magic == 0x20b ? "PE32+" : "PE32", machine_name(machine));
+    snprintf(s->format, sizeof(s->format), "%s %s", magic == 0x20b ? "PE32+" : "PE32", arch_lookup(machine, false));
     size_t tab = (size_t)pe + 24 + opt;
     for (uint16_t i = 0; i < nsec && tab <= s->len && (s->len - tab) / 40 > i; i++) {
         const uint8_t *h = d + tab + (size_t)i * 40;
@@ -77,7 +82,7 @@ static bool map_elf_buf(inspect_sample_t *s, const uint8_t *buf, size_t len) {
     elf_binary_info_t *e = calloc(1, sizeof(*e));
     if (!e) return true;
     if (buf && len > 0 && elf_parse_buffer(buf, len, e) == BOOTLE_OK) {
-        snprintf(s->format, sizeof(s->format), "ELF%s %s", e->is_64bit ? "64" : "32", machine_name(e->machine_type));
+        snprintf(s->format, sizeof(s->format), "ELF%s %s", e->is_64bit ? "64" : "32", arch_lookup(e->machine_type, false));
         for (int i = 0; i < e->section_count && i < MAX_ELF_SECTIONS; i++) {
             const elf_section_info_t *c = &e->sections[i];
             if (c->type == 0 || c->type == SHT_NOBITS_ || c->size == 0) continue;
@@ -102,17 +107,6 @@ static bool map_mbr(inspect_sample_t *s) {
 }
 
 /* ---- arch, entry point, imports, signer: every offset comes from the file and is checked against len ---- */
-
-static const char *arch_tag(uint16_t m) {
-    switch (m) {
-        case 0x8664: case 62: return "x86_64";
-        case 0x14c: case 3: return "i386";
-        case 0xaa64: case 183: return "arm64";
-        case 0x1c0: case 0x1c4: case 40: return "arm";
-        case 0x5032: case 0x5064: case 0x5128: case 243: return "riscv";
-        default: return "";
-    }
-}
 
 /* The NUL-terminated string at off as printable ASCII ('?' for other bytes), cut to n - 1; false when empty. */
 static bool cstr(const uint8_t *buf, size_t len, uint64_t off, char *dst, size_t n) {
@@ -183,7 +177,7 @@ static bool meta_pe(const uint8_t *buf, size_t len, inspect_sample_t *s) {
     if (len < 0x40 || buf[0] != 'M' || buf[1] != 'Z') return false;
     uint32_t pe = rd32(buf + 0x3c);
     if (pe > len - 24 || memcmp(buf + pe, "PE\0\0", 4) != 0) return false;
-    snprintf(s->arch, sizeof(s->arch), "%s", arch_tag(rd16(buf + pe + 4)));
+    snprintf(s->arch, sizeof(s->arch), "%s", arch_lookup(rd16(buf + pe + 4), true));
     size_t opt = (size_t)pe + 24, optlen = rd16(buf + pe + 20);
     pe_t p = { buf, len, opt + optlen, rd16(buf + pe + 6), 0 };
     if (p.tab > len || optlen < 64 || len - opt < 64) return true;
@@ -284,12 +278,12 @@ static void elf_undef(inspect_sample_t *s, const elf_t *e) {
     }
 }
 
-/* shortcut: little-endian ELF only (every arch_tag target is LE); add a byte-order flag if BE images matter. */
+/* shortcut: little-endian ELF only (every ARCHES target is LE); add a byte-order flag if BE images matter. */
 static bool meta_elf(const uint8_t *buf, size_t len, inspect_sample_t *s) {
     if (len < 52 || memcmp(buf, "\x7f" "ELF", 4) != 0) return false;
     elf_t e = { buf, len, buf[4] == 2, 0, 0, 0 };
     if (buf[5] != 1 || (e.is64 && len < 64)) return true;
-    snprintf(s->arch, sizeof(s->arch), "%s", arch_tag(rd16(buf + 18)));
+    snprintf(s->arch, sizeof(s->arch), "%s", arch_lookup(rd16(buf + 18), true));
     e.phoff = ew(&e, buf, 28, 32);
     e.phent = rd16(buf + (e.is64 ? 54 : 42));
     e.phnum = rd16(buf + (e.is64 ? 56 : 44));
@@ -346,15 +340,6 @@ static ssize_t read_at(int fd, uint8_t *dst, size_t n, uint64_t off) {
         got += (size_t)r;
     }
     return (ssize_t)got;
-}
-
-static void fmt_hex(const uint8_t *in, size_t n, char *out) {
-    static const char HEX[] = "0123456789abcdef";
-    for (size_t i = 0; i < n; i++) {
-        out[i * 2] = HEX[in[i] >> 4];
-        out[i * 2 + 1] = HEX[in[i] & 0x0fu];
-    }
-    out[n * 2] = '\0';
 }
 
 bootle_error_t inspect_capture(const char *root, const char *path, uint64_t max_bytes, inspect_sample_t *out) {
@@ -434,15 +419,15 @@ bootle_error_t inspect_capture_at(const char *root, const char *path, uint64_t o
         uint8_t h[32];
 #ifdef __EMSCRIPTEN__
         sha256_final(&sh, h);
-        fmt_hex(h, 32, out->sha256);
+        bytes_to_hex(h, 32, out->sha256);
         md5_final(&m5, h);
-        fmt_hex(h, 16, out->md5);
+        bytes_to_hex(h, 16, out->md5);
 #else
         unsigned int hlen = 0;
         if (EVP_DigestFinal_ex(sh, h, &hlen) != 1 || hlen != 32) goto io_error;
-        fmt_hex(h, 32, out->sha256);
+        bytes_to_hex(h, 32, out->sha256);
         if (EVP_DigestFinal_ex(m5, h, &hlen) != 1 || hlen != 16) goto io_error;
-        fmt_hex(h, 16, out->md5);
+        bytes_to_hex(h, 16, out->md5);
         EVP_MD_CTX_free(sh);
         EVP_MD_CTX_free(m5);
         sh = m5 = NULL;

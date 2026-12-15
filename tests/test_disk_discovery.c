@@ -4,6 +4,7 @@
  */
 #include "test_framework.h"
 #include "disk_mount.h"
+#include "crypto_utils.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -265,6 +266,29 @@ static void test_fs_magic_probing(void) {
 
     remove(tmp_img);
     TEST_PASS("test_fs_magic_probing");
+}
+
+static void test_label_control_scrub(void) {
+    TEST_START("test_label_control_scrub");
+    const char *tmp_img = "/tmp/test_bootle_label_scrub.img";
+    FILE *fp = fopen(tmp_img, "wb");
+    ASSERT_TRUE(fp != NULL, "Create scrub probe image");
+    uint8_t img[2048] = {0};
+    img[1024 + 56] = 0x53; // ext4 magic 0xEF53
+    img[1024 + 57] = 0xEF;
+    memcpy(&img[1024 + 120], "ev\x1b]0;pwn\x07il", 12); // OSC title-set in the volume label
+    fwrite(img, 1, sizeof(img), fp);
+    fclose(fp);
+    char fs_type[32], label[64];
+    ASSERT_INT_EQ(disk_probe_fs_magic(tmp_img, fs_type, sizeof(fs_type), label, sizeof(label)), BOOTLE_OK,
+                  "Hostile-label probe return");
+    ASSERT_STR_EQ(label, "ev?]0;pwn?il", "Escape bytes in label replaced");
+    remove(tmp_img);
+
+    char s[] = "a\tb\nc\x7f d\x9b e\xc2\x9b f\xc3\xa9 g\xe2\x80\x94";
+    str_scrub_controls(s);
+    ASSERT_STR_EQ(s, "a\tb?c? d? e?? f\xc3\xa9 g\xe2\x80\x94", "C0/C1 scrubbed, tab and UTF-8 kept");
+    TEST_PASS("test_label_control_scrub");
 }
 
 static void test_luks_invalid_mapper_name(void) {
@@ -563,6 +587,7 @@ int main(void) {
     test_discovery_without_mock();
     test_nonroot_denied();
     test_fs_magic_probing();
+    test_label_control_scrub();
     test_luks_invalid_mapper_name();
     test_exec_argv_stdin_verbatim();
     test_exec_sigpipe_thread_local();

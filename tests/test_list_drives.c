@@ -28,7 +28,7 @@ static void test_escaping(void) {
     snprintf(res.partitions[0].fs_type, sizeof(res.partitions[0].fs_type), "crypto_luks");
     snprintf(res.partitions[0].label, sizeof(res.partitions[0].label), "a\"b\\c\x01\nd\xff" "\xc3\xa9");
     const char *j = to_json(&res);
-    ASSERT_TRUE(strstr(j, "\"label\":\"a\\\"b\\\\c\\u0001\\u000ad\\ufffd\xc3\xa9\"") != NULL,
+    ASSERT_TRUE(strstr(j, "\"label\":\"a\\\"b\\\\c\\u0001\\nd\\ufffd\xc3\xa9\"") != NULL,
                 "Quotes, backslashes and control bytes are escaped, bad UTF-8 replaced, good UTF-8 kept");
     ASSERT_TRUE(strstr(j, "\"is_encrypted\":true") != NULL, "crypto_LUKS in any case is encrypted");
     for (const unsigned char *p = (const unsigned char *)j; *p; p++)

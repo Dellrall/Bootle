@@ -71,17 +71,6 @@ static void zc_encrypt(zc_keys_t *k, uint8_t *buf, size_t len) {
 static void put16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static void put32(uint8_t *p, uint32_t v) { put16(p, v & 0xFFFFu); put16(p + 2, v >> 16); }
 
-static bool write_all(int fd, const uint8_t *b, size_t n) {
-    while (n > 0) {
-        ssize_t w = write(fd, b, n);
-        if (w < 0 && errno == EINTR) continue;
-        if (w <= 0) return false;
-        b += w;
-        n -= (size_t)w;
-    }
-    return true;
-}
-
 static ssize_t read_full(int fd, uint8_t *b, size_t n) {
     size_t got = 0;
     while (got < n) {
@@ -156,7 +145,7 @@ static bootle_error_t copy_encrypted(quarantine_t *q, int in, uint32_t size, uin
     }
     hdr[11] = (uint8_t)(crc >> 24);
     zc_encrypt(&k, hdr, sizeof(hdr));
-    if (!write_all(q->fd, hdr, sizeof(hdr))) return BOOTLE_ERR_IO;
+    if (!fd_write_all(q->fd, hdr, sizeof(hdr))) return BOOTLE_ERR_IO;
 
     uint32_t left = size;
     while (left > 0) {
@@ -164,7 +153,7 @@ static bootle_error_t copy_encrypted(quarantine_t *q, int in, uint32_t size, uin
         ssize_t r = read_full(in, buf, want);
         if (r != (ssize_t)want) return BOOTLE_ERR_IO;  /* file changed between passes */
         zc_encrypt(&k, buf, want);
-        if (!write_all(q->fd, buf, want)) return BOOTLE_ERR_IO;
+        if (!fd_write_all(q->fd, buf, want)) return BOOTLE_ERR_IO;
         left -= (uint32_t)want;
     }
     return BOOTLE_OK;
@@ -228,7 +217,7 @@ bootle_error_t quarantine_add(quarantine_t *q, const char *prefix, const char *r
         put32(lh + 18, (uint32_t)size + 12);
         put32(lh + 22, (uint32_t)size);
         put16(lh + 26, (uint32_t)nlen);
-        if (!write_all(q->fd, lh, sizeof(lh)) || !write_all(q->fd, (const uint8_t *)name, nlen)) e = BOOTLE_ERR_IO;
+        if (!fd_write_all(q->fd, lh, sizeof(lh)) || !fd_write_all(q->fd, (const uint8_t *)name, nlen)) e = BOOTLE_ERR_IO;
         if (e == BOOTLE_OK) e = copy_encrypted(q, in, (uint32_t)size, crc, buf);
         if (e == BOOTLE_OK) {
             q_entry_t *en = &q->e[q->count++];
@@ -273,7 +262,7 @@ int quarantine_close(quarantine_t *q, char *zip_path, size_t zip_path_len) {
             put16(ch + 28, (uint32_t)nlen);
             put32(ch + 38, (uint32_t)(S_IFREG | 0400) << 16);
             put32(ch + 42, en->offset);
-            ok = write_all(q->fd, ch, sizeof(ch)) && write_all(q->fd, (const uint8_t *)en->name, nlen);
+            ok = fd_write_all(q->fd, ch, sizeof(ch)) && fd_write_all(q->fd, (const uint8_t *)en->name, nlen);
             q->off += 46 + nlen;
         }
         uint8_t eocd[22] = {0};
@@ -282,7 +271,7 @@ int quarantine_close(quarantine_t *q, char *zip_path, size_t zip_path_len) {
         put16(eocd + 10, (uint32_t)q->count);
         put32(eocd + 12, (uint32_t)(q->off - cd_start));
         put32(eocd + 16, (uint32_t)cd_start);
-        ok = ok && write_all(q->fd, eocd, sizeof(eocd)) && fsync(q->fd) == 0 && fchmod(q->fd, 0400) == 0;
+        ok = ok && fd_write_all(q->fd, eocd, sizeof(eocd)) && fsync(q->fd) == 0 && fchmod(q->fd, 0400) == 0;
         if (close(q->fd) != 0) ok = false;
         if (!ok) {
             LOG_ERROR("Failed to finish quarantine archive %s", q->path);

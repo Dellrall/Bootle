@@ -170,6 +170,9 @@ echo "msr" > "${ROOTFS_DIR}/etc/modules-load.d/bootle.conf"
 # Write blocker: every disk except the Bootle USB is read-only from the moment udev sees it.
 install -D -m 644 "${REPO_ROOT}/assets/udev/90-bootle-readonly.rules" "${ROOTFS_DIR}/etc/udev/rules.d/90-bootle-readonly.rules"
 install -D -m 755 "${REPO_ROOT}/assets/udev/bootle-ro" "${ROOTFS_DIR}/usr/local/sbin/bootle-ro"
+# bootle-ro exempts only the disk carrying this build's ISO UUID when the live medium is unknown (toram).
+printf '%s\n' "${ISO_UUID}" > "${ROOTFS_DIR}/etc/bootle-live.uuid"
+chmod 0644 "${ROOTFS_DIR}/etc/bootle-live.uuid"
 install -m 755 "${REPO_ROOT}/assets/bootle-storage" "${ROOTFS_DIR}/usr/local/sbin/bootle-storage"
 # Never auto-activate LVM on the suspect disks; Bootle activates a volume group read-only on request.
 rm -f "${ROOTFS_DIR}"/lib/udev/rules.d/69-lvm*.rules
@@ -289,6 +292,7 @@ echo "[+] Step 6/6: Assembling GRUB2 hybrid boot configuration..."
 # systemd.swap=no: never activate swap found on the suspect disk.
 # verify-checksums is live-boot's media check: it checks live/ against sha256sum.txt, then always reboots
 # (or halts on a mismatch), so it gets its own entry; on a normal entry every boot would loop.
+LIVE_LINUX="systemd.swap=no iomem=relaxed ${KERNEL_HARDEN} quiet splash systemd.show_status=0 loglevel=3"
 cat << EOF_GRUB > "${CD_DIR}/boot/grub/grub.cfg"
 set default=0
 set timeout=3
@@ -308,28 +312,28 @@ search --no-floppy --set=root --file ${BOOT_MARKER}
 
 menuentry "Bootle - Graphical Desktop (XFCE + GUI/TUI, Amnesic RAM Mode)" {
     search --no-floppy --set=root --file ${BOOT_MARKER}
-    linux  /live/vmlinuz boot=live components live-media=removable systemd.swap=no iomem=relaxed ${KERNEL_HARDEN} quiet splash systemd.show_status=0 loglevel=3
+    linux  /live/vmlinuz boot=live components live-media=removable ${LIVE_LINUX}
     initrd /live/initrd.img
 }
 
 # toram: live-boot copies the squashfs into RAM, so the USB can be unplugged after boot.
 menuentry "Bootle - Graphical Desktop (Copy to RAM - Safe to Unplug USB)" {
     search --no-floppy --set=root --file ${BOOT_MARKER}
-    linux  /live/vmlinuz boot=live components live-media=removable systemd.swap=no iomem=relaxed ${KERNEL_HARDEN} quiet splash systemd.show_status=0 loglevel=3 toram
+    linux  /live/vmlinuz boot=live components live-media=removable ${LIVE_LINUX} toram
     initrd /live/initrd.img
 }
 
 # bootle.mode=tui: the getty on tty1 runs the console TUI and never starts X.
 menuentry "Bootle - Console TUI Only (Fast / Low RAM / Safe Graphics)" {
     search --no-floppy --set=root --file ${BOOT_MARKER}
-    linux  /live/vmlinuz boot=live components live-media=removable systemd.swap=no iomem=relaxed ${KERNEL_HARDEN} quiet splash systemd.show_status=0 loglevel=3 bootle.mode=tui
+    linux  /live/vmlinuz boot=live components live-media=removable ${LIVE_LINUX} bootle.mode=tui
     initrd /live/initrd.img
 }
 
 # Fallback for USB SSDs/enclosures that do not report removable: find this build's ISO by UUID (same trust as the GRUB search above).
 menuentry "Bootle - USB not detected (non-removable USB drive)" {
     search --no-floppy --set=root --file ${BOOT_MARKER}
-    linux  /live/vmlinuz boot=live components live-media=/dev/disk/by-uuid/${ISO_UUID} systemd.swap=no iomem=relaxed ${KERNEL_HARDEN} quiet splash systemd.show_status=0 loglevel=3
+    linux  /live/vmlinuz boot=live components live-media=/dev/disk/by-uuid/${ISO_UUID} ${LIVE_LINUX}
     initrd /live/initrd.img
 }
 
@@ -365,7 +369,6 @@ mcopy -i "${WORK_DIR}/efiboot.img" "${CD_DIR}/EFI/BOOT/grubx64.efi" ::/EFI/BOOT/
 mcopy -i "${WORK_DIR}/efiboot.img" "${CD_DIR}/boot/grub/grub.cfg" ::/boot/grub/grub.cfg
 
 # Create BIOS GRUB bootloader if i386-pc is available
-BIOS_FLAG=""
 if [ -f /usr/lib/grub/i386-pc/cdboot.img ]; then
     echo "[+] Generating Legacy BIOS boot image (i386-pc)..."
     grub-mkstandalone \

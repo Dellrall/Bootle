@@ -536,33 +536,50 @@ static bool jp_str_array(jp_t *p, char *base, size_t stride, int max, int *count
     return r == 0;
 }
 
-/* Marks a required/known key as seen; a repeated key is a schema error. */
-static bool take_key(unsigned *seen, unsigned bit) {
-    if (*seen & bit) return false;
-    *seen |= bit;
-    return true;
-}
+/* One required key of a rules object: a string (count NULL), a string array (count set) or a bool (flag set). */
+typedef struct {
+    const char *key;
+    char *str;
+    size_t cap;
+    int max;
+    int *count;
+    bool *flag;
+} jp_field_t;
+#define JP_STR(k, s)            { k, s, sizeof(s), 0, NULL, NULL }
+#define JP_ARR(k, a, maxn, cnt) { k, &(a)[0][0], sizeof((a)[0]), maxn, cnt, NULL }
+#define JP_BOOL(k, b)           { k, NULL, 0, 0, NULL, b }
 
-static bool parse_dbx_entry(jp_t *p, void *vset) {
-    rules_dbx_set_t *set = vset;
-    if (set->count >= RULES_MAX_DBX_ENTRIES) return false;
-    rules_dbx_entry_t *e = &set->entries[set->count];
+/* Parse one object: every field exactly once (a repeated key is a schema error), unknown keys skipped. */
+static bool jp_parse_object(jp_t *p, const jp_field_t *f, size_t n) {
     char key[32];
     bool first = true;
     unsigned seen = 0;
     int r;
     if (!jp_enter(p, '{')) return false;
     while ((r = jp_member(p, &first, key, sizeof(key))) == 1) {
-        bool ok;
-        if (strcmp(key, "sha256") == 0)           ok = take_key(&seen, 1u) && jp_str_field(p, e->sha256, sizeof(e->sha256));
-        else if (strcmp(key, "threat") == 0)      ok = take_key(&seen, 2u) && jp_str_field(p, e->threat, sizeof(e->threat));
-        else if (strcmp(key, "cve") == 0)         ok = take_key(&seen, 4u) && jp_str_field(p, e->cve, sizeof(e->cve));
-        else if (strcmp(key, "severity") == 0)    ok = take_key(&seen, 8u) && jp_str_field(p, e->severity, sizeof(e->severity));
-        else if (strcmp(key, "description") == 0) ok = take_key(&seen, 16u) && jp_str_field(p, e->description, sizeof(e->description));
-        else                                      ok = jp_skip(p);
+        size_t i = 0;
+        while (i < n && strcmp(key, f[i].key) != 0) i++;
+        if (i == n) {
+            if (!jp_skip(p)) return false;
+            continue;
+        }
+        if (seen & (1u << i)) return false;
+        seen |= 1u << i;
+        bool ok = f[i].flag    ? jp_bool(p, f[i].flag)
+                  : f[i].count ? jp_str_array(p, f[i].str, f[i].cap, f[i].max, f[i].count)
+                               : jp_str_field(p, f[i].str, f[i].cap);
         if (!ok) return false;
     }
-    if (r != 0 || seen != 31u || !dbx_entry_valid(e)) return false;
+    return r == 0 && seen == (1u << n) - 1u;
+}
+
+static bool parse_dbx_entry(jp_t *p, void *vset) {
+    rules_dbx_set_t *set = vset;
+    if (set->count >= RULES_MAX_DBX_ENTRIES) return false;
+    rules_dbx_entry_t *e = &set->entries[set->count];
+    const jp_field_t f[] = { JP_STR("sha256", e->sha256), JP_STR("threat", e->threat), JP_STR("cve", e->cve),
+                             JP_STR("severity", e->severity), JP_STR("description", e->description) };
+    if (!jp_parse_object(p, f, ARRAY_LEN(f)) || !dbx_entry_valid(e)) return false;
     set->count++;
     return true;
 }
@@ -571,24 +588,10 @@ static bool parse_lkm_entry(jp_t *p, void *vset) {
     rules_lkm_set_t *set = vset;
     if (set->count >= RULES_MAX_ENTRIES) return false;
     rules_lkm_entry_t *e = &set->entries[set->count];
-    char key[32];
-    bool first = true;
-    unsigned seen = 0;
-    int r;
-    if (!jp_enter(p, '{')) return false;
-    while ((r = jp_member(p, &first, key, sizeof(key))) == 1) {
-        bool ok;
-        if (strcmp(key, "name") == 0)             ok = take_key(&seen, 1u) && jp_str_field(p, e->name, sizeof(e->name));
-        else if (strcmp(key, "rule_id") == 0)     ok = take_key(&seen, 2u) && jp_str_field(p, e->rule_id, sizeof(e->rule_id));
-        else if (strcmp(key, "severity") == 0)    ok = take_key(&seen, 4u) && jp_str_field(p, e->severity, sizeof(e->severity));
-        else if (strcmp(key, "description") == 0) ok = take_key(&seen, 8u) && jp_str_field(p, e->description, sizeof(e->description));
-        else if (strcmp(key, "symbols") == 0)     ok = take_key(&seen, 16u) &&
-                                                       jp_str_array(p, &e->symbols[0][0], sizeof(e->symbols[0]),
-                                                                    RULES_MAX_SYMBOLS, &e->symbol_count);
-        else                                      ok = jp_skip(p);
-        if (!ok) return false;
-    }
-    if (r != 0 || seen != 31u || !lkm_entry_valid(e)) return false;
+    const jp_field_t f[] = { JP_STR("name", e->name), JP_STR("rule_id", e->rule_id), JP_STR("severity", e->severity),
+                             JP_STR("description", e->description),
+                             JP_ARR("symbols", e->symbols, RULES_MAX_SYMBOLS, &e->symbol_count) };
+    if (!jp_parse_object(p, f, ARRAY_LEN(f)) || !lkm_entry_valid(e)) return false;
     set->count++;
     return true;
 }
@@ -597,23 +600,9 @@ static bool parse_ioc_entry(jp_t *p, void *vset) {
     rules_ioc_set_t *set = vset;
     if (set->count >= RULES_MAX_ENTRIES) return false;
     rules_ioc_entry_t *e = &set->entries[set->count];
-    char key[32];
-    bool first = true;
-    unsigned seen = 0;
-    int r;
-    if (!jp_enter(p, '{')) return false;
-    while ((r = jp_member(p, &first, key, sizeof(key))) == 1) {
-        bool ok;
-        if (strcmp(key, "name") == 0)             ok = take_key(&seen, 1u) && jp_str_field(p, e->name, sizeof(e->name));
-        else if (strcmp(key, "rule_id") == 0)     ok = take_key(&seen, 2u) && jp_str_field(p, e->rule_id, sizeof(e->rule_id));
-        else if (strcmp(key, "description") == 0) ok = take_key(&seen, 4u) && jp_str_field(p, e->description, sizeof(e->description));
-        else if (strcmp(key, "paths") == 0)       ok = take_key(&seen, 8u) &&
-                                                       jp_str_array(p, &e->paths[0][0], sizeof(e->paths[0]),
-                                                                    RULES_MAX_IOC_PATHS, &e->path_count);
-        else                                      ok = jp_skip(p);
-        if (!ok) return false;
-    }
-    if (r != 0 || seen != 15u || !ioc_entry_valid(e)) return false;
+    const jp_field_t f[] = { JP_STR("name", e->name), JP_STR("rule_id", e->rule_id), JP_STR("description", e->description),
+                             JP_ARR("paths", e->paths, RULES_MAX_IOC_PATHS, &e->path_count) };
+    if (!jp_parse_object(p, f, ARRAY_LEN(f)) || !ioc_entry_valid(e)) return false;
     set->count++;
     return true;
 }
@@ -622,30 +611,14 @@ static bool parse_mbr_entry(jp_t *p, void *vset) {
     rules_mbr_set_t *set = vset;
     if (set->count >= RULES_MAX_ENTRIES) return false;
     rules_mbr_entry_t *e = &set->entries[set->count];
-    char key[32];
     char target[32];
     char hex[RULES_MAX_PATTERNS][2 * RULES_MAX_PATTERN_BYTES + 1];
     int hex_count = 0;
-    bool first = true;
-    unsigned seen = 0;
-    int r;
-    if (!jp_enter(p, '{')) return false;
-    while ((r = jp_member(p, &first, key, sizeof(key))) == 1) {
-        bool ok;
-        if (strcmp(key, "name") == 0)             ok = take_key(&seen, 1u) && jp_str_field(p, e->name, sizeof(e->name));
-        else if (strcmp(key, "rule_id") == 0)     ok = take_key(&seen, 2u) && jp_str_field(p, e->rule_id, sizeof(e->rule_id));
-        else if (strcmp(key, "severity") == 0)    ok = take_key(&seen, 4u) && jp_str_field(p, e->severity, sizeof(e->severity));
-        else if (strcmp(key, "description") == 0) ok = take_key(&seen, 8u) && jp_str_field(p, e->description, sizeof(e->description));
-        else if (strcmp(key, "target") == 0)      ok = take_key(&seen, 16u) && jp_str_field(p, target, sizeof(target)) &&
-                                                       mbr_target_from_string(target, &e->target);
-        else if (strcmp(key, "patterns_hex") == 0) ok = take_key(&seen, 32u) &&
-                                                        jp_str_array(p, &hex[0][0], sizeof(hex[0]), RULES_MAX_PATTERNS, &hex_count);
-        else if (strcmp(key, "unknown_bootloader_only") == 0)
-                                                  ok = take_key(&seen, 64u) && jp_bool(p, &e->unknown_bootloader_only);
-        else                                      ok = jp_skip(p);
-        if (!ok) return false;
-    }
-    if (r != 0 || seen != 127u) return false;
+    const jp_field_t f[] = { JP_STR("name", e->name), JP_STR("rule_id", e->rule_id), JP_STR("severity", e->severity),
+                             JP_STR("description", e->description), JP_STR("target", target),
+                             JP_ARR("patterns_hex", hex, RULES_MAX_PATTERNS, &hex_count),
+                             JP_BOOL("unknown_bootloader_only", &e->unknown_bootloader_only) };
+    if (!jp_parse_object(p, f, ARRAY_LEN(f)) || !mbr_target_from_string(target, &e->target)) return false;
     for (int i = 0; i < hex_count; i++) {
         if (!decode_pattern(hex[i], e->patterns[i], &e->pattern_len[i])) return false;
         e->pattern_count++;
@@ -836,25 +809,17 @@ bootle_error_t rules_read_signed(const char *file, char **buf, size_t *len, char
 
 static bootle_error_t load_rules(const char *file, const char *array_key, entry_parser_t parse_entry, void *set,
                                 rules_source_t *source, char *path, size_t path_cap, int *count) {
-    if (!locate_rules_file(file, path, path_cap)) {
-        path[0] = '\0';
-        *source = RULES_SOURCE_BUILTIN;
-        return BOOTLE_OK;
-    }
-    *source = RULES_SOURCE_FILE;
     char *buf = NULL;
     size_t len = 0;
-    bootle_error_t err = read_whole_file(path, RULES_MAX_FILE_BYTES, &buf, &len);
-    if (err != BOOTLE_OK) {
-        LOG_ERROR("Cannot read rules file '%s' (err: %d)", path, err);
-        return err == BOOTLE_ERR_NOT_FOUND ? BOOTLE_ERR_IO : err;
-    }
-    err = verify_signature(path, buf, len);
+    bootle_error_t err = rules_read_signed(file, &buf, &len, path, path_cap);
+    *source = err == BOOTLE_ERR_NOT_FOUND ? RULES_SOURCE_BUILTIN : RULES_SOURCE_FILE;
+    if (err == BOOTLE_ERR_NOT_FOUND) return BOOTLE_OK;
+    if (err != BOOTLE_OK) return err;
     int version = -1;
-    if (err == BOOTLE_OK && !parse_document(buf, len, array_key, parse_entry, set, &version)) {
+    if (!parse_document(buf, len, array_key, parse_entry, set, &version)) {
         LOG_ERROR("Rules file '%s' is malformed or violates the schema", path);
         err = BOOTLE_ERR_CORRUPT_DATA;
-    } else if (err == BOOTLE_OK && version < RULES_MIN_VERSION) {
+    } else if (version < RULES_MIN_VERSION) {
         LOG_ERROR("Rules file '%s' has version %d, below the minimum %d; refusing rolled-back rules", path, version,
                   RULES_MIN_VERSION);
         err = BOOTLE_ERR_CORRUPT_DATA;

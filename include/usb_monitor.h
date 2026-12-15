@@ -45,9 +45,6 @@ bool usb_monitor_parse_live_mount(const char *mounts_content, char *dev_out, siz
 /** True when devname (with or without /dev/) is live_disk itself or one of its partitions. */
 bool usb_monitor_dev_matches_disk(const char *devname, const char *live_disk);
 
-/** Reads /proc/cmdline and /proc/mounts: the live mode, and the medium's whole disk into live_disk_out ("" if unknown). */
-live_medium_mode_t usb_monitor_detect_live_medium(char *live_disk_out, size_t live_disk_len);
-
 /** Detects the live medium and opens the uevent socket. Returns 0, or -1 with mon->fd = -1 (no netlink, no rights). */
 int usb_monitor_open(usb_monitor_t *mon);
 void usb_monitor_close(usb_monitor_t *mon);

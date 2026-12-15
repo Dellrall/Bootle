@@ -41,6 +41,16 @@ void sha256_final(sha256_ctx_t *ctx, uint8_t hash[32]);
 void sha256_buffer_hex(const uint8_t *data, size_t len, char hex_out[65]);
 
 /**
+ * @brief Lowercase hex of n bytes into out (2n chars + NUL).
+ */
+void bytes_to_hex(const uint8_t *in, size_t n, char *out);
+
+/**
+ * @brief write() all len bytes to fd, retrying on EINTR and short writes. False on any error.
+ */
+bool fd_write_all(int fd, const uint8_t *buf, size_t len);
+
+/**
  * @brief fopen(path, "rb") that refuses anything but a regular file, so a symlink on a target
  *        that points at /dev/zero, a FIFO or a device cannot hang or flood a scan.
  */
@@ -92,6 +102,12 @@ void md5_final(md5_ctx_t *ctx, uint8_t hash[16]);
  *        For text that comes from disk bytes (labels, paths, section names).
  */
 void json_write_string(FILE *fp, const char *s);
+
+/**
+ * @brief Replace terminal control bytes in s in place with '?': C0 (but tab), DEL, and C1 as a bare
+ *        byte or as UTF-8 U+0080..U+009F. Valid UTF-8 text is kept.
+ */
+void str_scrub_controls(char *s);
 
 #ifdef __cplusplus
 }
