@@ -47,10 +47,8 @@ typedef enum {
 #define TERM_G_TARGET  0x2666u  /* diamond: evidence target marker */
 #define TERM_G_SQUARE  0x25A0u  /* filled square: enabled */
 #define TERM_G_DOT     0x00B7u  /* middle dot: disabled / empty */
-#define TERM_G_ARROW_R 0x25BAu
 #define TERM_G_UP      0x25B2u
 #define TERM_G_DOWN    0x25BCu
-#define TERM_G_SHADE   0x2591u
 #define TERM_G_BLOCK   0x2588u
 #define TERM_G_ARROW_LR 0x2194u /* pointer over a border that moves left/right */
 #define TERM_G_ARROW_UD 0x2195u /* pointer over a border that moves up/down */

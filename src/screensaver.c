@@ -32,34 +32,25 @@
 #define BIG_W (6 * LETTER_W + 5 * LETTER_GAP)
 #define BIG_H (LETTER_PX_H / 2)
 
-static const char *const LETTERS[4][LETTER_PX_H] = {
+static const char *const LETTERS[5][LETTER_PX_H] = {
     {"#####.", "##...#", "##...#", "#####.", "##...#", "##...#", "#####.", "......"}, /* B */
     {".####.", "##..##", "##..##", "##..##", "##..##", "##..##", ".####.", "......"}, /* O */
     {"######", "..##..", "..##..", "..##..", "..##..", "..##..", "..##..", "......"}, /* T */
     {"##....", "##....", "##....", "##....", "##....", "##....", "######", "......"}, /* L */
+    {"######", "##....", "##....", "#####.", "##....", "##....", "######", "......"}, /* E */
 };
-static const char *const LETTER_E[LETTER_PX_H] = {"######", "##....", "##....", "#####.", "##....", "##....", "######", "......"};
 static const char WORD[] = "BOOTLE";
+static const int WORD_IDX[6] = {0, 1, 1, 2, 3, 4}; /* LETTERS row of each WORD letter */
 static const char SUBTITLE[] = "OFFLINE FORENSIC SCANNER * PRESS ANY KEY"; /* '*' = middle dot */
 #define SUBTITLE_W ((int)sizeof(SUBTITLE) - 1)
 
 enum { G_SPACE, G_FULL, G_UPPER, G_LOWER, G_BAR, G_DOT, G_STAR, G_CHAR };
 
-static const char *const *letter_rows(char c) {
-    switch (c) {
-    case 'B': return LETTERS[0];
-    case 'O': return LETTERS[1];
-    case 'T': return LETTERS[2];
-    case 'L': return LETTERS[3];
-    default: return LETTER_E;
-    }
-}
-
 /* Glyph of the big logo at text row lr, column lc (both in range). */
 static int big_glyph(int lr, int lc) {
     int letter = lc / (LETTER_W + LETTER_GAP), x = lc % (LETTER_W + LETTER_GAP);
     if (x >= LETTER_W) return G_SPACE;
-    const char *const *px = letter_rows(WORD[letter]);
+    const char *const *px = LETTERS[WORD_IDX[letter]];
     bool top = px[2 * lr][x] == '#', bot = px[2 * lr + 1][x] == '#';
     return top && bot ? G_FULL : top ? G_UPPER : bot ? G_LOWER : G_SPACE;
 }
