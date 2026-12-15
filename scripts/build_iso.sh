@@ -312,6 +312,13 @@ menuentry "Bootle - Graphical Desktop (XFCE + GUI/TUI, Amnesic RAM Mode)" {
     initrd /live/initrd.img
 }
 
+# toram: live-boot copies the squashfs into RAM, so the USB can be unplugged after boot.
+menuentry "Bootle - Graphical Desktop (Copy to RAM - Safe to Unplug USB)" {
+    search --no-floppy --set=root --file ${BOOT_MARKER}
+    linux  /live/vmlinuz boot=live components live-media=removable systemd.swap=no iomem=relaxed ${KERNEL_HARDEN} quiet splash systemd.show_status=0 loglevel=3 toram
+    initrd /live/initrd.img
+}
+
 # bootle.mode=tui: the getty on tty1 runs the console TUI and never starts X.
 menuentry "Bootle - Console TUI Only (Fast / Low RAM / Safe Graphics)" {
     search --no-floppy --set=root --file ${BOOT_MARKER}

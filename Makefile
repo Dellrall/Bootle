@@ -39,6 +39,7 @@ SOURCES = $(SRCDIR)/logger.c \
           $(SRCDIR)/health_map.c \
           $(SRCDIR)/vbox_resize.c \
           $(SRCDIR)/screensaver.c \
+          $(SRCDIR)/usb_monitor.c \
           $(SRCDIR)/tui/terminal.c \
           $(SRCDIR)/tui/evdev_ptr.c \
           $(SRCDIR)/tui/wm.c \

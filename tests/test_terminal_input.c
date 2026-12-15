@@ -82,6 +82,9 @@ static void test_x10_mouse(void) {
     ASSERT_INT_EQ(feed("\033[Ma!!", 6).type, KEY_MOUSE_WHEEL_DOWN, "Button 65 is wheel down");
     ASSERT_INT_EQ(feed("\033[M@!!", 6).type, KEY_MOUSE_DRAG, "Console left drag");
     ASSERT_INT_EQ(feed("\033[21~", 5).type, KEY_F10, "F10 decodes to KEY_F10");
+    ASSERT_INT_EQ(feed("\033OQ", 3).type, KEY_F2, "xterm F2 decodes to KEY_F2");
+    ASSERT_INT_EQ(feed("\033[12~", 5).type, KEY_F2, "rxvt F2 decodes to KEY_F2");
+    ASSERT_INT_EQ(feed("\033[[B", 4).type, KEY_F2, "Console F2 decodes to KEY_F2");
     ASSERT_INT_EQ(feed("\033[A", 3).type, KEY_UP, "Up arrow decodes to KEY_UP");
     ASSERT_INT_EQ(feed("\r", 1).type, KEY_ENTER, "Enter decodes to KEY_ENTER");
     TEST_PASS("test_x10_mouse");

@@ -18,6 +18,7 @@
 #include "forensic_scan.h"
 #include "logger.h"
 #include "screensaver.h"
+#include "usb_monitor.h"
 #include "version.h"
 
 #include <stdio.h>
@@ -67,7 +68,8 @@ static void render_top_bar(tui_app_state_t *app, int cols) {
     for (int i = 0; i < app->drive_count && !luks[0]; i++)
         if (strcmp(app->drives[i].fs_type, "crypto_LUKS") == 0 && strcmp(app->drives[i].name, app->persist.dev_path) != 0)
             luks = "LUKS locked"; /* the boot USB's report partition is not a target */
-    const char *ram = persistence_is_unlocked(&app->persist) ? "Reports on USB" : "RAM only";
+    const char *ram = app->live_usb_removed ? "Live USB removed"
+                      : persistence_is_unlocked(&app->persist) ? "Reports on USB" : "RAM only";
 
     /* Right side: scan status, "RAM only", LUKS state, two spaces apart. Drop items until "Bootle" still fits. */
     int min_left = 1 + 6 + 2;
@@ -81,7 +83,7 @@ static void render_top_bar(tui_app_state_t *app, int cols) {
 
     int x = cols - 1 - rw;
     if (scan_w) x += term_puts(x, 0, scan, A_WARN) + 2;
-    if (ram_w) x += term_puts(x, 0, ram, A_MUTED) + 2;
+    if (ram_w) x += term_puts(x, 0, ram, app->live_usb_removed ? A_BAD : A_MUTED) + 2;
     if (luks_w) term_puts(x, 0, luks, app->luks_unlocked ? A_OK : A_STRONG); /* locked is the normal start state, not a failure */
 
     int end = cols - 1 - rw - (rw ? 2 : 0);
@@ -439,6 +441,30 @@ static void render_encrypted_modal(tui_app_state_t *app, int rows, int cols) {
     }
 }
 
+/* The squashfs root still reads from the unplugged stick: say so, never power off from here. */
+static void render_live_usb_modal(int rows, int cols) {
+    static const char *const lines[] = {
+        "The Bootle Live USB was unplugged while this system",
+        "still reads its programs from it. Continuing risks",
+        "SquashFS I/O errors and crashes.",
+        "",
+        "Re-insert the USB now, or reboot. Next time, boot the",
+        "\"Copy to RAM (toram)\" entry to unplug the USB freely.",
+    };
+    enum { N = (int)(sizeof(lines) / sizeof(lines[0])) };
+    int mx, my, mw, mh;
+    modal_frame(rows, cols, 62, N + 5, "Live USB Removed", &mx, &my, &mw, &mh);
+    int end = mx + mw - 2, btn_y = my + mh - 2;
+    for (int i = 0; i < N && my + 2 + i < btn_y; i++) {
+        int x = mx + 3;
+        put_clip(&x, my + 2 + i, end, lines[i], i < 3 ? A_BAD : A_TEXT);
+    }
+    if (btn_y > my) {
+        int x = modal_key(mx + 3, btn_y, end, " Enter ", " Continue in RAM (risky)", KEY_ENTER) + 3;
+        modal_key(x, btn_y, end, " F10 ", " Exit / Reboot", KEY_F10);
+    }
+}
+
 static void render_welcome_modal(int rows, int cols) {
     static const char *const lines[] = {
         "Bootle checks this computer for bootkits and rootkits.",
@@ -480,6 +506,7 @@ static void render_help_modal(int rows, int cols) {
         {"Mouse", "Click to select, double-click to open, wheel to scroll"}, {"F10", "Power off, reboot, shell, desktop or quit"},
         {"F8", "Screenshot now or in 5 s (USB storage when unlocked)"},
         {"F9", "Idle screensaver on/off (starts after 5 min idle)"},
+        {"F2", "Refresh the drive list (USB changes refresh it too)"},
         {"Root shell", "bootle --acquire / --undelete / --hashlist (page 4)"},
     };
     enum { N = (int)(sizeof(keys) / sizeof(keys[0])) };
@@ -980,8 +1007,47 @@ int tui_app_run(bootle_context_t *ctx) {
     long idle_ms = screensaver_idle_ms();
     app.screensaver_enabled = idle_ms > 0;
     long last_input_ms = mono_ms();
+    usb_monitor_t usb_mon = {.fd = -1};
+    if (!(ctx && ctx->mock_drives) && usb_monitor_open(&usb_mon) != 0)
+        tui_app_append_log(&app, LOG_LEVEL_WARN, NULL, "USB hotplug watch unavailable: press F2 to refresh the drive list.");
+    long drive_refresh_at = 0; /* mono_ms of the debounced rescan after a block event; 0 = none */
     while (app.running) {
-        if (atomic_load(&app.scan_done)) finish_forensic_scan(&app);
+        if (atomic_load(&app.scan_done)) {
+            finish_forensic_scan(&app);
+            if (app.pending_drive_refresh) {
+                app.pending_drive_refresh = false;
+                pane_refresh_drives(&app, ctx);
+            }
+        }
+        bool drives_changed = false, live_removed = false, live_reinserted = false;
+        usb_monitor_poll(&usb_mon, &drives_changed, &live_removed, &live_reinserted);
+        if (drives_changed) drive_refresh_at = mono_ms() + 400; /* let new partitions settle */
+        if (drive_refresh_at && mono_ms() >= drive_refresh_at) {
+            drive_refresh_at = 0;
+            if (atomic_load(&app.scan_active)) {
+                app.pending_drive_refresh = true;
+            } else {
+                pane_refresh_drives(&app, ctx);
+                snprintf(app.status_msg, sizeof(app.status_msg), "USB change detected: %d drive%s.", app.drive_count,
+                         app.drive_count == 1 ? "" : "s");
+            }
+        }
+        if (live_removed && usb_mon.live_mode == LIVE_MEDIUM_BACKED) {
+            app.live_usb_removed = true;
+            app.show_live_usb_modal = true;
+            tui_app_append_log(&app, LOG_LEVEL_CRITICAL, NULL,
+                               "Bootle Live USB removed while the system still reads from it: re-insert it or reboot.");
+        } else if (live_removed && usb_mon.live_mode == LIVE_MEDIUM_TORAM) {
+            snprintf(app.status_msg, sizeof(app.status_msg),
+                     "Bootle USB unplugged - running in RAM (safe to continue; BOOTLE_DATA unavailable)");
+            tui_app_append_log(&app, LOG_LEVEL_INFO, NULL, app.status_msg);
+        }
+        if (live_reinserted && app.live_usb_removed) {
+            app.live_usb_removed = false;
+            app.show_live_usb_modal = false;
+            tui_app_append_log(&app, LOG_LEVEL_INFO, NULL, "Bootle Live USB re-inserted.");
+            snprintf(app.status_msg, sizeof(app.status_msg), "Bootle Live USB re-inserted.");
+        }
         if (app.screenshot_due_ms) {
             long left = app.screenshot_due_ms - mono_ms();
             if (left <= 0) {
@@ -1020,7 +1086,7 @@ int tui_app_run(bootle_context_t *ctx) {
         }
 
         // Border under the pointer: <-> or up-down arrow pointer; the dragged one also lights up.
-        bool modal = app.show_exit_modal || app.show_luks_modal || app.show_encrypted_modal || app.show_inspect || app.show_welcome || app.show_help || app.show_screenshot_modal || menu_n > 0;
+        bool modal = app.show_exit_modal || app.show_live_usb_modal || app.show_luks_modal || app.show_encrypted_modal || app.show_inspect || app.show_welcome || app.show_help || app.show_screenshot_modal || menu_n > 0;
         int px, py;
         wm_node_t *hover = drag_split;
         if (!hover && !modal && !page && !app.wm->zoomed_leaf && term_get_pointer(&px, &py))
@@ -1038,6 +1104,8 @@ int tui_app_run(bootle_context_t *ctx) {
         // 3. Render Modal Overlays if active
         if (app.show_exit_modal) {
             render_exit_modal(&app, rows, cols);
+        } else if (app.show_live_usb_modal) {
+            render_live_usb_modal(rows, cols);
         } else if (app.show_luks_modal) {
             render_luks_modal(&app, rows, cols);
         } else if (app.show_encrypted_modal) {
@@ -1103,6 +1171,18 @@ int tui_app_run(bootle_context_t *ctx) {
                     app.running = false;
                 } else if (event.type == KEY_ESC || event.type == KEY_F10 || (event.type == KEY_CHAR && (event.ch == 'c' || event.ch == 'C'))) {
                     app.show_exit_modal = false;
+                }
+                continue;
+            }
+
+            if (app.show_live_usb_modal) {
+                if (event.type == KEY_ENTER || event.type == KEY_ESC || (event.type == KEY_CHAR && (event.ch == 'c' || event.ch == 'C'))) {
+                    app.show_live_usb_modal = false;
+                    snprintf(app.status_msg, sizeof(app.status_msg), "Live USB removed: running on is risky. Re-insert it or reboot (F10).");
+                } else if (event.type == KEY_F10 || (event.type == KEY_CHAR && (event.ch == 'r' || event.ch == 'R'))) {
+                    app.show_live_usb_modal = false; /* the exit menu still asks before rebooting */
+                    app.show_exit_modal = true;
+                    app.exit_confirm = 0;
                 }
                 continue;
             }
@@ -1399,6 +1479,9 @@ int tui_app_run(bootle_context_t *ctx) {
                 const drive_item_t *t = target_drive(&app);
                 if (t && pane_drive_is_locked(t) && !atomic_load(&app.scan_active)) app.show_encrypted_modal = true;
                 else start_forensic_scan(&app);
+            } else if (event.type == KEY_F2) {
+                if (atomic_load(&app.scan_active)) snprintf(app.status_msg, sizeof(app.status_msg), "Refresh is disabled while a scan runs.");
+                else pane_refresh_drives(&app, ctx);
             } else if (event.type == KEY_F8) {
                 app.show_screenshot_modal = true;
             } else if (event.type == KEY_F9) {
@@ -1485,6 +1568,7 @@ int tui_app_run(bootle_context_t *ctx) {
     }
 
     prepare_exit(&app, rows, cols);
+    usb_monitor_close(&usb_mon);
     logger_set_callback(NULL, NULL);
     g_current_app = NULL;
 

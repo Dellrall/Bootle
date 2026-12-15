@@ -688,6 +688,7 @@ void term_parse_csi(const unsigned char *s, size_t len, input_event_t *event) {
                 case 3:  event->type = KEY_BACKSPACE; return;
                 case 5:  event->type = KEY_PGUP; return;
                 case 6:  event->type = KEY_PGDN; return;
+                case 12: event->type = KEY_F2; return; /* rxvt-style F2 */
                 case 15: event->type = KEY_F5; return;
                 case 17: event->type = KEY_F6; return;
                 case 18: event->type = KEY_F7; return;

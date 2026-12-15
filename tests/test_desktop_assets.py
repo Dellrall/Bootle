@@ -277,6 +277,17 @@ class DesktopAssets(unittest.TestCase):
         code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
         self.assertNotIn("hwdb.d", code)
 
+    def test_iso_toram_entry(self):
+        with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:
+            text = f.read()
+        title = 'menuentry "Bootle - Graphical Desktop (Copy to RAM - Safe to Unplug USB)"'
+        self.assertIn(title, text)
+        entry = text[text.index(title):].split("\n}", 1)[0]
+        self.assertRegex(entry, r"linux\s+/live/vmlinuz boot=live .* toram\b")
+        # Right after the default graphical entry.
+        self.assertLess(text.index("Amnesic RAM Mode"), text.index(title))
+        self.assertLess(text.index(title), text.index("Console TUI Only"))
+
     def test_shell_syntax(self):
         for path in ("assets/xfce/bootle-desktop", "assets/xfce/xinitrc", "assets/xfce/bootle-reports",
                      "assets/xfce/bootle-display-autoresize", "assets/bootle-storage",
