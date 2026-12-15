@@ -1,0 +1,170 @@
+/**
+ * @file test_usb_monitor.c
+ * @brief Uevent parser, live-medium helpers, live USB remove/re-insert tracking and the TUI drive refresh.
+ */
+#include "test_framework.h"
+#include "usb_monitor.h"
+#include "logger.h"
+#include "tui/pane.h"
+
+#include <string.h>
+
+#define UEV(s) (s), sizeof(s) - 1
+
+static void test_parse_uevent(void) {
+    TEST_START("test_parse_uevent");
+    usb_uevent_t ev;
+    static const char add[] = "add@/devices/pci0000:00/usb1/1-1/block/sdb/sdb1\0ACTION=add\0DEVPATH=/devices/x\0"
+                              "SUBSYSTEM=block\0DEVNAME=sdb1\0DEVTYPE=partition\0SEQNUM=4211\0";
+    ASSERT_TRUE(usb_monitor_parse_uevent(UEV(add), &ev), "Block add parses");
+    ASSERT_INT_EQ(ev.action, USB_EVT_ADD, "Action add");
+    ASSERT_STR_EQ(ev.devname, "sdb1", "DEVNAME");
+    ASSERT_STR_EQ(ev.devtype, "partition", "DEVTYPE");
+    ASSERT_STR_EQ(ev.subsystem, "block", "SUBSYSTEM");
+
+    ASSERT_TRUE(usb_monitor_parse_uevent(UEV("remove@/x\0ACTION=remove\0SUBSYSTEM=block\0DEVNAME=sdb\0DEVTYPE=disk\0"), &ev) &&
+                    ev.action == USB_EVT_REMOVE, "Block remove parses");
+    ASSERT_TRUE(usb_monitor_parse_uevent(UEV("change@/x\0ACTION=change\0SUBSYSTEM=block\0DEVNAME=sr0\0"), &ev) &&
+                    ev.action == USB_EVT_CHANGE, "Block change parses");
+    /* Last value without its NUL. */
+    ASSERT_TRUE(usb_monitor_parse_uevent(UEV("ACTION=add\0SUBSYSTEM=block\0DEVNAME=nvme0n1p1"), &ev) &&
+                    strcmp(ev.devname, "nvme0n1p1") == 0, "Missing final NUL still parses");
+
+    ASSERT_TRUE(!usb_monitor_parse_uevent("", 0, &ev), "Empty buffer");
+    ASSERT_TRUE(!usb_monitor_parse_uevent(UEV("ACTION=add\0SUBSYSTEM=usb\0DEVNAME=bus/usb/001/002\0"), &ev), "Not block");
+    ASSERT_TRUE(!usb_monitor_parse_uevent(UEV("ACTION=bind\0SUBSYSTEM=block\0DEVNAME=sdb\0"), &ev), "Other action");
+    ASSERT_TRUE(!usb_monitor_parse_uevent(UEV("ACTION=add\0SUBSYSTEM=block\0DEVNAME=\0"), &ev), "Empty DEVNAME");
+    ASSERT_TRUE(!usb_monitor_parse_uevent(UEV("ACTION=add\0SUBSYSTEM=block\0"), &ev), "No DEVNAME");
+    ASSERT_TRUE(!usb_monitor_parse_uevent(UEV("ACTION=add\0SUBSYSTEM=block\0DEVNAME=loop3\0"), &ev), "loop ignored");
+    ASSERT_TRUE(!usb_monitor_parse_uevent(UEV("ACTION=add\0SUBSYSTEM=block\0DEVNAME=ram0\0"), &ev), "ram ignored");
+    ASSERT_TRUE(!usb_monitor_parse_uevent(UEV("ACTION=add\0SUBSYSTEM=block\0DEVNAME=zram0\0"), &ev), "zram ignored");
+    ASSERT_TRUE(!usb_monitor_parse_uevent(UEV("ACTION=add\0SUBSYSTEM=block\0DEVNAME=../sda\0"), &ev), "Path in DEVNAME");
+    ASSERT_TRUE(!usb_monitor_parse_uevent(UEV("ACTION=add\0SUBSYSTEM=block\0DEVNAME=..\0"), &ev), "Dot-dot DEVNAME");
+    ASSERT_TRUE(!usb_monitor_parse_uevent(UEV("ACTION=add\0SUBSYSTEM=bl"), &ev), "Truncated value");
+    ASSERT_TRUE(!usb_monitor_parse_uevent(UEV("ACTION=add\0SUBSYSTEM=block\0DEVNA"), &ev), "Truncated key");
+    char big[200] = "ACTION=add\0SUBSYSTEM=block\0DEVNAME=";
+    size_t off = 35;
+    memset(big + off, 'a', 100);
+    ASSERT_TRUE(!usb_monitor_parse_uevent(big, off + 100, &ev), "Oversized DEVNAME is rejected, not truncated");
+    TEST_PASS("test_parse_uevent");
+}
+
+static void test_cmdline_toram(void) {
+    TEST_START("test_cmdline_toram");
+    ASSERT_TRUE(usb_monitor_cmdline_has_toram("boot=live components toram quiet\n"), "Token in the middle");
+    ASSERT_TRUE(usb_monitor_cmdline_has_toram("toram"), "Only token");
+    ASSERT_TRUE(usb_monitor_cmdline_has_toram("boot=live toram=filesystem.squashfs"), "toram=FILE");
+    ASSERT_TRUE(!usb_monitor_cmdline_has_toram("boot=live notoram quiet"), "notoram");
+    ASSERT_TRUE(!usb_monitor_cmdline_has_toram("boot=live toramdisk"), "toramdisk");
+    ASSERT_TRUE(!usb_monitor_cmdline_has_toram(""), "Empty");
+    ASSERT_TRUE(!usb_monitor_cmdline_has_toram(NULL), "NULL");
+    TEST_PASS("test_cmdline_toram");
+}
+
+static void test_parse_live_mount(void) {
+    TEST_START("test_parse_live_mount");
+    char dev[64];
+    const char *m = "sysfs /sys sysfs rw 0 0\n/dev/sdb1 /run/live/medium iso9660 ro,noatime 0 0\n"
+                    "/dev/loop0 /run/live/rootfs/filesystem.squashfs squashfs ro 0 0\n";
+    ASSERT_TRUE(usb_monitor_parse_live_mount(m, dev, sizeof(dev)), "Finds the medium");
+    ASSERT_STR_EQ(dev, "/dev/sdb1", "Medium source");
+    ASSERT_TRUE(!usb_monitor_parse_live_mount("/dev/sda1 / ext4 rw 0 0\n", dev, sizeof(dev)), "Not a live system");
+    ASSERT_TRUE(!usb_monitor_parse_live_mount("/dev/sdb1 /run/live/medium2 vfat ro 0 0\n", dev, sizeof(dev)),
+                "Other mount point with the same prefix");
+    ASSERT_TRUE(!usb_monitor_parse_live_mount("tmpfs /run/live/medium tmpfs ro 0 0\n", dev, sizeof(dev)),
+                "RAM copy (toram) is not a device");
+    ASSERT_TRUE(!usb_monitor_parse_live_mount("/dev/sdb1 /run/live/medium", dev, 5), "Source too long for dev_out");
+    ASSERT_TRUE(usb_monitor_parse_live_mount("/dev/sr0 /run/live/medium iso9660 ro 0 0", dev, sizeof(dev)) &&
+                    strcmp(dev, "/dev/sr0") == 0, "Last line without newline");
+    TEST_PASS("test_parse_live_mount");
+}
+
+static void test_dev_matches_disk(void) {
+    TEST_START("test_dev_matches_disk");
+    ASSERT_TRUE(usb_monitor_dev_matches_disk("sdb", "sdb"), "Whole disk");
+    ASSERT_TRUE(usb_monitor_dev_matches_disk("sdb1", "sdb"), "Partition");
+    ASSERT_TRUE(usb_monitor_dev_matches_disk("sdb10", "sdb"), "Partition 10");
+    ASSERT_TRUE(usb_monitor_dev_matches_disk("/dev/sdb2", "sdb"), "/dev/ prefix");
+    ASSERT_TRUE(!usb_monitor_dev_matches_disk("sdba", "sdb"), "sdba is another disk");
+    ASSERT_TRUE(!usb_monitor_dev_matches_disk("sda1", "sdb"), "Other disk");
+    ASSERT_TRUE(usb_monitor_dev_matches_disk("nvme0n1p1", "nvme0n1"), "NVMe partition");
+    ASSERT_TRUE(!usb_monitor_dev_matches_disk("nvme0n10", "nvme0n1"), "nvme0n10 is another namespace");
+    ASSERT_TRUE(usb_monitor_dev_matches_disk("mmcblk0p1", "mmcblk0"), "MMC partition");
+    ASSERT_TRUE(!usb_monitor_dev_matches_disk("mmcblk01", "mmcblk0"), "mmcblk01 is not a partition of mmcblk0");
+    ASSERT_TRUE(!usb_monitor_dev_matches_disk("mmcblk0p", "mmcblk0"), "p without a number");
+    ASSERT_TRUE(usb_monitor_dev_matches_disk("sr0", "sr0"), "CD");
+    ASSERT_TRUE(!usb_monitor_dev_matches_disk("sr0", ""), "Unknown live disk matches nothing");
+    TEST_PASS("test_dev_matches_disk");
+}
+
+static void test_live_remove_reinsert(void) {
+    TEST_START("test_live_remove_reinsert");
+    usb_monitor_t mon = {.fd = -1, .live_mode = LIVE_MEDIUM_BACKED, .live_disk = "sdb", .live_present = true};
+    usb_uevent_t part = {USB_EVT_REMOVE, "block", "partition", "sdb1"}, disk = {USB_EVT_REMOVE, "block", "disk", "sdb"};
+    usb_uevent_t other = {USB_EVT_ADD, "block", "disk", "sdc"};
+    bool ch = false, rm = false, re = false;
+    usb_monitor_apply_event(&mon, &other, &ch, &rm, &re);
+    ASSERT_TRUE(ch && !rm && !re, "Another stick only changes the drive list");
+    ch = false;
+    usb_monitor_apply_event(&mon, &part, &ch, &rm, &re);
+    ASSERT_TRUE(ch && rm && !mon.live_present, "Partition removal is the live USB leaving");
+    rm = false;
+    usb_monitor_apply_event(&mon, &disk, &ch, &rm, &re);
+    ASSERT_TRUE(!rm, "The disk's own remove event does not fire twice");
+    usb_uevent_t back = {USB_EVT_ADD, "block", "disk", "sdb"};
+    usb_monitor_apply_event(&mon, &back, &ch, &rm, &re);
+    ASSERT_TRUE(re && mon.live_present, "Re-inserted under the same name");
+
+    ch = false;
+    ASSERT_INT_EQ(usb_monitor_poll(&mon, &ch, &rm, &re), 0, "Poll with no socket is a no-op");
+    ASSERT_TRUE(!ch, "No socket: nothing changes");
+    usb_monitor_close(&mon);
+    TEST_PASS("test_live_remove_reinsert");
+}
+
+static void test_refresh_keeps_target(void) {
+    TEST_START("test_refresh_keeps_target");
+    bootle_context_t ctx = {0};
+    ctx.mock_drives = true;
+    static tui_app_state_t app;
+    tui_app_state_init(&app, &ctx);
+    int n = app.drive_count, t = -1;
+    for (int i = 0; i < n; i++) app.drives[i].is_target = false;
+    for (int i = 0; i < n && t < 0; i++)
+        if (strcmp(app.drives[i].name, "/dev/nvme0n1p1") == 0) t = i;
+    ASSERT_TRUE(t >= 0 && n < MAX_DRIVES, "Mock drives present");
+    app.drives[t].is_target = true;
+    app.drives[t].is_ro_mounted = true;
+    app.drive_cursor = t;
+    snprintf(app.drives[n].name, sizeof(app.drives[n].name), "/dev/mapper/bootle_target_luks");
+    snprintf(app.drives[n].size, sizeof(app.drives[n].size), "Decrypted");
+    app.drive_count = n + 1;
+
+    pane_refresh_drives(&app, &ctx);
+    int kept = -1, luks = -1, targets = 0;
+    for (int i = 0; i < app.drive_count; i++) {
+        if (kept < 0 && strcmp(app.drives[i].name, "/dev/nvme0n1p1") == 0) kept = i;
+        if (strcmp(app.drives[i].name, "/dev/mapper/bootle_target_luks") == 0) luks = i;
+        targets += app.drives[i].is_target;
+    }
+    ASSERT_TRUE(kept >= 0 && app.drives[kept].is_target && app.drives[kept].is_ro_mounted, "Target and mount kept by name");
+    ASSERT_INT_EQ(targets, 1, "Still one target");
+    ASSERT_INT_EQ(app.drive_cursor, kept, "Cursor follows its drive");
+    ASSERT_TRUE(luks >= 0, "Unlocked volume survives the rescan");
+    ASSERT_TRUE(strstr(app.status_msg, "refreshed") != NULL, "Status says so");
+    pthread_mutex_destroy(&app.log_lock);
+    TEST_PASS("test_refresh_keeps_target");
+}
+
+int main(void) {
+    logger_init(LOG_LEVEL_CRITICAL, NULL);
+    printf("\n--- Running USB Monitor Tests ---\n");
+    test_parse_uevent();
+    test_cmdline_toram();
+    test_parse_live_mount();
+    test_dev_matches_disk();
+    test_live_remove_reinsert();
+    test_refresh_keeps_target();
+    TEST_SUMMARY();
+    return 0;
+}

@@ -621,6 +621,13 @@ and any key returns.
 The live desktop has the same screensaver as
 .BR bootle\-screensaver .
 .TP
+.B F2
+Rescan the drives now (not while a scan runs).
+Bootle also watches kernel block-device events and refreshes Storage by itself
+about 0.4 s after a USB drive is plugged in or removed; during a scan the refresh
+waits until the scan ends. The selected target and its mount are kept when the
+drive is still there.
+.TP
 .B F3
 Unlock the selected LUKS or BitLocker drive read-only with its passphrase.
 For BitLocker, give its password or its 48-digit recovery key (the Windows login
@@ -716,6 +723,19 @@ scroll,
 or
 .B q
 close it.
+.SS Live USB removal
+When the live system still reads its root from the Bootle USB and that USB is
+unplugged, a
+.B Live USB Removed
+dialog warns that SquashFS reads may now fail.
+.BR Enter " or " C
+continues in RAM at your own risk and keeps a warning in the top bar;
+.BR F10 " or " R
+opens the exit menu. Plugging the USB back in clears the warning. Boot the
+.B "Copy to RAM (toram)"
+entry to unplug the USB freely: then removal only shows a status note, and the
+.B BOOTLE_DATA
+report storage is unavailable until it returns.
 .SH EXIT STATUS
 In CLI mode:
 .TP

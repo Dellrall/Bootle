@@ -33,6 +33,63 @@ static const struct {
     {"Windows boot & triage", "winload, drivers, Run keys, event logs"},
 };
 
+/* Fills app->drives from disk discovery; no drive is the target yet. */
+static void load_drives(tui_app_state_t *app, bool mock) {
+    disk_discovery_result_t disk_res;
+    disk_discover_partitions(&disk_res, mock);
+    memset(app->drives, 0, sizeof(app->drives));
+    app->drive_count = (disk_res.count > MAX_DRIVES) ? MAX_DRIVES : disk_res.count;
+    for (int i = 0; i < app->drive_count; i++) {
+        snprintf(app->drives[i].name, sizeof(app->drives[i].name), "%s", disk_res.partitions[i].dev_path);
+        snprintf(app->drives[i].size, sizeof(app->drives[i].size), "%s", disk_res.partitions[i].size_str);
+        snprintf(app->drives[i].fs_type, sizeof(app->drives[i].fs_type), "%s", disk_res.partitions[i].fs_type);
+        snprintf(app->drives[i].label, sizeof(app->drives[i].label), "%s", disk_res.partitions[i].label);
+        app->drives[i].is_boot_media = disk_res.partitions[i].is_boot_media;
+    }
+}
+
+/* Index of the k-th drive named name (the list may repeat a name), or -1. */
+static int nth_named(const drive_item_t *d, int n, const char *name, int k) {
+    for (int i = 0; i < n; i++)
+        if (strcmp(d[i].name, name) == 0 && k-- == 0) return i;
+    return -1;
+}
+
+static int occurrence(const drive_item_t *d, int i) {
+    int k = 0;
+    for (int j = 0; j < i; j++) k += strcmp(d[j].name, d[i].name) == 0;
+    return k;
+}
+
+void pane_refresh_drives(tui_app_state_t *app, const bootle_context_t *ctx) {
+    if (!app) return;
+    drive_item_t old[MAX_DRIVES];
+    int old_n = app->drive_count, old_cursor = app->drive_cursor;
+    memcpy(old, app->drives, sizeof(old));
+    bool had_target = false, has_target = false;
+
+    load_drives(app, ctx ? ctx->mock_drives : false);
+    int new_n = app->drive_count;
+    app->drive_cursor = 0;
+    for (int i = 0; i < old_n; i++) {
+        had_target |= old[i].is_target;
+        int j = nth_named(app->drives, new_n, old[i].name, occurrence(old, i));
+        if (j >= 0) {
+            app->drives[j].is_target = old[i].is_target;
+            app->drives[j].is_ro_mounted = old[i].is_ro_mounted;
+        } else if (strncmp(old[i].name, "/dev/mapper/", 12) == 0 && app->drive_count < MAX_DRIVES) {
+            j = app->drive_count++;
+            app->drives[j] = old[i]; /* unlocked volumes (F3) are not in discovery */
+        }
+        if (i == old_cursor && j >= 0) app->drive_cursor = j;
+    }
+    for (int i = 0; i < app->drive_count; i++) has_target |= app->drives[i].is_target;
+
+    snprintf(app->status_msg, sizeof(app->status_msg), "Drive list refreshed: %d drive%s.%s", app->drive_count,
+             app->drive_count == 1 ? "" : "s", had_target && !has_target ? " The scan target is gone; pick another." : "");
+    tui_app_append_log(app, had_target && !has_target ? LOG_LEVEL_WARN : LOG_LEVEL_INFO, NULL, app->status_msg);
+}
+
 void tui_app_state_init(tui_app_state_t *app, bootle_context_t *ctx) {
     if (!app) return;
     memset(app, 0, sizeof(*app));
@@ -44,21 +101,8 @@ void tui_app_state_init(tui_app_state_t *app, bootle_context_t *ctx) {
     app->running = true;
     app->luks_unlocked = false;
 
-    // Dynamic Storage Discovery via disk_mount.c
-    disk_discovery_result_t disk_res;
-    disk_discover_partitions(&disk_res, ctx ? ctx->mock_drives : false);
-
-    app->drive_count = (disk_res.count > MAX_DRIVES) ? MAX_DRIVES : disk_res.count;
+    load_drives(app, ctx ? ctx->mock_drives : false);
     app->drive_cursor = 0;
-
-    for (int i = 0; i < app->drive_count; i++) {
-        snprintf(app->drives[i].name, sizeof(app->drives[i].name), "%s", disk_res.partitions[i].dev_path);
-        snprintf(app->drives[i].size, sizeof(app->drives[i].size), "%s", disk_res.partitions[i].size_str);
-        snprintf(app->drives[i].fs_type, sizeof(app->drives[i].fs_type), "%s", disk_res.partitions[i].fs_type);
-        snprintf(app->drives[i].label, sizeof(app->drives[i].label), "%s", disk_res.partitions[i].label);
-        app->drives[i].is_ro_mounted = false;
-        app->drives[i].is_boot_media = disk_res.partitions[i].is_boot_media;
-    }
 
     app->module_count = (int)(sizeof(MODULE_DEFS) / sizeof(MODULE_DEFS[0]));
     app->module_cursor = 0;

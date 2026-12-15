@@ -27,6 +27,7 @@
 #include "tui/pane.h"
 #undef build_pe
 #include "vbox_resize.h"
+#include "usb_monitor.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -465,6 +466,17 @@ static void target_xrandr_output(const uint8_t *buf, size_t len) {
         if (!strchr("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-", *c)) g_xrandr_bad = true;
 }
 
+/* Kernel uevents are parsed from a netlink datagram: a parsed event names a block device with a non-empty, '/'-free name. */
+static bool g_uevent_bad;
+static void target_usb_uevent(const uint8_t *buf, size_t len) {
+    usb_uevent_t ev;
+    if (!usb_monitor_parse_uevent((const char *)buf, len, &ev)) return;
+    size_t n = strnlen(ev.devname, sizeof(ev.devname));
+    if (n == 0 || n >= sizeof(ev.devname) || strchr(ev.devname, '/') || strcmp(ev.subsystem, "block") != 0 ||
+        ev.action == USB_EVT_NONE)
+        g_uevent_bad = true;
+}
+
 static void target_yara_version(const uint8_t *buf, size_t len) {
     (void)rules_yara_version((const char *)buf, len);
 }
@@ -766,6 +778,20 @@ static void test_fuzz_xrandr_output(void) {
     TEST_PASS("test_fuzz_xrandr_output");
 }
 
+static void test_fuzz_usb_uevent(void) {
+    TEST_START("test_fuzz_usb_uevent");
+    static const char msg[] = "add@/devices/pci0000:00/usb1/1-1/host6/block/sdb/sdb1\0ACTION=add\0"
+                              "DEVPATH=/devices/pci0000:00/usb1/1-1/host6/block/sdb/sdb1\0SUBSYSTEM=block\0"
+                              "DEVNAME=sdb1\0DEVTYPE=partition\0SEQNUM=4242";
+    size_t len = sizeof(msg) - 1;
+    memcpy(g_seed_a, msg, len);
+    static const fuzz_region_t hot[] = {{56, 80}};
+    fuzz_seed_t seed = {g_seed_a, len, hot, 1};
+    ASSERT_TRUE(fuzz_run(target_usb_uevent, &seed, 1, 0xD6E8FEB86659FD93ULL), "uevent fuzz run");
+    ASSERT_TRUE(!g_uevent_bad, "A parsed uevent is a block add/remove/change with a non-empty, '/'-free DEVNAME");
+    TEST_PASS("test_fuzz_usb_uevent");
+}
+
 static void test_fuzz_ifd(void) {
     TEST_START("test_fuzz_ifd");
     uint8_t *b = g_seed_a;
@@ -985,6 +1011,7 @@ int main(void) {
     test_fuzz_drives_json();
     test_fuzz_mdadm_uuid();
     test_fuzz_xrandr_output();
+    test_fuzz_usb_uevent();
     test_fuzz_yara_version();
     test_fuzz_reg_hive();
     test_fuzz_evtx();

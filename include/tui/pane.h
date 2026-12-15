@@ -212,6 +212,9 @@ typedef struct {
     char scan_quarantine_dir[300];      // "" = no quarantine export for this scan
     bool quarantine;                    // F7: export flagged files to <report storage>/quarantine
     bool screensaver_enabled;           // F9: start the screensaver after the idle timeout
+    bool pending_drive_refresh;         // a USB change arrived during a scan: rescan drives when it ends
+    bool live_usb_removed;              // the Live USB the root still reads from was unplugged
+    bool show_live_usb_modal;
 
     // Persistence state: luks_unlocked = scan target opened via F3; persist = report storage on the boot USB
     bool luks_unlocked;
@@ -244,6 +247,11 @@ typedef struct {
  * @brief Initialize TUI application state with mock/initial forensic data.
  */
 void tui_app_state_init(tui_app_state_t *app, bootle_context_t *ctx);
+
+/**
+ * @brief Re-runs drive discovery (F2, USB hotplug), keeping the target, read-only mounts and decrypted volumes by name.
+ */
+void pane_refresh_drives(tui_app_state_t *app, const bootle_context_t *ctx);
 
 /**
  * @brief Append a log entry to the live log ring buffer.
