@@ -14,6 +14,7 @@ BINDIR = bin
 
 SOURCES = $(SRCDIR)/logger.c \
           $(SRCDIR)/crypto_utils.c \
+          $(SRCDIR)/scan_io.c \
           $(SRCDIR)/elf_analyzer.c \
           $(SRCDIR)/kernel_inspector.c \
           $(SRCDIR)/uefi_analyzer.c \

@@ -3,6 +3,7 @@
  * @brief Bounded NTFS MFT parser and deleted-file recovery, read straight from the raw device (O_RDONLY).
  */
 #include "ntfs_undelete.h"
+#include "bin_io.h"
 #include "logger.h"
 
 #include <ctype.h>
@@ -18,10 +19,6 @@
 #define ATTR_DATA 0x80u
 #define ATTR_END 0xFFFFFFFFu
 #define COPY_CHUNK (1u << 20)
-
-static uint16_t rd16(const uint8_t *p) { uint16_t v; memcpy(&v, p, 2); return v; }
-static uint32_t rd32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
-static uint64_t rd64(const uint8_t *p) { uint64_t v; memcpy(&v, p, 8); return v; }
 
 /* Runlist: header byte = offset size << 4 | length size; offsets are signed and relative to the previous run. */
 static bool decode_runs(const uint8_t *p, const uint8_t *end, ntfs_record_t *out) {
@@ -53,7 +50,7 @@ static bool decode_runs(const uint8_t *p, const uint8_t *end, ntfs_record_t *out
 static void set_name(ntfs_record_t *out, const uint8_t *utf16, size_t n) {
     size_t j = 0;
     for (size_t i = 0; i < n && j < 80; i++) {
-        uint16_t c = rd16(utf16 + 2 * i);
+        uint16_t c = rd16_le(utf16 + 2 * i);
         out->name[j++] = c < 128 && (isalnum(c) || c == '.' || c == '-' || c == '_') ? (char)c : '_';
     }
     out->name[j] = '\0';
@@ -63,28 +60,28 @@ bootle_error_t ntfs_parse_record(uint8_t *rec, size_t len, ntfs_record_t *out) {
     if (!rec || !out || len < 512 || len > 4096 || len % 512) return BOOTLE_ERR_INVALID_ARG;
     memset(out, 0, sizeof(*out));
     if (memcmp(rec, "FILE", 4) != 0) return BOOTLE_ERR_CORRUPT_DATA;
-    size_t usa = rd16(rec + 4), cnt = rd16(rec + 6);
+    size_t usa = rd16_le(rec + 4), cnt = rd16_le(rec + 6);
     if (cnt != len / 512 + 1 || usa + 2 * cnt > 510) return BOOTLE_ERR_CORRUPT_DATA;
     for (size_t i = 1; i < cnt; i++) {  // each sector ends in the sequence number; the real bytes live in the array
         uint8_t *tail = rec + i * 512 - 2;
         if (memcmp(tail, rec + usa, 2) != 0) return BOOTLE_ERR_CORRUPT_DATA;
         memcpy(tail, rec + usa + 2 * i, 2);
     }
-    uint16_t flags = rd16(rec + 0x16);
+    uint16_t flags = rd16_le(rec + 0x16);
     out->in_use = flags & 1;
     out->is_dir = flags & 2;
-    size_t used = rd32(rec + 0x18), off = rd16(rec + 0x14);
+    size_t used = rd32_le(rec + 0x18), off = rd16_le(rec + 0x14);
     if (used > len) used = len;
     bool dos_name = false;
     while (off + 16 <= used) {
         const uint8_t *a = rec + off;
-        uint32_t type = rd32(a), alen = rd32(a + 4);
+        uint32_t type = rd32_le(a), alen = rd32_le(a + 4);
         if (type == ATTR_END) break;
         if (alen < 24 || alen > used - off) return BOOTLE_ERR_CORRUPT_DATA;
         bool unnamed_data = type == ATTR_DATA && a[9] == 0 && !out->has_data;
         if (type == ATTR_LIST) out->has_attr_list = true;
         if (!a[8]) {  // resident
-            uint32_t vlen = rd32(a + 0x10), voff = rd16(a + 0x14);
+            uint32_t vlen = rd32_le(a + 0x10), voff = rd16_le(a + 0x14);
             if (voff > alen || vlen > alen - voff) return BOOTLE_ERR_CORRUPT_DATA;
             const uint8_t *v = a + voff;
             if (type == ATTR_FILE_NAME && vlen >= 0x42 && 0x42u + 2u * v[0x40] <= vlen && (!out->name[0] || dos_name)) {
@@ -92,11 +89,11 @@ bootle_error_t ntfs_parse_record(uint8_t *rec, size_t len, ntfs_record_t *out) {
                 dos_name = v[0x41] == 2;
             }
             if (unnamed_data) out->has_data = out->resident = true, out->data = v, out->data_len = vlen;
-        } else if (unnamed_data && alen >= 0x40 && rd64(a + 0x10) == 0) {  // first extent only
-            size_t ro = rd16(a + 0x20);
+        } else if (unnamed_data && alen >= 0x40 && rd64_le(a + 0x10) == 0) {  // first extent only
+            size_t ro = rd16_le(a + 0x20);
             if (ro >= alen || !decode_runs(a + ro, a + alen, out)) return BOOTLE_ERR_CORRUPT_DATA;
             out->has_data = true;
-            out->size = rd64(a + 0x30);
+            out->size = rd64_le(a + 0x30);
         }
         off += alen;
     }
@@ -189,12 +186,12 @@ bootle_error_t ntfs_undelete(const char *dev, const char *out_dir, ntfs_undelete
         close(v.fd);
         return BOOTLE_ERR_NOT_FOUND;
     }
-    unsigned bps = rd16(bs + 0x0B), spc = bs[0x0D];
+    unsigned bps = rd16_le(bs + 0x0B), spc = bs[0x0D];
     int cpr = (int8_t)bs[0x40];
     v.cs = (uint64_t)bps * spc;
-    v.clusters = spc ? rd64(bs + 0x28) / spc : 0;
+    v.clusters = spc ? rd64_le(bs + 0x28) / spc : 0;
     uint64_t rs = cpr > 0 ? (uint64_t)cpr * v.cs : (cpr <= -9 && cpr >= -12 ? 1ull << -cpr : 0);
-    uint64_t mft_lcn = rd64(bs + 0x30);
+    uint64_t mft_lcn = rd64_le(bs + 0x30);
     ntfs_record_t mft, r;
     bootle_error_t err = BOOTLE_ERR_CORRUPT_DATA;
     int dfd = -1;

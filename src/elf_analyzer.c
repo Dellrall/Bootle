@@ -10,18 +10,16 @@
 #endif
 
 #include "elf_analyzer.h"
+#include "bin_io.h"
 #include "crypto_utils.h"
 #include "logger.h"
+#include "scan_io.h"
 
 #include <elf.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* Overflow-safe check that [off, off+size) lies inside a buffer of len bytes. */
-static bool range_in_bounds(uint64_t off, uint64_t size, size_t len) {
-    return off <= len && size <= (uint64_t)len - off;
-}
 
 /* Copy a string table entry, never reading past the end of its table (entries may lack a NUL). */
 static void copy_table_string(char *dst, size_t dst_size, const char *table, size_t table_size, size_t idx) {
@@ -100,7 +98,7 @@ bootle_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_
     }
 
     uint64_t sh_total_size = (uint64_t)ehdr->e_shnum * (uint64_t)sizeof(Elf64_Shdr);
-    if (!range_in_bounds(ehdr->e_shoff, sh_total_size, len)) {
+    if (!in_bounds(len, ehdr->e_shoff, sh_total_size)) {
         LOG_ERROR("ELF Section headers exceed file bounds");
         return BOOTLE_ERR_CORRUPT_DATA;
     }
@@ -113,7 +111,7 @@ bootle_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_
     if (ehdr->e_shstrndx < ehdr->e_shnum) {
         Elf64_Shdr shstr_hdr;
         memcpy(&shstr_hdr, shdr_base + (size_t)ehdr->e_shstrndx * sizeof(Elf64_Shdr), sizeof(shstr_hdr));
-        if (range_in_bounds(shstr_hdr.sh_offset, shstr_hdr.sh_size, len)) {
+        if (in_bounds(len, shstr_hdr.sh_offset, shstr_hdr.sh_size)) {
             shstrtab = (const char *)(buf + shstr_hdr.sh_offset);
             shstrtab_size = shstr_hdr.sh_size;
         }
@@ -172,14 +170,14 @@ bootle_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_
     }
 
     // 5. Parse .modinfo (for Linux .ko kernel modules)
-    if (modinfo_hdr && range_in_bounds(modinfo_hdr->sh_offset, modinfo_hdr->sh_size, len)) {
+    if (modinfo_hdr && in_bounds(len, modinfo_hdr->sh_offset, modinfo_hdr->sh_size)) {
         elf_parse_modinfo((const char *)(buf + modinfo_hdr->sh_offset), modinfo_hdr->sh_size, &info->modinfo);
     }
 
     // 6. Parse Symbol Table (.symtab + .strtab)
     if (symtab_hdr && strtab_hdr &&
-        range_in_bounds(symtab_hdr->sh_offset, symtab_hdr->sh_size, len) &&
-        range_in_bounds(strtab_hdr->sh_offset, strtab_hdr->sh_size, len)) {
+        in_bounds(len, symtab_hdr->sh_offset, symtab_hdr->sh_size) &&
+        in_bounds(len, strtab_hdr->sh_offset, strtab_hdr->sh_size)) {
 
         const uint8_t *syms = buf + symtab_hdr->sh_offset;
         const char *strtab = (const char *)(buf + strtab_hdr->sh_offset);
@@ -218,36 +216,20 @@ bootle_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_
 bootle_error_t elf_parse_file(const char *path, elf_binary_info_t *info) {
     if (!path || !info) return BOOTLE_ERR_INVALID_ARG;
 
-    FILE *fp = fopen(path, "rb");
-    if (!fp) {
+    uint8_t *buf;
+    size_t len;
+    int err = scan_read_regular_file(path, 100u * 1024u * 1024u, false, false, &buf, &len); // Max 100 MB per binary
+    if (err == EFBIG || (!err && len == 0)) {
+        free(buf);
+        return BOOTLE_ERR_CORRUPT_DATA;
+    }
+    if (err == ENOMEM) return BOOTLE_ERR_OUT_OF_MEMORY;
+    if (err) {
         LOG_ERROR("Failed to open binary file '%s'", path);
         return BOOTLE_ERR_IO;
     }
 
-    fseek(fp, 0, SEEK_END);
-    long fsize = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-
-    if (fsize <= 0 || fsize > 100 * 1024 * 1024) { // Max 100 MB per binary
-        fclose(fp);
-        return BOOTLE_ERR_CORRUPT_DATA;
-    }
-
-    uint8_t *buf = (uint8_t *)malloc((size_t)fsize);
-    if (!buf) {
-        fclose(fp);
-        return BOOTLE_ERR_OUT_OF_MEMORY;
-    }
-
-    size_t read_bytes = fread(buf, 1, (size_t)fsize, fp);
-    fclose(fp);
-
-    if (read_bytes != (size_t)fsize) {
-        free(buf);
-        return BOOTLE_ERR_IO;
-    }
-
-    bootle_error_t ret = elf_parse_buffer(buf, (size_t)fsize, info);
+    bootle_error_t ret = elf_parse_buffer(buf, len, info);
     snprintf(info->file_path, sizeof(info->file_path), "%s", path);
     free(buf);
 

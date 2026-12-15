@@ -9,12 +9,15 @@
  */
 #define _GNU_SOURCE /* memmem: glibc before 2.38 (Debian 12) declares it only under _GNU_SOURCE */
 #include "firmware_auditor.h"
+#include "bin_io.h"
 #include "crypto_utils.h"
 #include "disk_mount.h"
 #include "rules_loader.h"
+#include "scan_io.h"
 
 #include <dirent.h>
 #include <errno.h>
+#include <stdarg.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -185,44 +188,17 @@ static void set_check(fw_check_t *c, fw_result_t r, const char *detail) {
     snprintf(c->detail, sizeof(c->detail), "%s", detail);
 }
 
-static uint32_t rd_le32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+__attribute__((format(printf, 3, 4))) static void set_checkf(fw_check_t *c, fw_result_t r, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    c->result = r;
+    vsnprintf(c->detail, sizeof(c->detail), fmt, ap);
+    va_end(ap);
 }
 
 /* Reads a whole file sequentially (efivarfs cannot seek). Returns 0 or an errno. */
 static int read_file(const char *path, uint8_t **out, size_t *out_len) {
-    *out = NULL;
-    *out_len = 0;
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return errno;
-
-    size_t size = 0, alloc = 4096;
-    uint8_t *buf = malloc(alloc);
-    int err = buf ? 0 : ENOMEM;
-    while (!err) {
-        if (size == alloc) {
-            if (alloc >= READ_CAP) { err = EFBIG; break; }
-            uint8_t *nb = realloc(buf, alloc * 2);
-            if (!nb) { err = ENOMEM; break; }
-            buf = nb;
-            alloc *= 2;
-        }
-        ssize_t n = read(fd, buf + size, alloc - size);
-        if (n < 0) {
-            if (errno != EINTR) err = errno;
-            continue;
-        }
-        if (n == 0) break;
-        size += (size_t)n;
-    }
-    close(fd);
-    if (err) {
-        free(buf);
-        return err;
-    }
-    *out = buf;
-    *out_len = size;
-    return 0;
+    return scan_read_regular_file(path, READ_CAP, false, false, out, out_len);
 }
 
 static efivar_t read_efivar(const char *dir, const char *name, const char *guid) {
@@ -274,9 +250,9 @@ static bool parse_siglists(const uint8_t *d, size_t len, siglist_stats_t *st) {
     while (off < len) {
         if (len - off < SIGLIST_HDR_SIZE) return false;
         const uint8_t *list = d + off;
-        uint32_t list_size = rd_le32(list + 16);
-        uint32_t hdr_size = rd_le32(list + 20);
-        uint32_t sig_size = rd_le32(list + 24);
+        uint32_t list_size = rd32_le(list + 16);
+        uint32_t hdr_size = rd32_le(list + 20);
+        uint32_t sig_size = rd32_le(list + 24);
         if (list_size < SIGLIST_HDR_SIZE || list_size > len - off) return false;
         if (hdr_size > list_size - SIGLIST_HDR_SIZE) return false;
         size_t body = list_size - SIGLIST_HDR_SIZE - hdr_size;
@@ -324,11 +300,9 @@ static void check_flag_var(fw_check_t *c, const char *dir, const char *name, uin
                            const char *pass_msg, const char *fail_msg) {
     efivar_t v = read_efivar(dir, name, EFI_GLOBAL_GUID);
     if (v.err) {
-        c->result = FW_RESULT_UNKNOWN;
-        snprintf(c->detail, sizeof(c->detail), "Could not read %s: %s.", name, strerror(v.err));
+        set_checkf(c, FW_RESULT_UNKNOWN, "Could not read %s: %s.", name, strerror(v.err));
     } else if (efivar_data_len(&v) < 1) {
-        c->result = FW_RESULT_UNKNOWN;
-        snprintf(c->detail, sizeof(c->detail), "%s is empty.", name);
+        set_checkf(c, FW_RESULT_UNKNOWN, "%s is empty.", name);
     } else {
         const uint8_t *data = efivar_data(&v);
         uint8_t val = data[0];
@@ -337,35 +311,40 @@ static void check_flag_var(fw_check_t *c, const char *dir, const char *name, uin
         } else if (val == (good ? 0 : 1)) {
             set_check(c, FW_RESULT_FAIL, fail_msg);
         } else {
-            c->result = FW_RESULT_UNKNOWN;
-            snprintf(c->detail, sizeof(c->detail), "%s has unexpected value %u.", name, (unsigned)val);
+            set_checkf(c, FW_RESULT_UNKNOWN, "%s has unexpected value %u.", name, (unsigned)val);
         }
     }
     free(v.buf);
 }
 
+/* Parses v's signature lists into st (set up by the caller). Returns 1 parsed, 0 malformed, or -1 once c is set
+ * because v is absent (absent_result, absent_msg) or unreadable. */
+static int parse_efivar_siglist(fw_check_t *c, const efivar_t *v, const char *name, fw_result_t absent_result,
+                                const char *absent_msg, siglist_stats_t *st) {
+    if (v->err == ENOENT) {
+        set_check(c, absent_result, absent_msg);
+        return -1;
+    }
+    if (v->err) {
+        set_checkf(c, FW_RESULT_UNKNOWN, "Could not read %s: %s.", name, strerror(v->err));
+        return -1;
+    }
+    return parse_siglists(efivar_data(v), efivar_data_len(v), st) ? 1 : 0;
+}
+
 static void check_platform_key(fw_check_t *c, const efivar_t *pk) {
-    if (pk->err == ENOENT) {
-        set_check(c, FW_RESULT_FAIL, "No platform key enrolled.");
-        return;
-    }
-    if (pk->err) {
-        c->result = FW_RESULT_UNKNOWN;
-        snprintf(c->detail, sizeof(c->detail), "Could not read PK: %s.", strerror(pk->err));
-        return;
-    }
     siglist_stats_t st;
     memset(&st, 0, sizeof(st));
-    if (!parse_siglists(efivar_data(pk), efivar_data_len(pk), &st)) {
+    int r = parse_efivar_siglist(c, pk, "PK", FW_RESULT_FAIL, "No platform key enrolled.", &st);
+    if (r < 0) return;
+    if (!r) {
         set_check(c, FW_RESULT_FAIL, "Platform key list is malformed.");
     } else if (st.x509_count == 0) {
         set_check(c, FW_RESULT_FAIL, "No platform key enrolled.");
     } else if (st.first_cn[0]) {
-        c->result = FW_RESULT_PASS;
-        snprintf(c->detail, sizeof(c->detail), "Enrolled: \"%s\".", st.first_cn);
+        set_checkf(c, FW_RESULT_PASS, "Enrolled: \"%s\".", st.first_cn);
     } else {
-        c->result = FW_RESULT_PASS;
-        snprintf(c->detail, sizeof(c->detail), "%d certificate%s.", st.x509_count,
+        set_checkf(c, FW_RESULT_PASS, "%d certificate%s.", st.x509_count,
                  st.x509_count == 1 ? "" : "s");
     }
 }
@@ -384,16 +363,13 @@ static void check_test_keys(fw_check_t *c, const efivar_t *const vars[], const c
         memset(&st, 0, sizeof(st));
         if (!parse_siglists(efivar_data(vars[i]), efivar_data_len(vars[i]), &st) && !malformed) malformed = names[i];
         if (st.test_marker) {
-            c->result = FW_RESULT_FAIL;
-            snprintf(c->detail, sizeof(c->detail),
-                     "%s contains a test key (\"%s\"): the private key is public (PKfail).",
+            set_checkf(c, FW_RESULT_FAIL, "%s contains a test key (\"%s\"): the private key is public (PKfail).",
                      names[i], st.test_marker);
             return;
         }
     }
     if (malformed) {
-        c->result = FW_RESULT_FAIL;
-        snprintf(c->detail, sizeof(c->detail), "%s is malformed: its keys could not all be checked.", malformed);
+        set_checkf(c, FW_RESULT_FAIL, "%s is malformed: its keys could not all be checked.", malformed);
     } else if (unreadable && !readable)
         set_check(c, FW_RESULT_UNKNOWN, "Could not read PK, KEK or db.");
     else if (unreadable)
@@ -402,41 +378,17 @@ static void check_test_keys(fw_check_t *c, const efivar_t *const vars[], const c
         set_check(c, FW_RESULT_PASS, "No test keys in PK, KEK or db.");
 }
 
-static int hex_nibble(char ch) {
-    if (ch >= '0' && ch <= '9') return ch - '0';
-    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
-    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
-    return -1;
-}
-
-/* Hex to bytes; false on a bad or missing digit. */
-static bool hex_to_bytes(const char *hex, uint8_t *out, size_t n) {
-    for (size_t i = 0; i < n; i++) {
-        int hi = hex_nibble(hex[2 * i]), lo = hi < 0 ? -1 : hex_nibble(hex[2 * i + 1]);
-        if (lo < 0) return false;
-        out[i] = (uint8_t)(hi << 4 | lo);
-    }
-    return true;
-}
-
 static void check_dbx(fw_check_t *c, const efivar_t *dbx) {
     static const char empty_msg[] = "The revocation list is empty: known-vulnerable bootloaders can still boot.";
-    if (dbx->err == ENOENT) {
-        set_check(c, FW_RESULT_FAIL, empty_msg);
-        return;
-    }
-    if (dbx->err) {
-        c->result = FW_RESULT_UNKNOWN;
-        snprintf(c->detail, sizeof(c->detail), "Could not read dbx: %s.", strerror(dbx->err));
-        return;
-    }
     static uint8_t host[RULES_MAX_DBX_ENTRIES * 2][32];
     memset(host, 0, sizeof(host));  // no hashes left over from an earlier call
     siglist_stats_t st;
     memset(&st, 0, sizeof(st));
     st.sha = host;
     st.sha_cap = (int)(sizeof(host) / sizeof(host[0]));
-    if (!parse_siglists(efivar_data(dbx), efivar_data_len(dbx), &st)) {
+    int r = parse_efivar_siglist(c, dbx, "dbx", FW_RESULT_FAIL, empty_msg, &st);
+    if (r < 0) return;
+    if (!r) {
         set_check(c, FW_RESULT_FAIL, "Revocation list is malformed.");
         return;
     }
@@ -444,14 +396,12 @@ static void check_dbx(fw_check_t *c, const efivar_t *dbx) {
         set_check(c, FW_RESULT_FAIL, empty_msg);
         return;
     }
-    c->result = FW_RESULT_PASS;
-    snprintf(c->detail, sizeof(c->detail), "%d revoked hashes.", st.sha256_count);
+    set_checkf(c, FW_RESULT_PASS, "%d revoked hashes.", st.sha256_count);
 
     // Freshness: every x64 hash in Microsoft's latest list (the rules) should be in the host dbx.
     const rules_dbx_set_t *ms = NULL;
     if (rules_get_dbx(&ms) != BOOTLE_OK || !ms) {
-        c->result = FW_RESULT_UNKNOWN;
-        snprintf(c->detail, sizeof(c->detail), "%d revoked hashes; freshness not checked: the dbx rules did not load.",
+        set_checkf(c, FW_RESULT_UNKNOWN, "%d revoked hashes; freshness not checked: the dbx rules did not load.",
                  st.sha256_count);
         return;
     }
@@ -465,9 +415,7 @@ static void check_dbx(fw_check_t *c, const efivar_t *dbx) {
         if (k == n) missing++;
     }
     if (missing) {
-        c->result = FW_RESULT_FAIL;
-        snprintf(c->detail, sizeof(c->detail),
-                 "%d revoked hashes, but %d of Microsoft's %d x64 revocations are missing: update dbx.",
+        set_checkf(c, FW_RESULT_FAIL, "%d revoked hashes, but %d of Microsoft's %d x64 revocations are missing: update dbx.",
                  st.sha256_count, missing, want);
     } else if (want) {
         snprintf(c->detail, sizeof(c->detail), "%d revoked hashes, all %d of Microsoft's x64 revocations.",
@@ -477,18 +425,11 @@ static void check_dbx(fw_check_t *c, const efivar_t *dbx) {
 
 /* The 2011 Microsoft UEFI CAs expire in 2026; without the 2023 ones, new Windows and shim builds stop booting. */
 static void check_db_2023(fw_check_t *c, const efivar_t *db) {
-    if (db->err == ENOENT) {
-        set_check(c, FW_RESULT_NA, "No db enrolled.");
-        return;
-    }
-    if (db->err) {
-        c->result = FW_RESULT_UNKNOWN;
-        snprintf(c->detail, sizeof(c->detail), "Could not read db: %s.", strerror(db->err));
-        return;
-    }
     siglist_stats_t st;
     memset(&st, 0, sizeof(st));
-    if (!parse_siglists(efivar_data(db), efivar_data_len(db), &st))
+    int r = parse_efivar_siglist(c, db, "db", FW_RESULT_NA, "No db enrolled.", &st);
+    if (r < 0) return;
+    if (!r)
         set_check(c, FW_RESULT_UNKNOWN, "db is malformed.");
     else if (st.ms2023_count)
         set_check(c, FW_RESULT_PASS, "db holds a 2023 Microsoft UEFI CA.");
@@ -501,33 +442,23 @@ static void check_db_2023(fw_check_t *c, const efivar_t *db) {
 /* shim's MokListRT: keys and hashes shim trusts on top of db. An attacker who enrolls one boots unsigned code. */
 static void check_mok(fw_check_t *c, const efivar_t *mok) {
     // shortcut: reads efivarfs only; shim 15.7+ may publish large lists under /sys/firmware/efi/mok-variables instead
-    if (mok->err == ENOENT) {
-        set_check(c, FW_RESULT_NA, "No shim MOK list.");
-        return;
-    }
-    if (mok->err) {
-        c->result = FW_RESULT_UNKNOWN;
-        snprintf(c->detail, sizeof(c->detail), "Could not read MokListRT: %s.", strerror(mok->err));
-        return;
-    }
     siglist_stats_t st;
     memset(&st, 0, sizeof(st));
     st.known = KNOWN_MOK_SIGNERS;
-    if (!parse_siglists(efivar_data(mok), efivar_data_len(mok), &st)) {
+    int r = parse_efivar_siglist(c, mok, "MokListRT", FW_RESULT_NA, "No shim MOK list.", &st);
+    if (r < 0) return;
+    if (!r) {
         set_check(c, FW_RESULT_FAIL, "MOK list is malformed.");
     } else if (st.sha256_count) {
-        c->result = FW_RESULT_FAIL;
-        snprintf(c->detail, sizeof(c->detail), "MOK list trusts %d binary hash%s without a signature.",
+        set_checkf(c, FW_RESULT_FAIL, "MOK list trusts %d binary hash%s without a signature.",
                  st.sha256_count, st.sha256_count == 1 ? "" : "es");
     } else if (st.unknown_cn[0]) {
-        c->result = FW_RESULT_FAIL;
-        snprintf(c->detail, sizeof(c->detail), "Unknown MOK key \"%.80s\": check it was enrolled on purpose.",
+        set_checkf(c, FW_RESULT_FAIL, "Unknown MOK key \"%.80s\": check it was enrolled on purpose.",
                  st.unknown_cn);
     } else if (st.x509_count == 0) {
         set_check(c, FW_RESULT_NA, "MOK list is empty.");
     } else {
-        c->result = FW_RESULT_PASS;
-        snprintf(c->detail, sizeof(c->detail), "%d distro key%s, first \"%.80s\".", st.x509_count,
+        set_checkf(c, FW_RESULT_PASS, "%d distro key%s, first \"%.80s\".", st.x509_count,
                  st.x509_count == 1 ? "" : "s", st.first_cn);
     }
 }
@@ -572,8 +503,7 @@ static void check_boot_entry(fw_check_t *c, const char *dir) {
     efivar_t *pick = (!next.err && efivar_data_len(&next) >= 2) ? &next : &order;
     if (pick->err || efivar_data_len(pick) < 2) {
         if (pick->err && pick->err != ENOENT) {
-            c->result = FW_RESULT_UNKNOWN;
-            snprintf(c->detail, sizeof(c->detail), "Could not read BootOrder: %s.", strerror(pick->err));
+            set_checkf(c, FW_RESULT_UNKNOWN, "Could not read BootOrder: %s.", strerror(pick->err));
         } else {
             set_check(c, FW_RESULT_NA, "No boot order set.");
         }
@@ -603,8 +533,7 @@ static void check_boot_entry(fw_check_t *c, const char *dir) {
 static void check_bs_vars(fw_check_t *c, const char *dir) {
     DIR *d = opendir(dir);
     if (!d) {
-        c->result = FW_RESULT_UNKNOWN;
-        snprintf(c->detail, sizeof(c->detail), "Could not list UEFI variables: %s.", strerror(errno));
+        set_checkf(c, FW_RESULT_UNKNOWN, "Could not list UEFI variables: %s.", strerror(errno));
         return;
     }
     int n = 0, bad = 0;
@@ -622,7 +551,7 @@ static void check_bs_vars(fw_check_t *c, const char *dir) {
         close(fd);
         if (r != (ssize_t)sizeof(attr)) continue;
         n++;
-        if (rd_le32(attr) & EFI_VAR_RUNTIME_ACCESS) continue;
+        if (rd32_le(attr) & EFI_VAR_RUNTIME_ACCESS) continue;
         if (bad++ == 0) {
             size_t i = 0;
             for (; i < sizeof(first) - 1 && de->d_name[i]; i++)   /* names come from the firmware: printable only */
@@ -632,13 +561,10 @@ static void check_bs_vars(fw_check_t *c, const char *dir) {
     }
     closedir(d);
     if (bad) {
-        c->result = FW_RESULT_FAIL;
-        snprintf(c->detail, sizeof(c->detail),
-                 "%d boot-time UEFI variable%s readable after boot (first: %.40s): firmware leaks them.",
+        set_checkf(c, FW_RESULT_FAIL, "%d boot-time UEFI variable%s readable after boot (first: %.40s): firmware leaks them.",
                  bad, bad == 1 ? " is" : "s are", first);
     } else if (n) {
-        c->result = FW_RESULT_PASS;
-        snprintf(c->detail, sizeof(c->detail), "All %d readable UEFI variables are runtime variables.", n);
+        set_checkf(c, FW_RESULT_PASS, "All %d readable UEFI variables are runtime variables.", n);
     } else {
         set_check(c, FW_RESULT_UNKNOWN, "No UEFI variable could be read.");
     }
@@ -676,8 +602,7 @@ static void check_iommu(fw_check_t *c, const char *acpi_dir) {
     if (e == EACCES || e == EPERM) {
         set_check(c, FW_RESULT_UNKNOWN, "Needs root to read ACPI tables.");
     } else {
-        c->result = FW_RESULT_UNKNOWN;
-        snprintf(c->detail, sizeof(c->detail), "Could not read ACPI tables: %s.", strerror(e));
+        set_checkf(c, FW_RESULT_UNKNOWN, "Could not read ACPI tables: %s.", strerror(e));
     }
 }
 
@@ -698,8 +623,7 @@ static void check_thunderbolt(fw_check_t *c, const char *tb_dir) {
         if (errno == ENOENT || errno == ENOTDIR) {
             set_check(c, FW_RESULT_NA, "No Thunderbolt controller.");
         } else {
-            c->result = FW_RESULT_UNKNOWN;
-            snprintf(c->detail, sizeof(c->detail), "Could not list Thunderbolt devices: %s.", strerror(errno));
+            set_checkf(c, FW_RESULT_UNKNOWN, "Could not list Thunderbolt devices: %s.", strerror(errno));
         }
         return;
     }
@@ -775,15 +699,14 @@ static msr_scan_t msr_scan(const char *dir, uint32_t msr, uint64_t bits) {
 }
 
 static void set_msr_error(fw_check_t *c, int err, uint32_t msr) {
-    c->result = FW_RESULT_UNKNOWN;
     if (err == ENOENT || err == ENXIO)
-        snprintf(c->detail, sizeof(c->detail), "CPU registers not available: load the msr kernel module.");
+        set_checkf(c, FW_RESULT_UNKNOWN, "CPU registers not available: load the msr kernel module.");
     else if (err == EACCES || err == EPERM)
-        snprintf(c->detail, sizeof(c->detail), "Needs root to read CPU registers.");
+        set_checkf(c, FW_RESULT_UNKNOWN, "Needs root to read CPU registers.");
     else if (err == EIO)
-        snprintf(c->detail, sizeof(c->detail), "CPU refused to read register 0x%X.", (unsigned)msr);
+        set_checkf(c, FW_RESULT_UNKNOWN, "CPU refused to read register 0x%X.", (unsigned)msr);
     else
-        snprintf(c->detail, sizeof(c->detail), "Could not read CPU registers: %s.", strerror(err));
+        set_checkf(c, FW_RESULT_UNKNOWN, "Could not read CPU registers: %s.", strerror(err));
 }
 
 /* PASS when `bit` is set in `msr` on every CPU; one unprotected CPU is enough for an attacker. */
@@ -795,8 +718,7 @@ static void check_msr_bit(fw_check_t *c, const char *dir, uint32_t msr, uint64_t
     } else if (s.set == s.cpus) {
         set_check(c, FW_RESULT_PASS, pass_msg);
     } else {
-        c->result = FW_RESULT_FAIL;
-        snprintf(c->detail, sizeof(c->detail), "%s on %d of %d CPUs.", fail_msg, s.cpus - s.set, s.cpus);
+        set_checkf(c, FW_RESULT_FAIL, "%s on %d of %d CPUs.", fail_msg, s.cpus - s.set, s.cpus);
     }
 }
 
@@ -858,9 +780,7 @@ static bool check_intel_smm_lock(fw_check_t *c, const char *pci_dir, long family
     size_t off = smram_offset(did, family, model);
     uint8_t smram;
     if (off == 0) {
-        c->result = FW_RESULT_UNKNOWN;
-        snprintf(c->detail, sizeof(c->detail),
-                 "Chipset not recognised (host bridge 8086:%04x, CPU model %ld): SMRAM lock location unknown.",
+        set_checkf(c, FW_RESULT_UNKNOWN, "Chipset not recognised (host bridge 8086:%04x, CPU model %ld): SMRAM lock location unknown.",
                  (unsigned)did, model);
     } else if (pci_cfg_byte(c, cfg, len, off, &smram)) {
         c->result = (smram & SMRAMC_D_LCK) ? FW_RESULT_PASS : FW_RESULT_FAIL;
@@ -914,8 +834,7 @@ static bool check_intel_bios_wp(fw_check_t *c, const char *pci_dir) {
         } else if (ble && bwp) {
             set_check(c, FW_RESULT_PASS, "BIOS lock and SMM write protection are on.");
         } else {
-            c->result = FW_RESULT_FAIL;
-            snprintf(c->detail, sizeof(c->detail), "The OS can rewrite the firmware: BIOS lock %s, SMM write protection %s.",
+            set_checkf(c, FW_RESULT_FAIL, "The OS can rewrite the firmware: BIOS lock %s, SMM write protection %s.",
                      ble ? "on" : "off", bwp ? "on" : "off");
         }
     }
@@ -954,8 +873,7 @@ static void check_intel_flockdn(fw_check_t *c, const char *pci_dir) {
         return;
     }
     if (err) {
-        c->result = FW_RESULT_UNKNOWN;
-        snprintf(c->detail, sizeof(c->detail), "Could not map the SPI controller registers: %s.", strerror(err));
+        set_checkf(c, FW_RESULT_UNKNOWN, "Could not map the SPI controller registers: %s.", strerror(err));
         return;
     }
     uint16_t hsfs = *(volatile const uint16_t *)((const uint8_t *)m + SPI_HSFS_OFFSET);
@@ -1027,15 +945,14 @@ static me_status_t read_me(const char *mei_dir) {
 }
 
 static void set_me_error(fw_check_t *c, int err) {
-    c->result = FW_RESULT_UNKNOWN;
     if (err == ENOENT || err == ENOTDIR)
-        snprintf(c->detail, sizeof(c->detail), "No Intel ME interface: the mei_me driver is not loaded or the ME is hidden.");
+        set_checkf(c, FW_RESULT_UNKNOWN, "No Intel ME interface: the mei_me driver is not loaded or the ME is hidden.");
     else if (err == EACCES || err == EPERM)
-        snprintf(c->detail, sizeof(c->detail), "Needs root to read the Intel ME status.");
+        set_checkf(c, FW_RESULT_UNKNOWN, "Needs root to read the Intel ME status.");
     else if (err == EIO)
-        snprintf(c->detail, sizeof(c->detail), "Intel ME status is unreadable.");
+        set_checkf(c, FW_RESULT_UNKNOWN, "Intel ME status is unreadable.");
     else
-        snprintf(c->detail, sizeof(c->detail), "Could not read the Intel ME status: %s.", strerror(err));
+        set_checkf(c, FW_RESULT_UNKNOWN, "Could not read the Intel ME status: %s.", strerror(err));
 }
 
 static void check_me_state(fw_check_t *c, const me_status_t *m) {
@@ -1047,19 +964,16 @@ static void check_me_state(fw_check_t *c, const me_status_t *m) {
     if (m->ver[0]) snprintf(ver, sizeof(ver), " (ME %s)", m->ver);
     uint32_t h1 = m->hfsts[0];
     unsigned op = HFSTS1_OP_MODE(h1);
-    c->result = FW_RESULT_FAIL;
     if (h1 & HFSTS1_MFG_MODE)
-        snprintf(c->detail, sizeof(c->detail), "ME is in manufacturing mode%s: firmware and fuse locks may still be open.", ver);
+        set_checkf(c, FW_RESULT_FAIL, "ME is in manufacturing mode%s: firmware and fuse locks may still be open.", ver);
     else if (op == ME_OP_SECOVER_JUMPER || op == ME_OP_SECOVER_MEI)
-        snprintf(c->detail, sizeof(c->detail), "ME security override is on%s: the ME flash region can be rewritten.", ver);
+        set_checkf(c, FW_RESULT_FAIL, "ME security override is on%s: the ME flash region can be rewritten.", ver);
     else if (op == ME_OP_DEBUG)
-        snprintf(c->detail, sizeof(c->detail), "ME runs in debug mode%s.", ver);
+        set_checkf(c, FW_RESULT_FAIL, "ME runs in debug mode%s.", ver);
     else if (op == ME_OP_SOFT_DISABLE || op == ME_OP_NORMAL) {
-        c->result = FW_RESULT_PASS;
-        snprintf(c->detail, sizeof(c->detail), op == ME_OP_NORMAL ? "ME runs in normal mode%s." : "ME is soft-disabled%s.", ver);
+        set_checkf(c, FW_RESULT_PASS, op == ME_OP_NORMAL ? "ME runs in normal mode%s." : "ME is soft-disabled%s.", ver);
     } else {
-        c->result = FW_RESULT_UNKNOWN;
-        snprintf(c->detail, sizeof(c->detail), "ME reports operation mode %u%s.", op, ver);
+        set_checkf(c, FW_RESULT_UNKNOWN, "ME reports operation mode %u%s.", op, ver);
     }
 }
 
@@ -1069,11 +983,10 @@ static void check_boot_guard(fw_check_t *c, const me_status_t *m) {
         return;
     }
     if (m->major < ME_HFSTS6_FIRST || m->major > ME_HFSTS6_LAST) {
-        c->result = FW_RESULT_UNKNOWN;
         if (m->major)
-            snprintf(c->detail, sizeof(c->detail), "Boot Guard status not confirmed for ME version %u.", m->major);
+            set_checkf(c, FW_RESULT_UNKNOWN, "Boot Guard status not confirmed for ME version %u.", m->major);
         else
-            snprintf(c->detail, sizeof(c->detail), "ME version unknown: Boot Guard status layout not confirmed.");
+            set_checkf(c, FW_RESULT_UNKNOWN, "ME version unknown: Boot Guard status layout not confirmed.");
         return;
     }
     if (m->nregs < 6) {
@@ -1100,11 +1013,9 @@ static void check_intel_debug(fw_check_t *c, const char *msr_dir, bool sdbg) {
     if (lk.err) {
         set_msr_error(c, lk.err, MSR_IA32_DEBUG_INTERFACE);
     } else if (en.set) {
-        c->result = FW_RESULT_FAIL;
-        snprintf(c->detail, sizeof(c->detail), "CPU debug interface is enabled on %d of %d CPUs.", en.set, en.cpus);
+        set_checkf(c, FW_RESULT_FAIL, "CPU debug interface is enabled on %d of %d CPUs.", en.set, en.cpus);
     } else if (lk.set != lk.cpus) {
-        c->result = FW_RESULT_FAIL;
-        snprintf(c->detail, sizeof(c->detail), "CPU debug interface is not locked on %d of %d CPUs: software can turn it on.",
+        set_checkf(c, FW_RESULT_FAIL, "CPU debug interface is not locked on %d of %d CPUs: software can turn it on.",
                  lk.cpus - lk.set, lk.cpus);
     } else {
         set_check(c, FW_RESULT_PASS, "CPU debug interface is off and locked.");
@@ -1218,10 +1129,6 @@ static void check_silicon(fw_check_t *ck, bool *unconfirmed, const char *cpuinfo
 
 typedef enum { REPLAY_OK, REPLAY_MALFORMED, REPLAY_NO_SHA256 } replay_result_t;
 
-static uint16_t rd_le16(const uint8_t *p) {
-    return (uint16_t)(p[0] | (p[1] << 8));
-}
-
 /* Replays the SHA-256 bank of the log into pcr[0..7]. Every length is checked against the
  * bytes left before it is used; the log is firmware-written, so any inconsistency is MALFORMED.
  * apps non-NULL: also collects up to max_apps EFI application digests into apps, count in *n_apps. */
@@ -1231,18 +1138,18 @@ static replay_result_t tpm_replay(const uint8_t *d, size_t len, uint8_t pcr[TPM_
     /* First entry: legacy TCG_PCR_EVENT (pcr, type, sha1[20], size) holding the Spec ID event:
      * signature[16], platformClass, versions[4], numberOfAlgorithms, {algId, digestSize}[]. */
     if (len < 32) return REPLAY_MALFORMED;
-    uint32_t spec_size = rd_le32(d + 28);
-    if (rd_le32(d) != 0 || rd_le32(d + 4) != EV_NO_ACTION || spec_size > len - 32 || spec_size < 28 ||
+    uint32_t spec_size = rd32_le(d + 28);
+    if (rd32_le(d) != 0 || rd32_le(d + 4) != EV_NO_ACTION || spec_size > len - 32 || spec_size < 28 ||
         memcmp(d + 32, "Spec ID Event03", 16) != 0)
         return REPLAY_MALFORMED;
     const uint8_t *spec = d + 32;
-    uint32_t nalg = rd_le32(spec + 24);
+    uint32_t nalg = rd32_le(spec + 24);
     if (nalg == 0 || nalg > TPM_MAX_ALGS || (spec_size - 28) / 4 < nalg) return REPLAY_MALFORMED;
     uint16_t alg_id[TPM_MAX_ALGS], alg_size[TPM_MAX_ALGS];
     bool has_sha256 = false;
     for (uint32_t i = 0; i < nalg; i++) {
-        alg_id[i] = rd_le16(spec + 28 + 4 * i);
-        alg_size[i] = rd_le16(spec + 30 + 4 * i);
+        alg_id[i] = rd16_le(spec + 28 + 4 * i);
+        alg_size[i] = rd16_le(spec + 30 + 4 * i);
         if (alg_size[i] == 0 || alg_size[i] > 64) return REPLAY_MALFORMED;
         if (alg_id[i] == TPM_ALG_SHA256) {
             if (alg_size[i] != 32) return REPLAY_MALFORMED;
@@ -1256,14 +1163,14 @@ static replay_result_t tpm_replay(const uint8_t *d, size_t len, uint8_t pcr[TPM_
     bool pcr0_extended = false;
     while (off < len) {
         if (len - off < 12) return REPLAY_MALFORMED;
-        uint32_t idx = rd_le32(d + off), type = rd_le32(d + off + 4), count = rd_le32(d + off + 8);
+        uint32_t idx = rd32_le(d + off), type = rd32_le(d + off + 4), count = rd32_le(d + off + 8);
         if (type == 0 && count == 0) break;     /* zero padding after the last event */
         if (count != nalg) return REPLAY_MALFORMED;
         off += 12;
         const uint8_t *digest256 = NULL;
         for (uint32_t c = 0; c < count; c++) {
             if (len - off < 2) return REPLAY_MALFORMED;
-            uint16_t alg = rd_le16(d + off);
+            uint16_t alg = rd16_le(d + off);
             size_t dsize = 0;
             for (uint32_t i = 0; i < nalg; i++)
                 if (alg_id[i] == alg) dsize = alg_size[i];
@@ -1272,7 +1179,7 @@ static replay_result_t tpm_replay(const uint8_t *d, size_t len, uint8_t pcr[TPM_
             off += 2 + dsize;
         }
         if (len - off < 4) return REPLAY_MALFORMED;
-        uint32_t ev_size = rd_le32(d + off);
+        uint32_t ev_size = rd32_le(d + off);
         off += 4;
         if (ev_size > len - off) return REPLAY_MALFORMED;
         const uint8_t *ev = d + off;
@@ -1307,12 +1214,7 @@ static int read_pcr(const char *tpm_dir, int n, uint8_t out[32]) {
     size_t len;
     int err = read_file(path, &buf, &len);
     if (err) return err;
-    if (len < 64) err = EIO;
-    for (size_t i = 0; i < 32 && !err; i++) {
-        int hi = hex_nibble((char)buf[2 * i]), lo = hex_nibble((char)buf[2 * i + 1]);
-        if (hi < 0 || lo < 0) err = EIO;
-        else out[i] = (uint8_t)(hi << 4 | lo);
-    }
+    if (len < 64 || !hex_to_bytes((const char *)buf, out, 32)) err = EIO;
     free(buf);
     return err;
 }
@@ -1327,13 +1229,12 @@ static void check_tpm_log(fw_check_t *c, const char *tpm_dir, const char *log_pa
     size_t len;
     int err = read_file(log_path, &log, &len);
     if (err) {
-        c->result = FW_RESULT_UNKNOWN;
         if (err == EACCES || err == EPERM)
-            snprintf(c->detail, sizeof(c->detail), "Needs root to read the TPM event log.");
+            set_checkf(c, FW_RESULT_UNKNOWN, "Needs root to read the TPM event log.");
         else if (err == ENOENT)
-            snprintf(c->detail, sizeof(c->detail), "Firmware provided no TPM event log.");
+            set_checkf(c, FW_RESULT_UNKNOWN, "Firmware provided no TPM event log.");
         else
-            snprintf(c->detail, sizeof(c->detail), "Could not read the TPM event log: %s.", strerror(err));
+            set_checkf(c, FW_RESULT_UNKNOWN, "Could not read the TPM event log: %s.", strerror(err));
         return;
     }
     uint8_t replay[TPM_REPLAY_PCRS][32];
@@ -1354,8 +1255,7 @@ static void check_tpm_log(fw_check_t *c, const char *tpm_dir, const char *log_pa
         uint8_t actual[32];
         err = read_pcr(tpm_dir, i, actual);
         if (err) {
-            c->result = FW_RESULT_UNKNOWN;
-            snprintf(c->detail, sizeof(c->detail), "Could not read TPM PCR %d (SHA-256 bank): %s.", i, strerror(err));
+            set_checkf(c, FW_RESULT_UNKNOWN, "Could not read TPM PCR %d (SHA-256 bank): %s.", i, strerror(err));
             return;
         }
         if (i == 0) memcpy(pcr0, actual, sizeof(pcr0));
@@ -1365,14 +1265,10 @@ static void check_tpm_log(fw_check_t *c, const char *tpm_dir, const char *log_pa
         }
     }
     if (bad_len) {
-        c->result = FW_RESULT_FAIL;
-        snprintf(c->detail, sizeof(c->detail),
-                 "PCR %s do not match the event log: boot measurements were altered or the log is incomplete.", bad);
+        set_checkf(c, FW_RESULT_FAIL, "PCR %s do not match the event log: boot measurements were altered or the log is incomplete.", bad);
         return;
     }
-    c->result = FW_RESULT_PASS;
-    snprintf(c->detail, sizeof(c->detail),
-             "Event log matches PCR 0-7; firmware digest (PCR0) %02x%02x%02x%02x%02x%02x%02x%02x...",
+    set_checkf(c, FW_RESULT_PASS, "Event log matches PCR 0-7; firmware digest (PCR0) %02x%02x%02x%02x%02x%02x%02x%02x...",
              pcr0[0], pcr0[1], pcr0[2], pcr0[3], pcr0[4], pcr0[5], pcr0[6], pcr0[7]);
 }
 
@@ -1453,7 +1349,7 @@ static const char *nvram_suspect(const uint8_t *d, size_t len) {
     for (size_t i = 0; i + 0x40 <= len; i++) {
         if (d[i] == 0x7f && memcmp(d + i, "\x7f" "ELF", 4) == 0) return "holds an ELF executable";
         if (d[i] != 'M' || d[i + 1] != 'Z') continue;
-        uint32_t lfanew = rd_le32(d + i + 0x3c);
+        uint32_t lfanew = rd32_le(d + i + 0x3c);
         if (lfanew <= len - i - 4 && memcmp(d + i + lfanew, "PE\0\0", 4) == 0) return "holds a PE executable";
     }
     if (len < NVRAM_BLOB_MIN) return NULL;
@@ -1523,7 +1419,7 @@ static const uint8_t LZMA_GUID[16] = { 0x98, 0x58, 0x4e, 0xee, 0x14, 0x39, 0x59,
 static void spi_count_pe(const uint8_t *d, size_t len, fw_spi_report_t *out) {
     for (size_t i = 0; i + 0x40 <= len; i++) {
         if (d[i] != 'M' || d[i + 1] != 'Z') continue;
-        uint32_t lfanew = rd_le32(d + i + 0x3c);
+        uint32_t lfanew = rd32_le(d + i + 0x3c);
         if (lfanew > len - i || len - i - lfanew < 24 + 70 || memcmp(d + i + lfanew, "PE\0\0", 4) != 0) continue;
         const uint8_t *opt = d + i + lfanew + 24;
         uint16_t subsystem = (uint16_t)(opt[68] | (opt[69] << 8));
@@ -1547,14 +1443,14 @@ static void spi_yara(const uint8_t *d, size_t len, fw_spi_report_t *out) {
 /* Intel flash descriptor: FLVALSIG at 0x10, FLMAP0/1 locate the component and master sections. */
 #define IFD_FLVALSIG 0x0FF0A55Au
 int firmware_ifd_descriptor_writable(const uint8_t *d, size_t len) {
-    if (!d || len < 0x1000 || rd_le32(d + 0x10) != IFD_FLVALSIG) return -1;
-    size_t fcba = (size_t)(rd_le32(d + 0x14) & 0xff) << 4;
-    size_t fmba = (size_t)(rd_le32(d + 0x18) & 0xff) << 4;
+    if (!d || len < 0x1000 || rd32_le(d + 0x10) != IFD_FLVALSIG) return -1;
+    size_t fcba = (size_t)(rd32_le(d + 0x14) & 0xff) << 4;
+    size_t fmba = (size_t)(rd32_le(d + 0x18) & 0xff) << 4;
     if (fcba + 4 > 0x1000 || fmba + 4 > 0x1000) return -1;
     /* Read clock 20 MHz (0) = IFD v1, write bits 24-31; 17 MHz (6) = IFD v2 (Skylake+), write bits 20-31.
      * Bit 0 of either field is region 0, the descriptor itself. Same heuristic flashrom uses. */
-    uint32_t freq = (rd_le32(d + fcba) >> 17) & 7u;
-    uint32_t flmstr1 = rd_le32(d + fmba);
+    uint32_t freq = (rd32_le(d + fcba) >> 17) & 7u;
+    uint32_t flmstr1 = rd32_le(d + fmba);
     if (freq == 0) return (flmstr1 >> 24) & 1u ? 1 : 0;
     if (freq == 6) return (flmstr1 >> 20) & 1u ? 1 : 0;
     return -1;
@@ -1563,16 +1459,10 @@ int firmware_ifd_descriptor_writable(const uint8_t *d, size_t len) {
 bootle_error_t firmware_spi_analyze(const char *image_path, fw_spi_report_t *out) {
     if (!image_path || !out) return BOOTLE_ERR_INVALID_ARG;
     memset(out, 0, sizeof(*out));
-    FILE *fp = fopen(image_path, "rb");
-    if (!fp) return BOOTLE_ERR_IO;
-    uint8_t *img = malloc(SPI_IMAGE_CAP + 1);
-    size_t len = img ? fread(img, 1, SPI_IMAGE_CAP + 1, fp) : 0;
-    bool bad = !img || ferror(fp) || len > SPI_IMAGE_CAP;
-    fclose(fp);
-    if (bad) {
-        free(img);
-        return BOOTLE_ERR_IO;
-    }
+    uint8_t *img;
+    size_t len;
+    // Regular files only: a FIFO given as the image would hang the read.
+    if (scan_read_regular_file(image_path, SPI_IMAGE_CAP, false, false, &img, &len) != 0) return BOOTLE_ERR_IO;
     out->descriptor_writable = firmware_ifd_descriptor_writable(img, len);
     for (size_t i = 40; i + 4 <= len; i++)
         if (img[i] == '_' && memcmp(img + i, "_FVH", 4) == 0) out->volumes++;
@@ -1614,12 +1504,12 @@ const char *firmware_result_str(fw_result_t r) {
     return "?";
 }
 
+#if defined(__x86_64__) || defined(__i386__)
 static int cmp_u32(const void *a, const void *b) {
     uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
     return (x > y) - (x < y);
 }
 
-#if defined(__x86_64__) || defined(__i386__)
 static uint32_t cpuid_median_ticks(void) {
     /* Spin first: an idle core runs below the TSC rate, which inflates ticks per CPUID. */
     uint64_t end = __rdtsc() + 200000000ULL;

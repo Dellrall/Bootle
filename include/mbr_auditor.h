@@ -29,7 +29,6 @@ typedef enum {
     BOOTLOADER_WINDOWS_NT,
     BOOTLOADER_WINDOWS_LEGACY,
     BOOTLOADER_LILO,
-    BOOTLOADER_CUSTOM_CLEAN,
     BOOTLOADER_VERACRYPT
 } bootloader_type_t;
 
@@ -124,13 +123,6 @@ bootle_error_t mbr_audit_vbr_buffer(const uint8_t *buffer, size_t len, uint64_t 
  * @return BOOTLE_OK on success, negative error code on failure.
  */
 bootle_error_t mbr_audit_gap_buffer(const uint8_t *gap_data, size_t gap_len, uint64_t start_lba, const char *device_path, mbr_scan_result_t *result);
-
-/**
- * @brief Convert bootloader type enum to string.
- * @param type Bootloader identifier.
- * @return Human-readable bootloader name.
- */
-const char *mbr_bootloader_to_string(bootloader_type_t type);
 
 #ifdef __cplusplus
 }

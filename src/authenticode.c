@@ -9,6 +9,7 @@
 #define _DEFAULT_SOURCE
 #endif
 
+#include "bin_io.h"
 #include "uefi_analyzer.h"
 
 #include <openssl/asn1.h>
@@ -149,7 +150,7 @@ static void each_sig(const uint8_t *buf, const pe_efi_info_t *info, bool (*fn)(P
     int sigs = 0;
     for (uint32_t off = 0; info->cert_table_size - off >= 8 && sigs < AUTHENTICODE_MAX_SIGS;) {
         const uint8_t *wc = buf + info->cert_table_rva + off;
-        uint32_t dw_len = (uint32_t)wc[0] | ((uint32_t)wc[1] << 8) | ((uint32_t)wc[2] << 16) | ((uint32_t)wc[3] << 24);
+        uint32_t dw_len = rd32_le(wc);
         uint16_t cert_type = (uint16_t)(wc[6] | (wc[7] << 8));
         if (dw_len < 8 || dw_len > info->cert_table_size - off) return;
         uint32_t step = (dw_len + 7u) & ~7u;

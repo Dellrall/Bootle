@@ -585,6 +585,12 @@ static void test_shim_vendor_signer(void) {
     write_pe(dir, "EFI/debian/mmx64.efi", rogue, rogue_len);
     write_pe(dir, "EFI/debian/gcdx64.efi", dual, dual_len);
     write_pe(dir, "EFI/other/grubx64.efi", rogue, rogue_len);  // no shim beside it: judged by db, not here
+    // A symlinked shim (non-FAT ESP or --scan-dir) could point at a host file: not used to judge its siblings.
+    char link_path[96], link_target[96];
+    write_pe(dir, "EFI/linked/mmx64.efi", rogue, rogue_len);
+    snprintf(link_target, sizeof(link_target), "%s/EFI/debian/shimx64.efi", dir);
+    snprintf(link_path, sizeof(link_path), "%s/EFI/linked/shimx64.efi", dir);
+    ASSERT_TRUE(symlink(link_target, link_path) == 0, "symlinked sibling shim");
     uefi_scan_result_t res;
     memset(&res, 0, sizeof(res));
     uefi_inspect_esp_directory(dir, &res);
@@ -592,7 +598,8 @@ static void test_shim_vendor_signer(void) {
     if (system(cmd) != 0) perror("rm");
     ASSERT_TRUE(dual_len > rogue_len, "dual-signed fixture built");
     ASSERT_INT_EQ(count_rule(&res, "UEFI_LOADER_NOT_SHIM_VENDOR"), 1,
-                  "Only the loader signed by a stranger key is flagged; a second signature by the shim CA counts");
+                  "Only the loader signed by a stranger key beside a real shim is flagged; a second signature by the "
+                  "shim CA counts, and a symlinked shim is not followed");
     for (int i = 0; i < res.bootkits_detected; i++)
         if (strcmp(res.findings[i].rule_id, "UEFI_LOADER_NOT_SHIM_VENDOR") == 0)
             ASSERT_TRUE(strstr(res.findings[i].file_path, "debian/mmx64.efi") != NULL, "the rogue one beside the shim");
