@@ -1528,5 +1528,106 @@ class ScreenshotTests(unittest.TestCase):
                 core.build_screenshot_args(out, scan_dir=d, which=self.XFCE)
 
 
+class UsbHotplugTests(unittest.TestCase):
+    KERNEL_ADD = b"add@/devices/pci0000:00/usb1/1-1/block/sdc/sdc1\0ACTION=add\0DEVPATH=/devices/x/sdc1\0" \
+                 b"SUBSYSTEM=block\0DEVNAME=sdc1\0DEVTYPE=partition\0SEQNUM=4242\0"
+
+    def test_parse_block_uevent(self):
+        self.assertEqual(core.parse_block_uevent(self.KERNEL_ADD),
+                         {"action": "add", "devname": "sdc1", "devtype": "partition"})
+        for action in ("remove", "change"):
+            raw = ("%s@/x\0ACTION=%s\0SUBSYSTEM=block\0DEVNAME=sdb\0DEVTYPE=disk\0" % (action, action)).encode()
+            self.assertEqual(core.parse_block_uevent(raw)["action"], action)
+        udevadm = (b"UDEV  [123.4] remove   /devices/x/block/sdb (block)\nACTION=remove\nSUBSYSTEM=block\n"
+                   b"DEVNAME=/dev/sdb\nDEVTYPE=disk\n")
+        self.assertEqual(core.parse_block_uevent(udevadm),
+                         {"action": "remove", "devname": "/dev/sdb", "devtype": "disk"})
+
+    def test_parse_block_uevent_ignores(self):
+        for raw in (b"", None, "ACTION=add", b"\0\0==\0", b"\xff\xfe\x00garbage",
+                    b"add@/x\0ACTION=add\0SUBSYSTEM=usb\0DEVNAME=bus/usb/001/005\0",  # not block
+                    b"add@/x\0ACTION=bind\0SUBSYSTEM=block\0DEVNAME=sdb\0",  # other action
+                    b"add@/x\0ACTION=add\0SUBSYSTEM=block\0DEVTYPE=disk\0",  # no DEVNAME
+                    b"add@/x\0ACTION=add\0SUBSYSTEM=block\0DEVNAME=loop3\0",
+                    b"add@/x\0ACTION=add\0SUBSYSTEM=block\0DEVNAME=loop0p1\0",
+                    b"add@/x\0ACTION=change\0SUBSYSTEM=block\0DEVNAME=/dev/ram0\0",
+                    b"add@/x\0ACTION=add\0SUBSYSTEM=block\0DEVNAME=zram0\0",
+                    b"A" * 200000):
+            self.assertIsNone(core.parse_block_uevent(raw), raw[:40] if raw else raw)
+
+    def test_cmdline_has_toram(self):
+        self.assertTrue(core.cmdline_has_toram("BOOT_IMAGE=/live/vmlinuz boot=live toram quiet\n"))
+        self.assertFalse(core.cmdline_has_toram("boot=live quiet splash"))
+        self.assertFalse(core.cmdline_has_toram("boot=live notoram toram=foo.squashfs"))
+        self.assertFalse(core.cmdline_has_toram(""))
+
+    def test_live_medium_source_and_disk_names(self):
+        mounts = ("sysfs /sys sysfs rw 0 0\n/dev/sdb1 /run/live/medium iso9660 ro,noatime 0 0\n"
+                  "/dev/loop0 /run/live/rootfs/filesystem.squashfs squashfs ro 0 0\n")
+        self.assertEqual(core.parse_live_medium_source(mounts), "/dev/sdb1")
+        self.assertEqual(core.parse_live_medium_source("/dev/sr0 /run/live/medium iso9660 ro 0 0"), "/dev/sr0")
+        self.assertIsNone(core.parse_live_medium_source("tmpfs /run/live/medium tmpfs rw 0 0\n"))
+        self.assertIsNone(core.parse_live_medium_source("broken\n\n"))
+        for dev, want in (("sdb1", "sdb"), ("/dev/sdb1", "sdb"), ("sdb", "sdb"), ("nvme0n1p2", "nvme0n1"),
+                          ("nvme0n1", "nvme0n1"), ("mmcblk0p1", "mmcblk0"), ("mmcblk0", "mmcblk0"),
+                          ("sr0", "sr0"), ("/dev/sr0", "sr0"), ("vda3", "vda"), ("sdaa12", "sdaa")):
+            self.assertEqual(core.base_disk_name(dev), want, dev)
+        self.assertTrue(core.dev_matches_disk("sdb", "/dev/sdb1"))
+        self.assertFalse(core.dev_matches_disk("sdc1", "/dev/sdb1"))
+        self.assertFalse(core.dev_matches_disk("sdb", None))
+        self.assertFalse(core.dev_matches_disk("sdb", ""))
+
+    def test_detect_live_medium(self):
+        with tempfile.TemporaryDirectory() as d:
+            cmd, mnt = os.path.join(d, "cmdline"), os.path.join(d, "mounts")
+
+            def detect(cmdline, mounts):
+                for path, text in ((cmd, cmdline), (mnt, mounts)):
+                    with open(path, "w") as f:
+                        f.write(text)
+                return core.detect_live_medium(cmd, mnt)
+            medium = "/dev/sdb1 /run/live/medium vfat ro 0 0\n"
+            self.assertEqual(detect("quiet", "proc /proc proc rw 0 0\n"), {"mode": "none", "live_disk": None})
+            self.assertEqual(detect("boot=live", medium), {"mode": "backed", "live_disk": "/dev/sdb1"})
+            self.assertEqual(detect("boot=live toram", ""), {"mode": "toram", "live_disk": None})
+            self.assertEqual(detect("boot=live toram", medium), {"mode": "toram", "live_disk": "/dev/sdb1"})
+            self.assertEqual(core.detect_live_medium(os.path.join(d, "no"), os.path.join(d, "no")),
+                             {"mode": "none", "live_disk": None})
+
+    def test_classify_usb_event(self):
+        backed = {"mode": "backed", "live_disk": "/dev/sdb1"}
+        toram = {"mode": "toram", "live_disk": "/dev/sdb"}
+        none = {"mode": "none", "live_disk": None}
+
+        def ev(action, devname):
+            return {"action": action, "devname": devname, "devtype": "partition"}
+        for info in (backed, toram, none):  # an external stick only refreshes the drive list
+            for action in ("add", "remove", "change"):
+                r = core.classify_usb_event(ev(action, "sdc1"), info)
+                self.assertTrue(r["refresh_drives"])
+                self.assertFalse(r["live_removed"] or r["live_reinserted"])
+        r = core.classify_usb_event(ev("remove", "sdb1"), backed)
+        self.assertEqual(r, {"refresh_drives": True, "live_removed": True, "live_reinserted": False, "toram": False})
+        r = core.classify_usb_event(ev("remove", "/dev/sdb2"), toram)
+        self.assertEqual(r, {"refresh_drives": True, "live_removed": True, "live_reinserted": False, "toram": True})
+        for info in (backed, toram):
+            r = core.classify_usb_event(ev("add", "sdb"), info)
+            self.assertTrue(r["live_reinserted"] and not r["live_removed"])
+            self.assertFalse(core.classify_usb_event(ev("change", "sdb"), info)["live_removed"])
+        self.assertFalse(core.classify_usb_event(ev("remove", "sdb1"), none)["live_removed"])
+        self.assertFalse(core.classify_usb_event(None, backed)["refresh_drives"])
+
+    def test_live_usb_banner_css(self):
+        with open(os.path.join(GUI, "bootle_gui.css")) as f:
+            css = f.read()
+        self.assertRegex(css, r"\.live-usb-banner\s*\{")
+        self.assertRegex(css, r"\.live-usb-backed\s*\{[^}]*background-color: #2b1719[^}]*#f85149")
+        self.assertRegex(css, r"\.live-usb-toram\s*\{[^}]*background-color: #162433[^}]*#58a6ff")
+        with open(os.path.join(GUI, "bootle_gui.py")) as f:
+            src = f.read()
+        for cls in ("live-usb-banner", "live-usb-backed", "live-usb-toram"):
+            self.assertIn(cls, src)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1791,3 +1791,78 @@ def initial_pane_width(win_w):
     if w < 720:
         return max(200, min(280, int(w * 0.36)))
     return max(260, min(390, int(w * 0.30)))
+
+
+# ---------- USB hotplug and live medium ----------
+MAX_UEVENT_BYTES = 64 * 1024
+UEVENT_ACTIONS = ("add", "remove", "change")
+VIRTUAL_BLOCK = ("loop", "ram", "zram")
+
+
+def parse_block_uevent(raw):
+    """NETLINK_KOBJECT_UEVENT payload (NUL-separated) or a `udevadm monitor --property` block (newlines)
+    -> {"action", "devname", "devtype"} for a real block device add/remove/change, else None."""
+    if not isinstance(raw, (bytes, bytearray)) or not raw:
+        return None
+    text = bytes(raw[:MAX_UEVENT_BYTES]).decode("utf-8", errors="replace")
+    env = {}
+    for part in re.split(r"[\0\n]", text):
+        key, sep, value = part.partition("=")
+        if sep and key:  # skips the kernel "add@/devices/..." header and udevadm's "KERNEL[...]" line
+            env[key.strip()] = value.strip()
+    devname = env.get("DEVNAME", "")
+    if env.get("SUBSYSTEM") != "block" or env.get("ACTION") not in UEVENT_ACTIONS or not devname:
+        return None
+    if os.path.basename(devname).startswith(VIRTUAL_BLOCK):
+        return None
+    return {"action": env["ACTION"], "devname": devname, "devtype": env.get("DEVTYPE", "")}
+
+
+def cmdline_has_toram(cmdline):
+    return "toram" in (cmdline or "").split()
+
+
+def parse_live_medium_source(mounts_text):
+    """/proc/mounts -> source device of /run/live/medium (e.g. /dev/sdb1), or None."""
+    for line in (mounts_text or "").splitlines():
+        f = line.split()
+        if len(f) >= 2 and f[1] == "/run/live/medium" and f[0].startswith("/dev/"):
+            return f[0]
+    return None
+
+
+def base_disk_name(dev):
+    """Whole-disk kernel name: sdb1 -> sdb, nvme0n1p2 -> nvme0n1, mmcblk0p1 -> mmcblk0, sr0 -> sr0."""
+    name = os.path.basename(dev or "")
+    m = re.fullmatch(r"(nvme\d+n\d+|mmcblk\d+|nbd\d+|md\d+)p\d+|((?:[shv]|xv)d[a-z]+)\d+", name)
+    return (m.group(1) or m.group(2)) if m else name
+
+
+def dev_matches_disk(devname, live_disk):
+    return bool(live_disk) and base_disk_name(devname) == base_disk_name(live_disk)
+
+
+def detect_live_medium(cmdline_path="/proc/cmdline", mounts_path="/proc/mounts"):
+    """{"mode": "none" | "toram" | "backed", "live_disk": "/dev/..." or None} for the running live system."""
+    def read(path):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                return f.read(1 << 20)
+        except OSError:
+            return ""
+    disk = parse_live_medium_source(read(mounts_path))
+    if cmdline_has_toram(read(cmdline_path)):
+        return {"mode": "toram", "live_disk": disk}
+    return {"mode": "backed" if disk else "none", "live_disk": disk}
+
+
+def classify_usb_event(event, live_info):
+    """What a parsed block uevent means for the GUI: refresh the drive list, and did the live USB leave or return."""
+    action = (event or {}).get("action")
+    mode = (live_info or {}).get("mode", "none")
+    live = mode in ("backed", "toram") and dev_matches_disk(event.get("devname", "") if event else "",
+                                                             (live_info or {}).get("live_disk"))
+    return {"refresh_drives": action in UEVENT_ACTIONS,
+            "live_removed": live and action == "remove",
+            "live_reinserted": live and action == "add",
+            "toram": mode == "toram"}

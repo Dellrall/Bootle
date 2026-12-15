@@ -196,3 +196,10 @@ button.storage-unavailable label { color: #8b949e; }
 
 /* Hardware health map */
 .hm-inspector { background-color: #161d26; border: 1px solid #253040; border-radius: 6px; padding: 6px 10px; }
+
+/* Live USB unplugged banner: opaque, so it reads over the orange main window */
+.live-usb-banner { border-radius: 10px; padding: 10px 16px; border: 1px solid #253040; }
+.live-usb-backed { background-color: #2b1719; border: 1px solid #f85149; border-left: 6px solid #f85149; }
+.live-usb-toram  { background-color: #162433; border: 1px solid #58a6ff; border-left: 6px solid #58a6ff; }
+.live-usb-backed label { color: #f0c8c6; font-weight: bold; }
+.live-usb-toram label  { color: #cfe3ff; }
