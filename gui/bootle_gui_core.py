@@ -76,6 +76,17 @@ def _int(v):
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
 
 
+def _check_int_range(v, lo, hi, msg):
+    """v if it is an int (not a bool) in lo..hi, else ValueError(msg)."""
+    if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+        raise ValueError(msg)
+    return v
+
+
+def _sha256_or_empty(v):
+    return v.lower() if isinstance(v, str) and SHA256_RE.fullmatch(v) else ""
+
+
 def load_json_text(text):
     if isinstance(text, bytes):
         if len(text) > MAX_JSON_BYTES:
@@ -477,14 +488,12 @@ def build_scan_args(bootle, report_dir, case_id, target=None, scan_dir=None,
 
 def build_acquire_args(bootle, target_dev, image_path):
     """Raw read-only image of target_dev; the image never lands on the target."""
-    return [bootle, "-c"] + _scan_source(target_dev, None) + [
-        "--acquire", validate_output_path(image_path, target_dev)]
+    return _output_tool(bootle, "--acquire", image_path, target_dev, None)
 
 
 def build_undelete_args(bootle, target_dev, out_dir):
     """Deleted NTFS files of target_dev copied into out_dir (on Bootle storage or a local folder)."""
-    return [bootle, "-c"] + _scan_source(target_dev, None) + [
-        "--undelete", validate_output_path(out_dir, target_dev)]
+    return _output_tool(bootle, "--undelete", out_dir, target_dev, None)
 
 
 def _output_tool(bootle, flag, out_path, target, scan_dir):
@@ -528,18 +537,25 @@ def parse_version(text):
 TERMINALS = ("xfce4-terminal", "x-terminal-emulator", "xterm")
 
 
-def build_terminal_args(command, which=shutil.which):
-    """Terminal running `command` (argv list), or a shell if None. None if no terminal is installed."""
+def _find_terminal(which):
+    """(name, path) of the first installed terminal in TERMINALS, or (None, None)."""
     for term in TERMINALS:
         path = which(term)
-        if not path:
-            continue
-        if term == "xfce4-terminal":
-            return [path, "--maximize"] + (["-e", shlex.join(command)] if command else [])
-        if term == "xterm":
-            return [path, "-maximized"] + (["-e"] + command if command else [])
-        return [path] + (["-e"] + command if command else [])
-    return None
+        if path:
+            return term, path
+    return None, None
+
+
+def build_terminal_args(command, which=shutil.which):
+    """Terminal running `command` (argv list), or a shell if None. None if no terminal is installed."""
+    term, path = _find_terminal(which)
+    if not path:
+        return None
+    if term == "xfce4-terminal":
+        return [path, "--maximize"] + (["-e", shlex.join(command)] if command else [])
+    if term == "xterm":
+        return [path, "-maximized"] + (["-e"] + command if command else [])
+    return [path] + (["-e"] + command if command else [])
 
 
 def screensaver_idle_seconds(env=None):
@@ -557,19 +573,15 @@ def build_screensaver_args(screensaver_bin=None, which=shutil.which):
     """Fullscreen terminal running bootle-screensaver (screensaver_bin if executable, else from PATH); None if
     the screensaver or every terminal is missing."""
     ss = screensaver_bin if screensaver_bin and os.access(screensaver_bin, os.X_OK) else which("bootle-screensaver")
-    if not ss:
+    term, path = _find_terminal(which) if ss else (None, None)
+    if not path:
         return None
-    for term in TERMINALS:
-        path = which(term)
-        if not path:
-            continue
-        if term == "xfce4-terminal":
-            return [path, "--fullscreen", "--hide-menubar", "--hide-borders", "--hide-scrollbar",
-                    "--title=Bootle Screensaver", "-e", shlex.quote(ss)]
-        if term == "xterm":
-            return [path, "-fullscreen", "-e", ss]
-        return [path, "-e", ss]
-    return None
+    if term == "xfce4-terminal":
+        return [path, "--fullscreen", "--hide-menubar", "--hide-borders", "--hide-scrollbar",
+                "--title=Bootle Screensaver", "-e", shlex.quote(ss)]
+    if term == "xterm":
+        return [path, "-fullscreen", "-e", ss]
+    return [path, "-e", ss]
 
 
 def build_tui_args(bootle, mock=False, which=shutil.which, expert=False):
@@ -734,7 +746,7 @@ def parse_inspect(text):
         "format": _str(doc.get("format"), 64) or "unknown",
         "file_size": _int(doc.get("file_size")),
         "hashed_len": _int(doc.get("hashed_len")),
-        "sha256": sha.lower() if SHA256_RE.fullmatch(sha) else "",
+        "sha256": _sha256_or_empty(sha),
         "md5": md5.lower() if MD5_RE.fullmatch(md5) else "",
         "regions_total": _int(doc.get("regions_total")),
         "regions": [{"name": _str(r.get("name"), 64), "offset": _int(r.get("offset")), "size": _int(r.get("size")),
@@ -774,8 +786,7 @@ def build_inspect_file_args(bootle, path, offset=0):
     """bootle --inspect-file <path> [--inspect-offset <offset>]: bootle reads the file, never bootle-gui."""
     if not isinstance(path, str) or not path or "\0" in path:
         raise ValueError("empty file path")
-    if isinstance(offset, bool) or not isinstance(offset, int) or not 0 <= offset <= MAX_FILE_OFFSET:
-        raise ValueError("offset must be a non-negative integer")
+    _check_int_range(offset, 0, MAX_FILE_OFFSET, "offset must be a non-negative integer")
     args = [bootle, "--inspect-file", os.path.abspath(path)]
     return args + ["--inspect-offset", str(offset)] if offset else args
 
@@ -1121,12 +1132,10 @@ def report_files(report_dir, case_id):
     if not is_safe_case_id(case_id):
         raise ValueError("unsafe case ID")
     names = ["case_%s%s" % (case_id, s) for s in REPORT_SUFFIXES]
-    html_names = ["case_%s%s" % (case_id, s) for s in HTML_SUFFIXES]
-    if any(os.path.isfile(os.path.join(report_dir, n)) for n in html_names):
-        names += html_names
-    inspect_names = ["case_%s%s" % (case_id, s) for s in INSPECT_SUFFIXES]
-    if any(os.path.isfile(os.path.join(report_dir, n)) for n in inspect_names):
-        names += inspect_names
+    for suffixes in (HTML_SUFFIXES, INSPECT_SUFFIXES):
+        group = ["case_%s%s" % (case_id, s) for s in suffixes]
+        if any(os.path.isfile(os.path.join(report_dir, n)) for n in group):
+            names += group
     names.append("bootle_report_key.pub")
     return [(n, os.path.isfile(os.path.join(report_dir, n))) for n in names]
 
@@ -1160,8 +1169,7 @@ def build_screenshot_args(out_path, mode="fullscreen", delay=0, target_dev=None,
     """xfce4-screenshooter (or scrot) argv writing one PNG, never onto the drive or folder being examined."""
     if mode not in SCREENSHOT_MODES:
         raise ValueError("screenshot mode must be one of %s" % ", ".join(SCREENSHOT_MODES))
-    if isinstance(delay, bool) or not isinstance(delay, int) or not 0 <= delay <= 60:
-        raise ValueError("screenshot delay must be 0-60 seconds")
+    _check_int_range(delay, 0, 60, "screenshot delay must be 0-60 seconds")
     p = validate_output_path(out_path, target_dev, scan_dir)
     if not p.lower().endswith(".png"):
         raise ValueError("screenshot must be saved as a .png file")
@@ -1286,10 +1294,6 @@ def _findings_minus(a, b):
         else:
             out.append(f)
     return out
-
-
-def _sha256_or_empty(v):
-    return v.lower() if isinstance(v, str) and SHA256_RE.fullmatch(v) else ""
 
 
 def diff_reports(old, new):
@@ -1613,16 +1617,14 @@ def format_inspect_report(ins):
 HEALTH_MAP_MAX_BYTES = 2 * 1024 * 1024
 MAP_CELLS_MIN, MAP_CELLS_MAX = 16, 1024
 RAM_MIB_MIN, RAM_MIB_MAX = 4, 2048
-SLOW_MS = 50.0                      # a block read this slow or slower is "slow" (Amber)
 _MAP_STATUSES = {"disk": ("ok", "slow", "dead", "skipped"), "ram": ("ok", "slow", "dead", "reserved")}
 _MAP_FALLBACK = {"disk": "skipped", "ram": "reserved"}
 _MAP_BIG = 1 << 62
 
 
 def _map_cells(cells):
-    if isinstance(cells, bool) or not isinstance(cells, int) or not MAP_CELLS_MIN <= cells <= MAP_CELLS_MAX:
-        raise ValueError("cells must be %d..%d" % (MAP_CELLS_MIN, MAP_CELLS_MAX))
-    return cells
+    return _check_int_range(cells, MAP_CELLS_MIN, MAP_CELLS_MAX,
+                            "cells must be %d..%d" % (MAP_CELLS_MIN, MAP_CELLS_MAX))
 
 
 def build_disk_map_args(bootle, dev, cells=256, full=False):
@@ -1634,8 +1636,7 @@ def build_disk_map_args(bootle, dev, cells=256, full=False):
 
 
 def build_ram_map_args(bootle, mib=64, cells=256):
-    if isinstance(mib, bool) or not isinstance(mib, int) or not RAM_MIB_MIN <= mib <= RAM_MIB_MAX:
-        raise ValueError("RAM test size must be %d..%d MiB" % (RAM_MIB_MIN, RAM_MIB_MAX))
+    _check_int_range(mib, RAM_MIB_MIN, RAM_MIB_MAX, "RAM test size must be %d..%d MiB" % (RAM_MIB_MIN, RAM_MIB_MAX))
     return [bootle, "--ram-map", str(mib), "--map-cells", str(_map_cells(cells))]
 
 

@@ -138,13 +138,104 @@ def label(text="", css=None, wrap=False, selectable=False, xalign=0.0):
     return lab
 
 
-def icon_button(icon, tooltip, css=None):
-    b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
-    b.set_tooltip_text(tooltip)
-    b.get_accessible().set_name(tooltip)
+def _decorate(b, on_click, tip, css, sensitive=True):
+    if tip:
+        b.set_tooltip_text(tip)
     if css:
         b.get_style_context().add_class(css)
+    if on_click:
+        b.connect("clicked", lambda *_: on_click())
+    b.set_sensitive(sensitive)
     return b
+
+
+def button(text, on_click=None, tip=None, css=None, sensitive=True):
+    return _decorate(Gtk.Button(label=text), on_click, tip, css, sensitive)
+
+
+def icon_button(icon, tooltip, css=None, on_click=None):
+    b = Gtk.Button.new_from_icon_name(icon, Gtk.IconSize.BUTTON)
+    b.get_accessible().set_name(tooltip)
+    return _decorate(b, on_click, tooltip, css)
+
+
+def scrolled(child, hscroll=True, min_height=None, vexpand=False):
+    sw = Gtk.ScrolledWindow(vexpand=vexpand,
+                            hscrollbar_policy=Gtk.PolicyType.AUTOMATIC if hscroll else Gtk.PolicyType.NEVER)
+    if min_height:
+        sw.set_min_content_height(min_height)
+    sw.add(child)
+    return sw
+
+
+def combo(items, active=0, tip=None, name=None, hexpand=False):
+    """ComboBoxText of plain strings or (id, title) pairs."""
+    c = Gtk.ComboBoxText(hexpand=hexpand)
+    for it in items:
+        if isinstance(it, tuple):
+            c.append(*it)
+        else:
+            c.append_text(it)
+    c.set_active(active)
+    if tip:
+        c.set_tooltip_text(tip)
+    if name:
+        c.get_accessible().set_name(name)
+    return c
+
+
+def log_view(text=None, **props):
+    tv = Gtk.TextView(editable=False, monospace=True, **props)
+    tv.get_style_context().add_class("log")
+    if text is not None:
+        tv.get_buffer().set_text(text)
+    return tv
+
+
+def make_table(store, cols, min_height=90, wrap=False, mono=False, vexpand=False):
+    """TreeView of (title, text column, colour column or None) in a ScrolledWindow; sw.get_child() is the view.
+    Wide columns (Note, Detail) ellipsize, or wrap when wrap is set."""
+    tv = Gtk.TreeView(model=store)
+    for title, text_col, colour_col in cols:
+        wide = title in ("Note", "Detail")
+        cell = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END if wide and not wrap else
+                                    Pango.EllipsizeMode.NONE)
+        if mono:
+            cell.set_property("family", "monospace")
+        if wide and wrap:
+            cell.set_property("wrap-mode", Pango.WrapMode.WORD_CHAR)
+            cell.set_property("wrap-width", 420)
+        attrs = {"text": text_col}
+        if colour_col is not None:
+            attrs["foreground"] = colour_col
+            cell.set_property("weight", Pango.Weight.BOLD)
+        col = Gtk.TreeViewColumn(title, cell, **attrs)
+        col.set_resizable(True)
+        col.set_expand(wide)
+        tv.append_column(col)
+    return scrolled(tv, min_height=min_height, vexpand=vexpand)
+
+
+def refill_store(tv, store, rows, model=None):
+    """Detach the model while refilling so a large list does not redraw per row."""
+    tv.set_model(None)
+    store.clear()
+    for r in rows:
+        store.append(r)
+    tv.set_model(model or store)
+
+
+def kv_grid(rows, grid=None, css="mono"):
+    """Muted key / selectable value rows, each (key, value[, extra css]); returns the grid and value labels."""
+    grid = grid or Gtk.Grid(column_spacing=12, row_spacing=4)
+    vals = []
+    for r, (key, value, *extra) in enumerate(rows):
+        grid.attach(label(key, css="muted"), 0, r, 1, 1)
+        v = label(value, css=" ".join([css] + extra), wrap=True, selectable=True)
+        v.set_hexpand(True)
+        grid.attach(v, 1, r, 1, 1)
+        vals.append(v)
+    return grid, vals
 
 
 def set_classes(widget, prefix, key):
@@ -262,36 +353,19 @@ class HealthMapPanel(Gtk.Box):
         if kind == "disk":
             top.pack_start(label("Device", css="muted"), False, False, 0)
             top.pack_start(label(dev or "no drive selected", css="mono pill pill-unavailable"), False, False, 0)
-            self.opt = Gtk.ComboBoxText()
-            for t in ("Quick Sampled", "Full Read-Only Scan"):
-                self.opt.append_text(t)
-            self.opt.set_tooltip_text("Quick samples each block; Full reads the whole surface (can take hours)")
+            self.opt = combo(("Quick Sampled", "Full Read-Only Scan"), name="Test mode",
+                             tip="Quick samples each block; Full reads the whole surface (can take hours)")
         else:
             top.pack_start(label("Test size", css="muted"), False, False, 0)
-            self.opt = Gtk.ComboBoxText()
-            for t in ("64 MiB", "256 MiB", "512 MiB"):
-                self.opt.append_text(t)
-            self.opt.set_tooltip_text("How much free RAM to test")
-        self.opt.set_active(0)
-        self.opt.get_accessible().set_name("Test mode" if kind == "disk" else "Test size")
+            self.opt = combo(("64 MiB", "256 MiB", "512 MiB"), tip="How much free RAM to test", name="Test size")
         top.pack_start(self.opt, False, False, 0)
         top.pack_start(label("Blocks", css="muted"), False, False, 0)
-        self.density = Gtk.ComboBoxText()
-        for t in ("256", "512"):
-            self.density.append_text(t)
-        self.density.set_active(0)
-        self.density.get_accessible().set_name("Grid density")
+        self.density = combo(("256", "512"), name="Grid density")
         top.pack_start(self.density, False, False, 0)
-        self.run_btn = Gtk.Button(label="Run Surface Map" if kind == "disk" else "Run RAM Block Test")
-        self.run_btn.get_style_context().add_class("primary")
-        self.run_btn.connect("clicked", lambda *_: self.run())
-        self.run_btn.set_sensitive(kind == "ram" or bool(dev))
-        self.cancel_btn = Gtk.Button(label="Cancel")
-        self.cancel_btn.set_sensitive(False)
-        self.cancel_btn.connect("clicked", lambda *_: self.cancel())
-        self.save_btn = Gtk.Button(label="Save Map Report...")
-        self.save_btn.set_sensitive(False)
-        self.save_btn.connect("clicked", lambda *_: self.save())
+        self.run_btn = button("Run Surface Map" if kind == "disk" else "Run RAM Block Test", self.run,
+                              css="primary", sensitive=kind == "ram" or bool(dev))
+        self.cancel_btn = button("Cancel", self.cancel, sensitive=False)
+        self.save_btn = button("Save Map Report...", self.save, sensitive=False)
         actions = Gtk.Box(spacing=8)
         actions.pack_start(self.run_btn, False, False, 0)
         actions.pack_start(self.cancel_btn, False, False, 0)
@@ -391,6 +465,10 @@ class HealthMapPanel(Gtk.Box):
         if self.proc:
             self.proc.kill()
 
+    def close(self):
+        self.closed = True
+        self.cancel()
+
     def on_done(self, res):
         if self.closed:
             return False
@@ -417,7 +495,6 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.bootle = opts.bootle_bin
         self._bootle_cwd = core.bootle_cwd(self.bootle)
         self.mock = opts.mock_drives
-        self.drives = []
         self.scan_dir = opts.scan_dir
         self.report = None
         self.case_id = None
@@ -429,7 +506,6 @@ class BootleWindow(Gtk.ApplicationWindow):
         self._log_queue = collections.deque()
         self._log_lock = threading.Lock()
         self._log_scheduled = False
-        self.selected = None
         self.inspect = None
         self.storage = core.unknown_storage()
         self._outer_paned = None
@@ -448,10 +524,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         self._hotplug_timer = None
         self._usb_stop = threading.Event()
         self.set_icon_name("security-high")
-        wa_w, wa_h = self.monitor_workarea()
-        win_w, win_h = core.fit_window_size(wa_w, wa_h, wa_w, wa_h, margin_w=0, margin_h=0, min_w=640, min_h=420)
-        self.set_default_size(win_w, win_h)
-        self.set_size_request(min(640, win_w), min(420, win_h))
+        self.set_default_size(*self._apply_window_size()[2:])
 
         self.build_header()
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=12)
@@ -466,12 +539,9 @@ class BootleWindow(Gtk.ApplicationWindow):
         left.pack_start(self.build_drives(), True, True, 0)
         left.pack_start(self.build_scan(), False, False, 0)
         left.pack_start(self.build_export(), False, False, 0)
-        left_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        left_scroll.add(left)
-        left_scroll.set_size_request(min(260, max(180, win_w // 3)), -1)
-        self._left_scroll = left_scroll
-        outer.pack1(left_scroll, False, False)
-        outer.set_position(core.initial_pane_width(win_w))
+        self._left_scroll = scrolled(left, hscroll=False)
+        outer.pack1(self._left_scroll, False, False)
+        self._apply_window_size()
 
         self.right = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL, margin_start=12)
         self.right.pack1(self.build_findings(), True, False)
@@ -539,8 +609,31 @@ class BootleWindow(Gtk.ApplicationWindow):
         self._open_dialogs.append(entry)
         dlg.connect("destroy", lambda *_: entry in self._open_dialogs and self._open_dialogs.remove(entry))
 
-    def on_screen_resized(self, *_args):
-        """Re-fit the main window, pane split and any open dialogs when a VM window or display changes size."""
+    def make_dialog(self, title, buttons=(), size=None, spacing=None, border=None, modal=True):
+        """Dialog on this window; size=(want_w, want_h[, min_w, min_h]) fits it to the monitor. Returns (dlg, area)."""
+        dlg = Gtk.Dialog(title=title, transient_for=self, modal=modal)
+        if buttons:
+            dlg.add_buttons(*buttons)
+        if size:
+            self.fit_dialog(dlg, *size)
+        area = dlg.get_content_area()
+        if spacing is not None:
+            area.set_spacing(spacing)
+        if border is not None:
+            area.set_border_width(border)
+        return dlg, area
+
+    @staticmethod
+    def run_dialog(dlg, read=None):
+        """Show, run and destroy dlg; with read, returns (response, read()) taken before the widgets go."""
+        dlg.show_all()
+        resp = dlg.run()
+        value = read() if read else None
+        dlg.destroy()
+        return (resp, value) if read else resp
+
+    def _apply_window_size(self):
+        """Fit the size request and pane split to the monitor workarea; returns (wa_w, wa_h, win_w, win_h)."""
         wa_w, wa_h = self.monitor_workarea()
         win_w, win_h = core.fit_window_size(wa_w, wa_h, wa_w, wa_h, margin_w=0, margin_h=0, min_w=640, min_h=420)
         self.set_size_request(min(640, win_w), min(420, win_h))
@@ -548,6 +641,11 @@ class BootleWindow(Gtk.ApplicationWindow):
             self._left_scroll.set_size_request(min(260, max(180, win_w // 3)), -1)
         if self._outer_paned is not None:
             self._outer_paned.set_position(core.initial_pane_width(win_w))
+        return wa_w, wa_h, win_w, win_h
+
+    def on_screen_resized(self, *_args):
+        """Re-fit the main window, pane split and any open dialogs when a VM window or display changes size."""
+        wa_w, wa_h, win_w, win_h = self._apply_window_size()
         if not self.is_maximized():
             cur_w, cur_h = self.get_size()
             if cur_w > wa_w or cur_h > wa_h:
@@ -574,29 +672,18 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.expert_btn.connect("toggled", self.on_mode_toggled)
         modes.pack_start(simple, False, False, 0)
         modes.pack_start(self.expert_btn, False, False, 0)
-        hb.set_custom_title(None)
         hb.pack_start(modes)
 
-        power = icon_button("system-shutdown-symbolic", "Exit or power off", "danger")
-        power.connect("clicked", lambda *_: self.on_power())
-        hb.pack_end(power)
-        helpb = icon_button("help-browser-symbolic", "Help (F1)")
-        helpb.connect("clicked", lambda *_: self.on_help())
-        hb.pack_end(helpb)
-        insp = icon_button("system-search-symbolic", "Inspect local file or disk image (Hex / Map / Disasm)")
-        insp.connect("clicked", lambda *_: self.on_inspect_local())
-        hb.pack_end(insp)
-        shot = icon_button("camera-photo-symbolic", "Take Screenshot (Ctrl+Shift+S / Print)")
-        shot.connect("clicked", lambda *_: self.on_screenshot())
-        hb.pack_end(shot)
-        tui = Gtk.Button(label="Switch to TUI")
-        tui.set_tooltip_text("Open the keyboard-driven text interface in a terminal")
-        tui.connect("clicked", lambda *_: self.on_tui())
-        hb.pack_end(tui)
-        self.storage_btn = Gtk.Button()
-        self.storage_btn.get_style_context().add_class("storage")
+        for icon, tip, css, cb in (
+                ("system-shutdown-symbolic", "Exit or power off", "danger", self.on_power),
+                ("help-browser-symbolic", "Help (F1)", None, self.on_help),
+                ("system-search-symbolic", "Inspect local file or disk image (Hex / Map / Disasm)", None,
+                 self.on_inspect_local),
+                ("camera-photo-symbolic", "Take Screenshot (Ctrl+Shift+S / Print)", None, self.on_screenshot)):
+            hb.pack_end(icon_button(icon, tip, css, cb))
+        hb.pack_end(button("Switch to TUI", self.on_tui, "Open the keyboard-driven text interface in a terminal"))
+        self.storage_btn = button("", self.on_storage, css="storage")
         self.storage_btn.set_valign(Gtk.Align.CENTER)
-        self.storage_btn.connect("clicked", lambda *_: self.on_storage())
         hb.pack_end(self.storage_btn)
         self.set_titlebar(hb)
 
@@ -642,11 +729,8 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.live_banner.get_style_context().add_class("live-usb-banner")
         self.live_banner_text = label(wrap=True)
         self.live_banner.pack_start(self.live_banner_text, True, True, 0)
-        self.live_power_btn = Gtk.Button(label="Restart / Power")
-        self.live_power_btn.get_style_context().add_class("danger")
-        self.live_power_btn.connect("clicked", lambda *_: self.on_power())
-        dismiss = Gtk.Button(label="Dismiss")
-        dismiss.connect("clicked", lambda *_: self.live_banner.hide())
+        self.live_power_btn = button("Restart / Power", self.on_power, css="danger")
+        dismiss = button("Dismiss", self.live_banner.hide)
         for b in (self.live_power_btn, dismiss):
             b.set_valign(Gtk.Align.CENTER)
             self.live_banner.pack_end(b, False, False, 0)
@@ -761,21 +845,14 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.drive_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.drive_list.connect("row-selected", self.on_drive_selected)
         self.drive_list.set_placeholder(label("Looking for drives...", css="muted", wrap=True))
-        sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        sw.set_min_content_height(110)
-        sw.add(self.drive_list)
-        c.pack_start(sw, True, True, 0)
+        c.pack_start(scrolled(self.drive_list, hscroll=False, min_height=110), True, True, 0)
         row = Gtk.Box(spacing=6)
-        refresh = Gtk.Button(label="Refresh")
-        refresh.connect("clicked", lambda *_: self.refresh_drives())
-        folder = Gtk.Button(label="Scan Folder...")
-        folder.set_tooltip_text("Scan an already-mounted system folder instead of a drive")
-        folder.connect("clicked", lambda *_: self.on_pick_folder())
-        self.unlock_btn = Gtk.Button(label="Unlock Read-Only")
-        self.unlock_btn.set_tooltip_text("Open a LUKS or BitLocker drive read-only with its passphrase")
-        self.unlock_btn.set_sensitive(False)
-        self.unlock_btn.connect("clicked", lambda *_: self.on_unlock())
-        for b in (refresh, folder, self.unlock_btn):
+        self.unlock_btn = button("Unlock Read-Only", self.on_unlock,
+                                 "Open a LUKS or BitLocker drive read-only with its passphrase", sensitive=False)
+        for b in (button("Refresh", self.refresh_drives),
+                  button("Scan Folder...", self.on_pick_folder,
+                         "Scan an already-mounted system folder instead of a drive"),
+                  self.unlock_btn):
             row.pack_start(b, True, True, 0)
         c.pack_start(row, False, False, 0)
         self.target_label = label(css="muted", wrap=True)
@@ -805,10 +882,8 @@ class BootleWindow(Gtk.ApplicationWindow):
             ph = label("No drives: %s" % msg, css="muted", wrap=True)
             ph.show()
             self.drive_list.set_placeholder(ph)
-            self.drives = []
             self.update_target()
             return
-        self.drives = res
         ph = label("No drives found. Plug in the disk and press Refresh.", css="muted", wrap=True)
         ph.show()
         self.drive_list.set_placeholder(ph)
@@ -843,6 +918,11 @@ class BootleWindow(Gtk.ApplicationWindow):
         row.add(box)
         row.drive = d
         return row
+
+    def current_target(self):
+        """Device the output must never land on: the selected drive, or None when scanning a folder."""
+        d = self.selected_drive()
+        return None if self.scan_dir else (d["dev"] if d else None)
 
     def selected_drive(self):
         row = self.drive_list.get_selected_row()
@@ -916,21 +996,15 @@ class BootleWindow(Gtk.ApplicationWindow):
 
     def ask_passphrase(self, title, text):
         """Masked entry; the text only ever reaches a subprocess on stdin. '' when cancelled."""
-        dlg = Gtk.Dialog(title=title, transient_for=self, modal=True)
-        dlg.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Unlock", Gtk.ResponseType.OK)
+        dlg, area = self.make_dialog(title, ("Cancel", Gtk.ResponseType.CANCEL, "Unlock", Gtk.ResponseType.OK),
+                                     spacing=10, border=16)
         dlg.set_default_response(Gtk.ResponseType.OK)
-        area = dlg.get_content_area()
-        area.set_spacing(10)
-        area.set_border_width(16)
         area.add(label(text, wrap=True))
         entry = Gtk.Entry(visibility=False, activates_default=True, input_purpose=Gtk.InputPurpose.PASSWORD)
         entry.get_accessible().set_name("Passphrase")
         area.add(entry)
-        dlg.show_all()
-        ok = dlg.run() == Gtk.ResponseType.OK
-        secret = entry.get_text()
-        dlg.destroy()
-        return secret if ok else ""
+        resp, secret = self.run_dialog(dlg, entry.get_text)
+        return secret if resp == Gtk.ResponseType.OK else ""
 
     # ---------- USB report storage (BOOTLE_DATA) ----------
     def run_storage(self, action, secret=None, auto=False):
@@ -943,11 +1017,7 @@ class BootleWindow(Gtk.ApplicationWindow):
             return
 
         def work():
-            r = subprocess.run(args, input=data, capture_output=True, timeout=120, cwd=self._bootle_cwd)
-            if r.returncode != 0:
-                err = r.stderr.decode(errors="replace").strip()[-600:]
-                raise core.BootleDataError(err or "bootle exited with status %d" % r.returncode)
-            return core.parse_storage_status(r.stdout)
+            return core.parse_storage_status(_run_bootle_json(args, self._bootle_cwd, data))
         self.storage_btn.set_sensitive(False)
 
         def done(res):
@@ -1001,18 +1071,11 @@ class BootleWindow(Gtk.ApplicationWindow):
             if secret:
                 self.run_storage("unlock", secret)
             return
-        dlg = Gtk.Dialog(title="USB storage", transient_for=self, modal=True)
-        area = dlg.get_content_area()
-        area.set_spacing(8)
-        area.set_border_width(16)
+        dlg, area = self.make_dialog("USB storage", spacing=8, border=16)
         if st["state"] == "unlocked":
             area.add(label("Reports are kept on the Bootle USB stick.", css="heading", wrap=True))
-            grid = Gtk.Grid(column_spacing=12, row_spacing=4)
-            for r, (k, v) in enumerate((("Partition", st["dev"]), ("Mounted at", st["mount_point"]),
-                                        ("Reports folder", st["cases_dir"]))):
-                grid.attach(label(k, css="muted"), 0, r, 1, 1)
-                grid.attach(label(v or "-", css="mono", selectable=True), 1, r, 1, 1)
-            area.add(grid)
+            area.add(kv_grid([(k, v or "-") for k, v in (("Partition", st["dev"]), ("Mounted at", st["mount_point"]),
+                                                         ("Reports folder", st["cases_dir"]))])[0])
             dlg.add_button("Open Reports Folder", 1)
             lock = dlg.add_button("Lock USB Storage", 2)
             if self.proc is not None:
@@ -1027,9 +1090,7 @@ class BootleWindow(Gtk.ApplicationWindow):
                 dlg.add_button("Create USB Storage", 3)
             dlg.add_button("Refresh", 4)
         dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
-        dlg.show_all()
-        resp = dlg.run()
-        dlg.destroy()
+        resp = self.run_dialog(dlg)
         if resp == 1:
             self.open_folder(st["cases_dir"])
         elif resp == 2:
@@ -1051,10 +1112,7 @@ class BootleWindow(Gtk.ApplicationWindow):
     # ---------- step 2: scan ----------
     def build_scan(self):
         c = card("Scan", 2)
-        self.scan_btn = Gtk.Button(label="Scan Selected Drive")
-        self.scan_btn.get_style_context().add_class("primary")
-        self.scan_btn.set_tooltip_text("Run all checks read-only (F5)")
-        self.scan_btn.connect("clicked", lambda *_: self.on_scan())
+        self.scan_btn = button("Scan Selected Drive", self.on_scan, "Run all checks read-only (F5)", "primary")
         c.pack_start(self.scan_btn, False, False, 0)
         self.quarantine = Gtk.CheckButton(label="Save quarantined files (.zip)")
         self.quarantine.set_tooltip_text("Copy flagged files into a ZIP locked with the password \"infected\"")
@@ -1067,9 +1125,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         row = Gtk.Box(spacing=8)
         self.progress_label = label("Not started", css="muted", wrap=True)
         row.pack_start(self.progress_label, True, True, 0)
-        self.cancel_btn = Gtk.Button(label="Cancel")
-        self.cancel_btn.set_sensitive(False)
-        self.cancel_btn.connect("clicked", lambda *_: self.on_cancel())
+        self.cancel_btn = button("Cancel", self.on_cancel, sensitive=False)
         row.pack_end(self.cancel_btn, False, False, 0)
         c.pack_start(row, False, False, 0)
         return c
@@ -1088,7 +1144,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         work_dir = tempfile.mkdtemp(prefix="bootle-gui-")
         try:
             args = core.build_scan_args(self.bootle, work_dir, case_id,
-                                        target=None if self.scan_dir else d["dev"], scan_dir=self.scan_dir,
+                                        target=self.current_target(), scan_dir=self.scan_dir,
                                         quarantine=self.quarantine.get_active(),
                                         expert_firmware=self.expert_btn.get_active() and self.expert_fw.get_active(),
                                         mock=self.mock, examiner=self.meta["examiner"].get_text(),
@@ -1168,40 +1224,41 @@ class BootleWindow(Gtk.ApplicationWindow):
         self._flush_log()
         return done(rc)
 
-    def on_scan_done(self, rc):
+    def _end_bootle_run(self, settle):
+        """Shared end of a bootle run; settle() updates state and returns (progress text, log line)."""
         self.proc = None
         self.cancel_btn.set_sensitive(False)
         self.progress.set_fraction(1.0)
-        if self.cancelled:
-            self.report = core.incomplete_report("cancelled")
-        else:
-            try:
-                self.report = core.load_report(self.work_dir, self.case_id)
-            except core.BootleDataError as e:
-                self.report = core.incomplete_report("no report (bootle exit %d: %s)" % (rc, e))
-            if self.report.get("inspect_file"):
-                try:
-                    self.inspect = core.load_inspect(self.work_dir, self.report["inspect_file"])
-                except core.BootleDataError as e:
-                    self.append_log("[bootle-gui] captured binary unreadable: %s\n" % e)
-        self.progress_label.set_text("Finished: %s" % core.verdict_display(self.report)[1])
-        self.append_log("\n[bootle-gui] bootle exited with status %d\n" % rc)
-        self.refresh_report_view()
+        text, log = settle()
+        self.progress_label.set_text(text)
+        self.append_log(log)
         self.update_target()
         self._run_pending_refresh()
         return False
 
+    def on_scan_done(self, rc):
+        def settle():
+            if self.cancelled:
+                self.report = core.incomplete_report("cancelled")
+            else:
+                try:
+                    self.report = core.load_report(self.work_dir, self.case_id)
+                except core.BootleDataError as e:
+                    self.report = core.incomplete_report("no report (bootle exit %d: %s)" % (rc, e))
+                if self.report.get("inspect_file"):
+                    try:
+                        self.inspect = core.load_inspect(self.work_dir, self.report["inspect_file"])
+                    except core.BootleDataError as e:
+                        self.append_log("[bootle-gui] captured binary unreadable: %s\n" % e)
+            self.refresh_report_view()
+            return ("Finished: %s" % core.verdict_display(self.report)[1],
+                    "\n[bootle-gui] bootle exited with status %d\n" % rc)
+        return self._end_bootle_run(settle)
+
     def on_tool_done(self, rc, name):
         """A forensic tool run ends: the current report stays as it was."""
-        self.proc = None
-        self.cancel_btn.set_sensitive(False)
-        self.progress.set_fraction(1.0)
         state = "cancelled" if self.cancelled else "finished" if rc == 0 else "ended with status %d" % rc
-        self.progress_label.set_text("%s %s" % (name, state))
-        self.append_log("\n[bootle-gui] %s %s\n" % (name, state))
-        self.update_target()
-        self._run_pending_refresh()
-        return False
+        return self._end_bootle_run(lambda: ("%s %s" % (name, state), "\n[bootle-gui] %s %s\n" % (name, state)))
 
     def on_cancel(self):
         if self.proc is not None:
@@ -1238,18 +1295,13 @@ class BootleWindow(Gtk.ApplicationWindow):
         col = Gtk.TreeViewColumn("Severity", sev, text=0, foreground=1)
         tv.append_column(col)
         for i, (title, expand) in enumerate((("Finding", True), ("Location", True), ("Engine", False)), 2):
-            wide = title in ("Note", "Detail")
-            cell = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END if wide else Pango.EllipsizeMode.NONE)
-            column = Gtk.TreeViewColumn(title, cell, text=i)
+            column = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=i)
             column.set_expand(expand)
             column.set_resizable(True)
             tv.append_column(column)
         tv.get_selection().connect("changed", self.on_finding_selected)
         tv.connect("row-activated", lambda *_: self.on_finding_activated())
         self.tree = tv
-        sw = Gtk.ScrolledWindow()
-        sw.set_min_content_height(100)
-        sw.add(tv)
 
         details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=4)
         self.d_title = label(css="heading", wrap=True)
@@ -1260,32 +1312,22 @@ class BootleWindow(Gtk.ApplicationWindow):
         details.pack_start(self.d_what, False, False, 0)
         details.pack_start(label("Suggested next step", css="muted"), False, False, 0)
         details.pack_start(self.d_next, False, False, 0)
-        self.inspect_btn = Gtk.Button(label="Inspect Captured Binary")
+        self.inspect_btn = button("Inspect Captured Binary", lambda: self.inspect and self.show_inspector(self.inspect))
         self.inspect_btn.set_halign(Gtk.Align.START)
         self.inspect_btn.set_no_show_all(True)
-        self.inspect_btn.connect("clicked", lambda *_: self.inspect and self.show_inspector(self.inspect))
         details.pack_start(self.inspect_btn, False, False, 0)
         exp = Gtk.Expander(label="Technical details")
-        grid = Gtk.Grid(column_spacing=12, row_spacing=4, margin_top=6)
-        self.d_tech = {}
-        for r, key in enumerate(("Location", "Engine", "Rule ID", "SHA-256")):
-            grid.attach(label(key, css="muted"), 0, r, 1, 1)
-            v = label(css="mono", wrap=True, selectable=True)
-            v.set_hexpand(True)
-            grid.attach(v, 1, r, 1, 1)
-            self.d_tech[key] = v
-        self.copy_hash = Gtk.Button(label="Copy SHA-256")
-        self.copy_hash.connect("clicked", lambda *_: self.copy(self.d_tech["SHA-256"].get_text()))
+        keys = ("Location", "Engine", "Rule ID", "SHA-256")
+        grid, vals = kv_grid([(k, "") for k in keys], Gtk.Grid(column_spacing=12, row_spacing=4, margin_top=6))
+        self.d_tech = dict(zip(keys, vals))
+        self.copy_hash = button("Copy SHA-256", lambda: self.copy(self.d_tech["SHA-256"].get_text()))
         grid.attach(self.copy_hash, 1, 4, 1, 1)
         self.copy_hash.set_halign(Gtk.Align.START)
         exp.add(grid)
         details.pack_start(exp, False, False, 0)
-        dsw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        dsw.add(details)
-
         split = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
-        split.pack1(sw, True, False)
-        split.pack2(dsw, True, False)
+        split.pack1(scrolled(tv, min_height=100), True, False)
+        split.pack2(scrolled(details, hscroll=False), True, False)
         split.set_position(220)
         c.pack_start(split, True, True, 0)
         return c
@@ -1337,14 +1379,12 @@ class BootleWindow(Gtk.ApplicationWindow):
     # ---------- step 4: export ----------
     def build_export(self):
         c = card("Save report", 4)
-        self.export_btn = Gtk.Button(label="Export Signed Report")
-        self.export_btn.set_tooltip_text("Copy the sealed JSON and Markdown report (F6)")
-        self.export_btn.connect("clicked", lambda *_: self.on_export())
+        self.export_btn = button("Export Signed Report", self.on_export,
+                                 "Copy the sealed JSON and Markdown report (F6)")
         row = Gtk.Box(spacing=6)
         row.pack_start(self.export_btn, True, True, 0)
-        self.compare_btn = Gtk.Button(label="Compare...")
-        self.compare_btn.set_tooltip_text("Compare this report with an earlier case report")
-        self.compare_btn.connect("clicked", lambda *_: self.on_compare_reports())
+        self.compare_btn = button("Compare...", self.on_compare_reports,
+                                  "Compare this report with an earlier case report")
         self.compare_btn.set_no_show_all(True)  # shown only once a report is loaded
         row.pack_start(self.compare_btn, False, False, 0)
         c.pack_start(row, False, False, 0)
@@ -1353,10 +1393,8 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.export_status = label(css="muted mono", wrap=True, selectable=True)
         c.pack_start(self.export_status, False, False, 0)
         row = Gtk.Box(spacing=6)
-        self.open_folder_btn = Gtk.Button(label="Open Folder")
-        self.open_folder_btn.connect("clicked", lambda *_: self.on_open_folder())
-        self.view_md_btn = Gtk.Button(label="View Markdown Report")
-        self.view_md_btn.connect("clicked", lambda *_: self.on_view_markdown())
+        self.open_folder_btn = button("Open Folder", self.on_open_folder)
+        self.view_md_btn = button("View Markdown Report", self.on_view_markdown)
         row.pack_start(self.open_folder_btn, True, True, 0)
         row.pack_start(self.view_md_btn, True, True, 0)
         c.pack_start(row, False, False, 0)
@@ -1407,19 +1445,10 @@ class BootleWindow(Gtk.ApplicationWindow):
         except core.BootleDataError as e:
             self.message("Report unavailable", str(e))
             return
-        dlg = Gtk.Dialog(title="case_%s.md" % self.case_id, transient_for=self, modal=True)
-        dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
-        self.fit_dialog(dlg, 820, 640)
-        tv = Gtk.TextView(editable=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR,
-                          left_margin=12, right_margin=12, top_margin=12)
-        tv.get_style_context().add_class("log")
-        tv.get_buffer().set_text(text)
-        sw = Gtk.ScrolledWindow(vexpand=True)
-        sw.add(tv)
-        dlg.get_content_area().pack_start(sw, True, True, 0)
-        dlg.show_all()
-        dlg.run()
-        dlg.destroy()
+        dlg, area = self.make_dialog("case_%s.md" % self.case_id, ("Close", Gtk.ResponseType.CLOSE), (820, 640))
+        tv = log_view(text, wrap_mode=Gtk.WrapMode.WORD_CHAR, left_margin=12, right_margin=12, top_margin=12)
+        area.pack_start(scrolled(tv, vexpand=True), True, True, 0)
+        self.run_dialog(dlg)
 
     # ---------- expert ----------
     def build_expert(self):
@@ -1429,7 +1458,7 @@ class BootleWindow(Gtk.ApplicationWindow):
 
         eng = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=8)
         self.mod_store = Gtk.ListStore(str, str, str, str, str)  # engine, status, colour, threats, note
-        eng.pack_start(self.table(self.mod_store, (("Engine", 0, None), ("Status", 1, 2), ("Threats", 3, None),
+        eng.pack_start(make_table(self.mod_store, (("Engine", 0, None), ("Status", 1, 2), ("Threats", 3, None),
                                                    ("Note", 4, None)), 120), True, True, 0)
         nb.append_page(eng, Gtk.Label(label="Engines"))
 
@@ -1437,7 +1466,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.fw_label = label(css="muted", wrap=True)
         fw.pack_start(self.fw_label, False, False, 0)
         self.fw_store = Gtk.ListStore(str, str, str, str)  # check, result, colour, detail
-        fw.pack_start(self.table(self.fw_store, (("Host firmware check", 0, None), ("Result", 1, 2),
+        fw.pack_start(make_table(self.fw_store, (("Host firmware check", 0, None), ("Result", 1, 2),
                                                  ("Detail", 3, None)), wrap=True), True, True, 0)
         fw.pack_start(label("Deep firmware audit (-x) is under Scan.", css="muted"), False, False, 0)
         nb.append_page(fw, Gtk.Label(label="Firmware"))
@@ -1446,23 +1475,15 @@ class BootleWindow(Gtk.ApplicationWindow):
         nb.append_page(self.build_case_tools(), Gtk.Label(label="Case & Tools"))
 
         logbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=8)
-        self.log_view = Gtk.TextView(editable=False, monospace=True, cursor_visible=False,
-                                     wrap_mode=Gtk.WrapMode.CHAR, left_margin=8)
-        self.log_view.get_style_context().add_class("log")
+        self.log_view = log_view(cursor_visible=False, wrap_mode=Gtk.WrapMode.CHAR, left_margin=8)
         self.log_buf = self.log_view.get_buffer()
         self._log_end = self.log_buf.create_mark("end", self.log_buf.get_end_iter(), False)
-        sw = Gtk.ScrolledWindow(vexpand=True)
-        sw.add(self.log_view)
-        logbox.pack_start(sw, True, True, 0)
+        logbox.pack_start(scrolled(self.log_view, vexpand=True), True, True, 0)
         row = Gtk.Box(spacing=8)
-        shell = Gtk.Button(label="Open Root Forensic Shell")
-        shell.set_tooltip_text("Open a terminal on the live system")
-        shell.connect("clicked", lambda *_: self.on_shell())
-        row.pack_start(shell, False, False, 0)
-        copy = Gtk.Button(label="Copy Log")
-        copy.connect("clicked", lambda *_: self.copy(self.log_buf.get_text(
-            self.log_buf.get_start_iter(), self.log_buf.get_end_iter(), False)))
-        row.pack_end(copy, False, False, 0)
+        row.pack_start(button("Open Root Forensic Shell", self.on_shell, "Open a terminal on the live system"),
+                       False, False, 0)
+        row.pack_end(button("Copy Log", lambda: self.copy(self.log_buf.get_text(
+            self.log_buf.get_start_iter(), self.log_buf.get_end_iter(), False))), False, False, 0)
         logbox.pack_start(row, False, False, 0)
         self.log_page = nb.append_page(logbox, Gtk.Label(label="Live Log"))
         nb.set_size_request(-1, 180)
@@ -1476,11 +1497,9 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.ev_grid = Gtk.Grid(column_spacing=12, row_spacing=4)
         box.pack_start(self.ev_grid, False, False, 0)
         self.ev_store = Gtk.ListStore(str, str, str, str)  # engine, status, colour, what it read
-        box.pack_start(self.table(self.ev_store, (("Engine", 0, None), ("Status", 1, 2), ("Detail", 3, None)),
+        box.pack_start(make_table(self.ev_store, (("Engine", 0, None), ("Status", 1, 2), ("Detail", 3, None)),
                                   170, wrap=True), True, True, 0)
-        sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        sw.add(box)
-        return sw
+        return scrolled(box, hscroll=False)
 
     def refresh_evidence(self):
         for w in self.ev_grid.get_children():
@@ -1492,25 +1511,16 @@ class BootleWindow(Gtk.ApplicationWindow):
             self.ev_note.set_text("This report has no evidence data (written by an older bootle).")
         else:
             self.ev_note.set_text("What this scan read, and proof the drive was left unchanged.")
-        for r, (key, value, tone) in enumerate(rows):
-            self.ev_grid.attach(label(key, css="muted"), 0, r, 1, 1)
-            v = label(value, css="mono tone-" + tone, wrap=True, selectable=True)
-            v.set_hexpand(True)
-            self.ev_grid.attach(v, 1, r, 1, 1)
+        kv_grid([(key, value, "tone-" + tone) for key, value, tone in rows], self.ev_grid)
+        for r, (key, value, _tone) in enumerate(rows):
             if key.startswith("SHA-256") and value != "-":
-                b = Gtk.Button(label="Copy")
-                b.connect("clicked", lambda _b, v=value: self.copy(v))
-                self.ev_grid.attach(b, 2, r, 1, 1)
+                self.ev_grid.attach(button("Copy", lambda v=value: self.copy(v)), 2, r, 1, 1)
             elif key == "Target" and value.startswith("/dev/") and not self.mock:
-                b = Gtk.Button(label="Disk Health (SMART)")
-                b.set_tooltip_text("Read this drive's SMART health, read-only")
-                b.connect("clicked", lambda _b, v=value: self.on_disk_health(v))
-                self.ev_grid.attach(b, 2, r, 1, 1)
+                self.ev_grid.attach(button("Disk Health (SMART)", lambda v=value: self.on_disk_health(v),
+                                           "Read this drive's SMART health, read-only"), 2, r, 1, 1)
             if key == "Target" and value.startswith("/dev/"):
-                b = Gtk.Button(label="Hardware Health Map")
-                b.set_tooltip_text("Block health map of this drive, read-only")
-                b.connect("clicked", lambda _b, v=value: self.on_health_map(v))
-                self.ev_grid.attach(b, 3, r, 1, 1)
+                self.ev_grid.attach(button("Hardware Health Map", lambda v=value: self.on_health_map(v),
+                                           "Block health map of this drive, read-only"), 3, r, 1, 1)
         self.ev_grid.show_all()
         self.ev_store.clear()
         for name, status, text in core.evidence_engine_rows(self.report):
@@ -1540,9 +1550,7 @@ class BootleWindow(Gtk.ApplicationWindow):
             fc = Gtk.FileChooserButton(title=title, action=Gtk.FileChooserAction.OPEN, hexpand=True)
             fc.set_tooltip_text(tip)
             grid.attach(fc, 1, r, 1, 1)
-            clear = icon_button("edit-clear-symbolic", "Clear " + title)
-            clear.connect("clicked", lambda _b, fc=fc: fc.unselect_all())
-            grid.attach(clear, 2, r, 1, 1)
+            grid.attach(icon_button("edit-clear-symbolic", "Clear " + title, on_click=fc.unselect_all), 2, r, 1, 1)
             self.pickers[key] = fc
         box.pack_start(grid, False, False, 0)
 
@@ -1552,45 +1560,31 @@ class BootleWindow(Gtk.ApplicationWindow):
                              "full read-only scan; follow it in Live Log. Output goes only where you choose, never "
                              "onto the drive being examined.", css="muted", wrap=True), False, False, 0)
         tools = Gtk.Grid(column_spacing=6, row_spacing=6, column_homogeneous=True)
-        self.tool_btns = []
-        btns = []
+        # (title, callback, tooltip, role): "tool" buttons are disabled while bootle runs; "health" is the SMART one
+        extras = {
+            "acquire": (("Disk Health (SMART)...", self.on_disk_health, "Read the selected drive's SMART health with "
+                         "smartctl -i -H -A (read-only: no self-test, no settings)", "health"),
+                        ("Hardware Health Map...", self.on_health_map, "Block health map of the selected drive's "
+                         "surface and of free RAM (bootle --disk-map / --ram-map, read-only)", "tool")),
+            "bodyfile": (("View Timeline (mactime)...", self.on_view_timeline,
+                          "Open a bodyfile as a filesystem timeline (mactime -d -b)", None),)}
+        specs = []
         for key, title, tip, *_rest in TOOLS:
-            b = Gtk.Button(label=title)
-            b.set_tooltip_text(tip)
-            b.connect("clicked", lambda _b, k=key: self.on_tool(k))
-            self.tool_btns.append(b)
-            btns.append(b)
-            if key == "acquire":
-                self.health_btn = Gtk.Button(label="Disk Health (SMART)...")
-                self.health_btn.set_tooltip_text("Read the selected drive's SMART health with smartctl -i -H -A "
-                                                 "(read-only: no self-test, no settings)")
-                self.health_btn.connect("clicked", lambda *_: self.on_disk_health())
-                self.health_btn.set_sensitive(False)  # refresh enables it for a real drive
-                btns.append(self.health_btn)
-                b = Gtk.Button(label="Hardware Health Map...")
-                b.set_tooltip_text("Block health map of the selected drive's surface and of free RAM "
-                                   "(bootle --disk-map / --ram-map, read-only)")
-                b.connect("clicked", lambda *_: self.on_health_map())
+            specs.append((title, lambda k=key: self.on_tool(k), tip, "tool"))
+            specs.extend(extras.get(key, ()))
+        specs += [("Inspect Local File...", self.on_inspect_local,
+                   "Open any file or disk image in the Binary Inspector, read-only (--inspect-file)", None),
+                  ("Compare Reports...", self.on_compare_reports,
+                   "What changed between two case reports (case_*.json)", None),
+                  ("Take Screenshot...", self.on_screenshot,
+                   "Save a PNG of the screen, a window or a region (Ctrl+Shift+S / Print)", None)]
+        self.tool_btns = []
+        for i, (title, cb, tip, role) in enumerate(specs):
+            b = button(title, cb, tip, sensitive=role != "health")  # refresh enables SMART for a real drive
+            if role == "tool":
                 self.tool_btns.append(b)
-                btns.append(b)
-            elif key == "bodyfile":
-                b = Gtk.Button(label="View Timeline (mactime)...")
-                b.set_tooltip_text("Open a bodyfile as a filesystem timeline (mactime -d -b)")
-                b.connect("clicked", lambda *_: self.on_view_timeline())
-                btns.append(b)
-        b = Gtk.Button(label="Inspect Local File...")
-        b.set_tooltip_text("Open any file or disk image in the Binary Inspector, read-only (--inspect-file)")
-        b.connect("clicked", lambda *_: self.on_inspect_local())
-        btns.append(b)
-        b = Gtk.Button(label="Compare Reports...")
-        b.set_tooltip_text("What changed between two case reports (case_*.json)")
-        b.connect("clicked", lambda *_: self.on_compare_reports())
-        btns.append(b)
-        b = Gtk.Button(label="Take Screenshot...")
-        b.set_tooltip_text("Save a PNG of the screen, a window or a region (Ctrl+Shift+S / Print)")
-        b.connect("clicked", lambda *_: self.on_screenshot())
-        btns.append(b)
-        for i, b in enumerate(btns):
+            elif role == "health":
+                self.health_btn = b
             tools.attach(b, i % 2, i // 2, 1, 1)
         box.pack_start(tools, False, False, 0)
         sec = self._screensaver_idle_sec
@@ -1601,9 +1595,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.screensaver_check.set_active(self.screensaver_enabled)
         self.screensaver_check.connect("toggled", self.on_screensaver_toggled)
         box.pack_start(self.screensaver_check, False, False, 0)
-        sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        sw.add(box)
-        return sw
+        return scrolled(box, hscroll=False)
 
     # ---------- forensic tools ----------
     def on_tool(self, key):
@@ -1614,8 +1606,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         if self.mock:
             self.message("Demo mode", "Forensic tools are off with mock drives: there is no real disk to read.")
             return
-        d = self.selected_drive()
-        target = None if self.scan_dir else (d["dev"] if d else None)
+        target = self.current_target()
         if needs_dev and not target:
             self.message(title, "Pick a drive in step 1 first; this tool reads a device, not a folder.")
             return
@@ -1680,17 +1671,10 @@ class BootleWindow(Gtk.ApplicationWindow):
         usb_dir = core.default_screenshot_dir(self.storage["mount_point"] or "/persistence") \
             if self.storage_unlocked() else core.SCREENSHOT_RAM_DIR
         state = {"dir": usb_dir}
-        dlg = Gtk.Dialog(title="Take Screenshot", transient_for=self, modal=True)
-        self.fit_dialog(dlg, 460, 280)
-        area = dlg.get_content_area()
-        area.set_spacing(8)
-        area.set_border_width(16)
+        dlg, area = self.make_dialog("Take Screenshot", size=(460, 280), spacing=8, border=16)
         grid = Gtk.Grid(column_spacing=12, row_spacing=8)
-        mode = Gtk.ComboBoxText(hexpand=True)
-        for key, title in (("fullscreen", "Full Screen"), ("window", "Active Window"), ("region", "Select Region")):
-            mode.append(key, title)
-        mode.set_active_id("fullscreen")
-        mode.get_accessible().set_name("Capture mode")
+        mode = combo((("fullscreen", "Full Screen"), ("window", "Active Window"), ("region", "Select Region")),
+                     name="Capture mode", hexpand=True)
         grid.attach(label("Capture", css="muted"), 0, 0, 1, 1)
         grid.attach(mode, 1, 0, 2, 1)
         wait = Gtk.CheckButton(label="Wait 5 seconds before capture")
@@ -1698,7 +1682,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         where = label("", css="mono", wrap=True, selectable=True)
         where.set_hexpand(True)
         note = label("", css="muted", wrap=True)
-        choose = Gtk.Button(label="Choose Folder...")
+        choose = button("Choose Folder...", lambda: pick())
         grid.attach(label("Save to", css="muted"), 0, 2, 1, 1)
         grid.attach(where, 1, 2, 1, 1)
         grid.attach(choose, 2, 2, 1, 1)
@@ -1712,24 +1696,20 @@ class BootleWindow(Gtk.ApplicationWindow):
             note.set_text("RAM only \u2014 unlock USB Storage to keep across reboots"
                           if d == core.SCREENSHOT_RAM_DIR else "")
 
-        def pick(*_):
+        def pick():
             d = self.pick_path("Screenshot folder", folder=True)
             if d:
                 state["dir"] = d
                 show_dir()
-        choose.connect("clicked", pick)
         show_dir()
         dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)
         dlg.add_button("Capture", Gtk.ResponseType.OK).get_style_context().add_class("primary")
         dlg.set_default_response(Gtk.ResponseType.OK)
-        dlg.show_all()
-        resp = dlg.run()
-        mode_id, delay = mode.get_active_id(), 5 if wait.get_active() else 0
-        dlg.destroy()  # before capture, so the dialog is not in the picture
+        # destroyed before capture, so the dialog is not in the picture
+        resp, (mode_id, delay) = self.run_dialog(dlg, lambda: (mode.get_active_id(), 5 if wait.get_active() else 0))
         if resp != Gtk.ResponseType.OK:
             return
-        d = self.selected_drive()
-        target = None if self.scan_dir else (d["dev"] if d else None)
+        target = self.current_target()
         dest = state["dir"]
         try:
             core.validate_output_path(dest, target, self.scan_dir)  # never mkdir on the evidence
@@ -1762,22 +1742,11 @@ class BootleWindow(Gtk.ApplicationWindow):
             self.message("Screenshot unreadable", str(e))
             return
         self.append_log("[bootle-gui] screenshot %s sha256 %s\n" % (out, digest))
-        dlg = Gtk.Dialog(title="Screenshot saved", transient_for=self, modal=True)
-        area = dlg.get_content_area()
-        area.set_spacing(8)
-        area.set_border_width(16)
+        dlg, area = self.make_dialog("Screenshot saved", ("Open Folder", 1, "Close", Gtk.ResponseType.CLOSE),
+                                     spacing=8, border=16)
         area.add(label("Screenshot saved", css="heading"))
-        grid = Gtk.Grid(column_spacing=12, row_spacing=4)
-        for r, (k, v) in enumerate((("File", out), ("SHA-256", digest))):
-            grid.attach(label(k, css="muted"), 0, r, 1, 1)
-            grid.attach(label(v, css="mono", wrap=True, selectable=True), 1, r, 1, 1)
-        area.add(grid)
-        dlg.add_button("Open Folder", 1)
-        dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
-        dlg.show_all()
-        resp = dlg.run()
-        dlg.destroy()
-        if resp == 1:
+        area.add(kv_grid((("File", out), ("SHA-256", digest)))[0])
+        if self.run_dialog(dlg) == 1:
             self.open_folder(os.path.dirname(out))
 
     def save_text_artifact(self, title, default_name, text):
@@ -1785,8 +1754,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         path = self.pick_path(title, name=default_name)
         if not path:
             return
-        d = self.selected_drive()
-        target = None if self.scan_dir else (d["dev"] if d else None)
+        target = self.current_target()
         try:
             dest, digest = core.write_report_text(path, text, target_dev=target, scan_dir=self.scan_dir)
             self.message(title, "Saved to %s\n\nSHA-256: %s" % (dest, digest))
@@ -1841,20 +1809,17 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.show_compare(core.diff_reports(old, new))
 
     def show_compare(self, d):
-        dlg = Gtk.Dialog(title="Compare Case Reports", transient_for=self, modal=True)
-        dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
-        self.fit_dialog(dlg, 900, 600)
+        dlg, area = self.make_dialog("Compare Case Reports", ("Close", Gtk.ResponseType.CLOSE), (900, 600))
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=12)
         top = Gtk.Box(spacing=12)
         top.pack_start(label("Earlier: %s  %s\nLater:   %s  %s" % (
             d["old_case_id"] or "-", d["old_time"], d["new_case_id"] or "-", d["new_time"]), css="muted mono",
             selectable=True), True, True, 0)
-        save_btn = Gtk.Button(label="Save Diff...")
         default_name = "diff_%s_vs_%s.md" % (core.safe_filename_stem(d["old_case_id"], "earlier"),
                                              core.safe_filename_stem(d["new_case_id"], "later"))
-        save_btn.connect("clicked", lambda *_: self.save_text_artifact("Save Report Comparison", default_name,
-                                                                       core.format_diff_report(d)))
-        top.pack_end(save_btn, False, False, 0)
+        top.pack_end(button("Save Diff...", lambda: self.save_text_artifact("Save Report Comparison", default_name,
+                                                                            core.format_diff_report(d))),
+                     False, False, 0)
         box.pack_start(top, False, False, 0)
         strip = Gtk.Box(spacing=8, homogeneous=True)
         strip.get_style_context().add_class("diff-strip")
@@ -1878,7 +1843,7 @@ class BootleWindow(Gtk.ApplicationWindow):
             store = Gtk.ListStore(str, str, str, str, str)  # severity, colour, finding, rule, where
             for f in findings:
                 store.append([f["severity"], SEV_COLOURS[f["severity"]], f["name"] or f["rule"], f["rule"], f["where"]])
-            nb.append_page(self.table(store, (("Severity", 0, 1), ("Finding", 2, None), ("Rule", 3, None),
+            nb.append_page(make_table(store, (("Severity", 0, 1), ("Finding", 2, None), ("Rule", 3, None),
                                               ("Detail", 4, None)), 200),
                            Gtk.Label(label="%s (%d)" % (title, len(findings))))
         store = Gtk.ListStore(str, str, str, str, str, str)  # check, before, colour, after, colour, detail
@@ -1886,14 +1851,12 @@ class BootleWindow(Gtk.ApplicationWindow):
             old, new = c["old_status"] or "not checked", c["new_status"] or "not checked"
             store.append([c["name"], old, STATUS_COLOURS.get(old, "#8b949e"), new, STATUS_COLOURS.get(new, "#8b949e"),
                           c["new_detail"] or c["old_detail"]])
-        nb.append_page(self.table(store, (("Host firmware check", 0, None), ("Before", 1, 2), ("After", 3, 4),
+        nb.append_page(make_table(store, (("Host firmware check", 0, None), ("Before", 1, 2), ("After", 3, 4),
                                           ("Detail", 5, None)), 200),
                        Gtk.Label(label="Firmware Changes (%d)" % len(d["firmware_changes"])))
         box.pack_start(nb, True, True, 0)
-        dlg.get_content_area().pack_start(box, True, True, 0)
-        dlg.show_all()
-        dlg.run()
-        dlg.destroy()
+        area.pack_start(box, True, True, 0)
+        self.run_dialog(dlg)
 
     # ---------- timeline viewer ----------
     def on_view_timeline(self, path=None):
@@ -1932,65 +1895,48 @@ class BootleWindow(Gtk.ApplicationWindow):
         in_thread(work, done)
 
     def show_timeline(self, path, rows, truncated):
-        dlg = Gtk.Dialog(title="Filesystem Timeline: %s" % os.path.basename(path), transient_for=self, modal=True)
-        dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
-        self.fit_dialog(dlg, 1040, 620)
+        dlg, area = self.make_dialog("Filesystem Timeline: %s" % os.path.basename(path),
+                                     ("Close", Gtk.ResponseType.CLOSE), (1040, 620))
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=12)
         top = Gtk.Box(spacing=8)
         search = Gtk.SearchEntry(placeholder_text="File / date")
         search.get_accessible().set_name("Filter timeline")
         top.pack_start(search, True, True, 0)
-        macb = Gtk.ComboBoxText()
-        for key, title in (("", "All"), ("m", "Modified"), ("a", "Accessed"), ("c", "Changed"), ("b", "Born")):
-            macb.append(key, title)
-        macb.set_active_id("")
-        macb.set_tooltip_text("Only rows where this time is set (MACB)")
+        macb = combo((("", "All"), ("m", "Modified"), ("a", "Accessed"), ("c", "Changed"), ("b", "Born")),
+                      tip="Only rows where this time is set (MACB)")
         top.pack_start(macb, False, False, 0)
-        save = Gtk.Button(label="Save CSV...")
-        save.set_tooltip_text("Save the rows shown as CSV")
-        top.pack_start(save, False, False, 0)
+        shown = []
+        top.pack_start(button("Save CSV...", lambda: self.save_timeline_csv(shown), "Save the rows shown as CSV"),
+                       False, False, 0)
         box.pack_start(top, False, False, 0)
         count = label(css="muted", wrap=True)
         box.pack_start(count, False, False, 0)
         store = Gtk.ListStore(str, str, str, str, str)
-        tv = Gtk.TreeView(model=store)
-        for title, col in (("Date", 0), ("Size", 1), ("MACB", 2), ("Mode", 3), ("File", 4)):
-            column = Gtk.TreeViewColumn(title, Gtk.CellRendererText(family="monospace"), text=col)
-            column.set_resizable(True)
-            tv.append_column(column)
-        shown = []
+        sw = make_table(store, [(t, i, None) for i, t in enumerate(("Date", "Size", "MACB", "Mode", "File"))],
+                        min_height=None, mono=True, vexpand=True)
+        tv = sw.get_child()
 
         def fill(*_):
             shown[:] = core.filter_timeline_rows(rows, search.get_text(), macb.get_active_id() or "")
-            tv.set_model(None)
-            store.clear()
-            for r in shown:
-                store.append([r["date"], r["size"], r["macb"], r["mode"], r["file"]])
-            tv.set_model(store)
+            refill_store(tv, store, ([r["date"], r["size"], r["macb"], r["mode"], r["file"]] for r in shown))
             count.set_text("%d of %d rows%s" % (len(shown), len(rows), (
                 "; only the first %d timeline rows are loaded, use mactime in a terminal for the rest"
                 % len(rows)) if truncated else ""))
         search.connect("search-changed", fill)
         macb.connect("changed", fill)
-        save.connect("clicked", lambda *_: self.save_timeline_csv(shown))
         fill()
-        sw = Gtk.ScrolledWindow(vexpand=True)
-        sw.add(tv)
         box.pack_start(sw, True, True, 0)
-        dlg.get_content_area().pack_start(box, True, True, 0)
-        dlg.show_all()
-        dlg.run()
-        dlg.destroy()
+        area.pack_start(box, True, True, 0)
+        self.run_dialog(dlg)
 
     def save_timeline_csv(self, rows):
         path = self.pick_path("Save timeline CSV", name="timeline.csv")
         if not path:
             return
-        d = self.selected_drive()
         try:
-            out = core.validate_output_path(path, None if self.scan_dir else (d["dev"] if d else None), self.scan_dir)
-            with open(out, "w", newline="", encoding="utf-8") as f:
-                f.write(core.timeline_csv_text(rows))
+            # O_NOFOLLOW + 0600: a symlink swapped in after the chooser cannot redirect the write
+            core.write_report_text(path, core.timeline_csv_text(rows), target_dev=self.current_target(),
+                                   scan_dir=self.scan_dir)
         except ValueError as e:
             self.message("Cannot save the timeline", str(e))
         except OSError as e:
@@ -2002,11 +1948,10 @@ class BootleWindow(Gtk.ApplicationWindow):
             self.message("Demo mode", "Disk health is off with mock drives: there is no real disk to read.")
             return
         if dev is None:
-            d = None if self.scan_dir else self.selected_drive()
-            if not d:
+            dev = self.current_target()
+            if not dev:
                 self.message("Disk Health", "Pick a drive in step 1 first; SMART health is read from a device.")
                 return
-            dev = d["dev"]
         try:
             args = core.build_disk_health_args(dev)
         except ValueError as e:
@@ -2031,10 +1976,8 @@ class BootleWindow(Gtk.ApplicationWindow):
         in_thread(work, done)
 
     def show_disk_health(self, args, text, s, rc):
-        dlg = Gtk.Dialog(title="Disk Health (Read-Only)", transient_for=self, modal=True)
-        dlg.add_button("Block Map...", MAP_RESPONSE)
-        dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
-        self.fit_dialog(dlg, 820, 560)
+        dlg, area = self.make_dialog("Disk Health (Read-Only)", ("Block Map...", MAP_RESPONSE,
+                                                                 "Close", Gtk.ResponseType.CLOSE), (820, 560))
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=12)
         head = Gtk.Box(spacing=12)
         badge = label(s["health"], css="health-badge health-" + s["health"].lower())
@@ -2043,90 +1986,41 @@ class BootleWindow(Gtk.ApplicationWindow):
         if rc:
             note += " (exit status %d: the drive reports warnings, see the raw output)" % rc
         head.pack_start(label(note, css="muted", wrap=True), True, True, 0)
-        save_btn = Gtk.Button(label="Save Report...")
         default_name = "smart_%s.txt" % core.safe_filename_stem(args[-1], "disk")
-        save_btn.connect("clicked", lambda *_: self.save_text_artifact("Save Disk Health Report", default_name,
-                                                                       core.format_smart_report(args, s, text, rc)))
-        head.pack_end(save_btn, False, False, 0)
+        head.pack_end(button("Save Report...", lambda: self.save_text_artifact(
+            "Save Disk Health Report", default_name, core.format_smart_report(args, s, text, rc))), False, False, 0)
         box.pack_start(head, False, False, 0)
-        grid = Gtk.Grid(column_spacing=12, row_spacing=4)
         wear = " / ".join(v for v in (s["media_errors"], s["percentage_used"] and s["percentage_used"] + " used") if v)
         sectors = " / ".join(v or "-" for v in (s["reallocated_sectors"], s["pending_sectors"])) \
             if s["reallocated_sectors"] or s["pending_sectors"] else ""
-        for r, (key, value) in enumerate((
-                ("Device", args[-1]), ("Model", s["model"]), ("Serial", s["serial"]),
-                ("Temperature", s["temperature"]), ("Power-On Hours", s["power_on_hours"]),
-                ("Reallocated / Pending Sectors", sectors), ("Media Errors / Wear", wear))):
-            grid.attach(label(key, css="muted"), 0, r, 1, 1)
-            v = label(value or "-", css="mono", wrap=True, selectable=True)
-            v.set_hexpand(True)
-            grid.attach(v, 1, r, 1, 1)
-        box.pack_start(grid, False, False, 0)
+        box.pack_start(kv_grid([(key, value or "-") for key, value in (
+            ("Device", args[-1]), ("Model", s["model"]), ("Serial", s["serial"]),
+            ("Temperature", s["temperature"]), ("Power-On Hours", s["power_on_hours"]),
+            ("Reallocated / Pending Sectors", sectors), ("Media Errors / Wear", wear))])[0], False, False, 0)
         exp = Gtk.Expander(label="Raw SMART Output")
         raw = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        tv = Gtk.TextView(editable=False, monospace=True, cursor_visible=False, left_margin=8, top_margin=8)
-        tv.get_style_context().add_class("log")
-        tv.get_buffer().set_text("$ %s\n%s" % (" ".join(args), text))
-        sw = Gtk.ScrolledWindow(vexpand=True)
-        sw.set_min_content_height(140)
-        sw.add(tv)
-        raw.pack_start(sw, True, True, 0)
-        copy = Gtk.Button(label="Copy")
-        copy.connect("clicked", lambda *_: self.copy(text))
-        raw.pack_start(copy, False, False, 0)
+        tv = log_view("$ %s\n%s" % (" ".join(args), text), cursor_visible=False, left_margin=8, top_margin=8)
+        raw.pack_start(scrolled(tv, min_height=140, vexpand=True), True, True, 0)
+        raw.pack_start(button("Copy", lambda: self.copy(text)), False, False, 0)
         exp.add(raw)
         box.pack_start(exp, True, True, 0)
-        dlg.get_content_area().pack_start(box, True, True, 0)
-        dlg.show_all()
-        resp = dlg.run()
-        dlg.destroy()
-        if resp == MAP_RESPONSE:
+        area.pack_start(box, True, True, 0)
+        if self.run_dialog(dlg) == MAP_RESPONSE:
             self.on_health_map(args[-1])
 
     def on_health_map(self, dev=None):
         """Storage + RAM block maps; works without smartctl, and the RAM tab needs no drive."""
         if dev is None:
-            d = None if self.scan_dir else self.selected_drive()
-            dev = d["dev"] if d else ("/dev/sda" if self.mock else None)
+            dev = self.current_target() or ("/dev/sda" if self.mock else None)
         if dev is not None and not core.is_safe_dev(dev):
             dev = None
-        dlg = Gtk.Dialog(title="Hardware Health Map (Read-Only)", transient_for=self, modal=True)
-        dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
-        self.fit_dialog(dlg, 860, 720)
+        dlg, area = self.make_dialog("Hardware Health Map (Read-Only)", ("Close", Gtk.ResponseType.CLOSE), (860, 720))
         nb = Gtk.Notebook()
         panels = (HealthMapPanel(self, "disk", dev), HealthMapPanel(self, "ram"))
         nb.append_page(panels[0], Gtk.Label(label="Storage Block Map (ROM/Disk)"))
         nb.append_page(panels[1], Gtk.Label(label="RAM Block Map"))
-        dlg.get_content_area().pack_start(nb, True, True, 0)
-        dlg.show_all()
-        dlg.run()
-        for p in panels:
-            p.closed = True
-            p.cancel()
-        dlg.destroy()
-
-    def table(self, store, cols, min_height=90, wrap=False):
-        """Wide columns (Note, Detail) ellipsize, or wrap when wrap is set."""
-        tv = Gtk.TreeView(model=store)
-        for title, text_col, colour_col in cols:
-            wide = title in ("Note", "Detail")
-            cell = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END if wide and not wrap else
-                                        Pango.EllipsizeMode.NONE)
-            if wide and wrap:
-                cell.set_property("wrap-mode", Pango.WrapMode.WORD_CHAR)
-                cell.set_property("wrap-width", 420)
-            attrs = {"text": text_col}
-            if colour_col is not None:
-                attrs["foreground"] = colour_col
-                cell.set_property("weight", Pango.Weight.BOLD)
-            col = Gtk.TreeViewColumn(title, cell, **attrs)
-            col.set_resizable(True)
-            col.set_expand(wide)
-            tv.append_column(col)
-        sw = Gtk.ScrolledWindow()
-        sw.set_min_content_height(min_height)
-        sw.add(tv)
-        return sw
+        area.pack_start(nb, True, True, 0)
+        self.run_dialog(dlg, lambda: [p.close() for p in panels])  # stop the runs before the widgets go
 
     def append_log(self, text):
         buf = self.log_buf
@@ -2170,14 +2064,10 @@ class BootleWindow(Gtk.ApplicationWindow):
             self.fp_pill.hide()
 
         findings = (self.report or {}).get("findings", [])
-        self.tree.set_model(None)
-        self.store.clear()
         indexed = sorted(enumerate(findings),
                          key=lambda pair: core.SEVERITY_RANK.get(pair[1].get("severity"), len(core.SEVERITIES)))
-        for orig_idx, f in indexed:
-            self.store.append([f["severity"], SEV_COLOURS[f["severity"]], f["name"] or f["rule"], f["where"],
-                               f["engine"], orig_idx])
-        self.tree.set_model(self.findings_filter)
+        refill_store(self.tree, self.store, ([f["severity"], SEV_COLOURS[f["severity"]], f["name"] or f["rule"],
+                                              f["where"], f["engine"], i] for i, f in indexed), self.findings_filter)
         counts = core.filter_counts(findings)
         names = {"all": "All", "high": "Critical & High", "medium": "Medium", "low": "Low"}
         for k, b in self.filter_btns.items():
@@ -2251,52 +2141,35 @@ class BootleWindow(Gtk.ApplicationWindow):
             self._screensaver_proc.terminate()
 
     def on_help(self):
-        dlg = Gtk.Dialog(title="Bootle help", transient_for=self, modal=True)
-        dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
-        self.fit_dialog(dlg, 620, 460)
+        dlg, area = self.make_dialog("Bootle help", ("Close", Gtk.ResponseType.CLOSE), (620, 460))
         nb = Gtk.Notebook()
         for title, text in HELP_PAGES:
             lab = Gtk.Label(xalign=0, yalign=0, margin=16)
             lab.set_markup(text)
             lab.set_line_wrap(True)
-            sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-            sw.add(lab)
-            nb.append_page(sw, Gtk.Label(label=title))
-        dlg.get_content_area().pack_start(nb, True, True, 0)
-        dlg.show_all()
-        dlg.run()
-        dlg.destroy()
+            nb.append_page(scrolled(lab, hscroll=False), Gtk.Label(label=title))
+        area.pack_start(nb, True, True, 0)
+        self.run_dialog(dlg)
 
     def on_power(self):
-        dlg = Gtk.Dialog(title="Exit Bootle", transient_for=self, modal=True)
-        area = dlg.get_content_area()
-        area.set_spacing(8)
-        area.set_border_width(16)
+        dlg, area = self.make_dialog("Exit Bootle", spacing=8, border=16)
         area.add(label("What would you like to do?", css="heading"))
         if self.mock:
             area.add(label("Demo mode: Reboot and Power Off are disabled so a test run cannot turn off this "
                            "computer.", css="muted", wrap=True))
         actions = (("Close GUI", "close", None), ("Switch to TUI", "tui", None),
                    ("Reboot", "reboot", "danger"), ("Power Off", "poweroff", "danger"))
-        for text, key, css in actions:
-            b = Gtk.Button(label=text)
-            if css:
-                b.get_style_context().add_class(css)
-            if key in ("reboot", "poweroff") and core.power_args(key, self.mock) is None:
-                b.set_sensitive(False)
-                b.set_tooltip_text("Disabled in --mock-drives mode")
-            b.connect("clicked", lambda _b, k=key: dlg.response(actions.index(next(a for a in actions if a[1] == k))))
-            area.add(b)
+        for i, (text, key, css) in enumerate(actions):
+            off = key in ("reboot", "poweroff") and core.power_args(key, self.mock) is None
+            area.add(button(text, lambda i=i: dlg.response(i), "Disabled in --mock-drives mode" if off else None,
+                            css, sensitive=not off))
         lock = Gtk.CheckButton(label="Lock USB storage first (not for Switch to TUI)")
         if self.storage_unlocked():
             lock.set_active(self.proc is None)
             lock.set_sensitive(self.proc is None)
             area.add(lock)
         dlg.add_buttons("Cancel", Gtk.ResponseType.CANCEL)
-        dlg.show_all()
-        resp = dlg.run()
-        want_lock = self.storage_unlocked() and lock.get_active()
-        dlg.destroy()
+        resp, want_lock = self.run_dialog(dlg, lambda: self.storage_unlocked() and lock.get_active())
         if resp < 0:
             return
         key = actions[resp][1]
@@ -2357,29 +2230,33 @@ class BootleWindow(Gtk.ApplicationWindow):
         if text and text != "-":
             Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(text, -1)
 
-    def message(self, title, text):
-        dlg = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.INFO,
-                                buttons=Gtk.ButtonsType.OK, text=title)
+    def _alert(self, title, text, kind, buttons):
+        dlg = Gtk.MessageDialog(transient_for=self, modal=True, message_type=kind, buttons=buttons, text=title)
         dlg.format_secondary_text(text)
-        dlg.run()
+        resp = dlg.run()
         dlg.destroy()
+        return resp
+
+    def message(self, title, text):
+        self._alert(title, text, Gtk.MessageType.INFO, Gtk.ButtonsType.OK)
 
     def confirm(self, title, text):
-        dlg = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.WARNING,
-                                buttons=Gtk.ButtonsType.OK_CANCEL, text=title)
-        dlg.format_secondary_text(text)
-        ok = dlg.run() == Gtk.ResponseType.OK
-        dlg.destroy()
-        return ok
+        return self._alert(title, text, Gtk.MessageType.WARNING, Gtk.ButtonsType.OK_CANCEL) == Gtk.ResponseType.OK
+
+
+def _run_bootle_json(args, cwd, stdin=None):
+    """Run bootle (off the GTK thread) and return its stdout; a failure raises BootleDataError with its stderr."""
+    r = subprocess.run(args, input=stdin, stdin=None if stdin is not None else subprocess.DEVNULL,
+                       capture_output=True, timeout=120, cwd=cwd)
+    if r.returncode != 0:
+        err = r.stderr.decode(errors="replace").strip()[-600:]
+        raise core.BootleDataError(err or "bootle exited with status %d" % r.returncode)
+    return r.stdout
 
 
 def run_inspect(bootle, args):
     """Run bootle --inspect-file (off the GTK thread) and parse its JSON."""
-    r = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, cwd=core.bootle_cwd(bootle))
-    if r.returncode != 0:
-        err = r.stderr.decode(errors="replace").strip()[-600:]
-        raise core.BootleDataError(err or "bootle exited with status %d" % r.returncode)
-    return core.parse_inspect(r.stdout)
+    return core.parse_inspect(_run_bootle_json(args, core.bootle_cwd(bootle)))
 
 
 class Inspector:
@@ -2399,22 +2276,21 @@ class Inspector:
         self._last_rel = None
         self._active_span = None
         self._disasm_target = ins["sample_offset"]
-        self.dlg = Gtk.Dialog(title="Binary Inspector: %s" % (os.path.basename(ins["path"]) or "sample"),
-                              transient_for=win, modal=False)
+        self.dlg, area = win.make_dialog("Binary Inspector: %s" % (os.path.basename(ins["path"]) or "sample"),
+                                         size=(1020, 680), modal=False)
         save_btn = self.dlg.add_button("Save Summary...", Gtk.ResponseType.NONE)
         default_name = "inspect_%s.md" % core.safe_filename_stem(ins["path"], "sample")
         save_btn.connect("clicked", lambda *_: win.save_text_artifact("Save Inspector Summary", default_name,
                                                                       core.format_inspect_report(self.first)))
         self.dlg.add_buttons("Close", Gtk.ResponseType.CLOSE)
         self.dlg.connect("response", lambda d, r: d.destroy() if r != Gtk.ResponseType.NONE else None)
-        win.fit_dialog(self.dlg, 1020, 680)
         self.nb = Gtk.Notebook()
         self.nb.get_style_context().add_class("inspector")
         for build, title in ((self.build_map, "Map"), (self.build_hex, "Hex"), (self.build_disasm, "Disasm"),
                              (self.build_strings, "Strings")):
             self.nb.append_page(build(), Gtk.Label(label=title))
         self.nb.connect("switch-page", self.on_switch_page)
-        self.dlg.get_content_area().pack_start(self.nb, True, True, 0)
+        area.pack_start(self.nb, True, True, 0)
         self.show_page()
 
     def run(self):
@@ -2512,7 +2388,6 @@ class Inspector:
     def build_map(self):
         ins = self.first
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=12)
-        grid = Gtk.Grid(column_spacing=12, row_spacing=4)
         size = "%s, %d bytes (%s hashed)" % (core.human_size(ins["file_size"]), ins["file_size"],
                                              core.human_size(ins["hashed_len"]))
         entry = "0x%x" % ins["entry_offset"] if ins["entry_offset"] >= 0 else "unknown"
@@ -2521,21 +2396,14 @@ class Inspector:
                 ("MD5", ins["md5"] or "-")]
         if ins["signer"]:
             rows.append(("Signer", ins["signer"] + "  (as written, not verified)"))
-        for r, (key, value) in enumerate(rows):
-            grid.attach(label(key, css="muted"), 0, r, 1, 1)
-            v = label(value, css="mono", wrap=True, selectable=True)
-            v.set_hexpand(True)
-            grid.attach(v, 1, r, 1, 1)
+        grid, vals = kv_grid(rows)
+        for r, ((key, value), v) in enumerate(zip(rows, vals)):
             if key == "Page":
                 self.range_lab = v
             if key in ("SHA-256", "MD5") and value != "-":
-                b = Gtk.Button(label="Copy")
-                b.connect("clicked", lambda _b, v=value: self.win.copy(v))
-                grid.attach(b, 2, r, 1, 1)
+                grid.attach(button("Copy", lambda v=value: self.win.copy(v)), 2, r, 1, 1)
             if key == "Entry offset" and ins["entry_offset"] >= 0:
-                b = Gtk.Button(label="Disassemble Entry")
-                b.connect("clicked", lambda *_: self.on_entry())
-                grid.attach(b, 2, r, 1, 1)
+                grid.attach(button("Disassemble Entry", self.on_entry), 2, r, 1, 1)
         box.pack_start(grid, False, False, 0)
 
         self.ent_head = label(css="heading")
@@ -2556,8 +2424,8 @@ class Inspector:
             store.append([reg["name"] or "-", "0x%08x" % reg["offset"], core.human_size(reg["size"]),
                           "exec" if reg["exec"] else "", "#58a6ff", "%.2f" % reg["entropy"],
                           ENTROPY_COLOURS[core.entropy_level(reg["entropy"])]])
-        table = self.win.table(store, (("Name", 0, None), ("Offset", 1, None), ("Size", 2, None),
-                                       ("Exec", 3, 4), ("Entropy", 5, 6)), 160)
+        table = make_table(store, (("Name", 0, None), ("Offset", 1, None), ("Size", 2, None),
+                                   ("Exec", 3, 4), ("Entropy", 5, 6)), 160)
         table.get_child().connect("row-activated", lambda _tv, path, _c: self.jump_hex(
             ins["regions"][path.get_indices()[0]]["offset"]))
         box.pack_start(table, True, True, 0)
@@ -2571,25 +2439,19 @@ class Inspector:
             top.pack_end(count, False, False, 0)
             box.pack_start(top, False, False, 0)
             imp_store = Gtk.ListStore(str)
-            imp = self.win.table(imp_store, (("DLL!Function / library / symbol", 0, None),), 160)
+            imp = make_table(imp_store, (("DLL!Function / library / symbol", 0, None),), 160)
             imp_tv = imp.get_child()
             imports_lc = [(i, i.lower()) for i in ins["imports"]]
 
             def fill(*_):
                 q = search.get_text().strip().lower()
                 shown = [orig for orig, low in imports_lc if not q or q in low]
-                imp_tv.set_model(None)
-                imp_store.clear()
-                for i in shown:
-                    imp_store.append([i])
-                imp_tv.set_model(imp_store)
+                refill_store(imp_tv, imp_store, ([i] for i in shown))
                 count.set_text("%d of %d imports" % (len(shown), max(ins["imports_total"], len(ins["imports"]))))
             search.connect("search-changed", fill)
             fill()
             box.pack_start(imp, True, True, 0)
-        sw = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
-        sw.add(box)
-        return sw
+        return scrolled(box, hscroll=False)
 
     def fill_strip(self):
         ins = self.ins
@@ -2615,9 +2477,7 @@ class Inspector:
         self.goto_entry = Gtk.Entry(placeholder_text="0x7c00 or 512", width_chars=14)
         self.goto_entry.connect("activate", lambda *_: self.on_goto())
         nav.pack_start(self.goto_entry, False, False, 0)
-        go = Gtk.Button(label="Go")
-        go.connect("clicked", lambda *_: self.on_goto())
-        nav.pack_start(go, False, False, 0)
+        nav.pack_start(button("Go", self.on_goto), False, False, 0)
         self.next_btn = icon_button("go-next-symbolic", "Next 256 KiB page")
         self.next_btn.connect("clicked", lambda *_: self.load_page(self.ins["sample_offset"] + core.INSPECT_MAX_BYTES))
         nav.pack_end(self.next_btn, False, False, 0)
@@ -2651,14 +2511,11 @@ class Inspector:
         find.pack_start(self.match_lab, False, False, 0)
         box.pack_start(find, False, False, 0)
 
-        self.hex_tv = Gtk.TextView(editable=False, monospace=True, cursor_visible=True, left_margin=12, top_margin=8)
-        self.hex_tv.get_style_context().add_class("log")
+        self.hex_tv = log_view(cursor_visible=True, left_margin=12, top_margin=8)
         self.buf = self.hex_tv.get_buffer()
         self.buf.create_tag("active", background="#d29922", foreground="#0f1419")
         self.buf.connect("notify::cursor-position", lambda *_: self.on_cursor())
-        sw = Gtk.ScrolledWindow(vexpand=True)
-        sw.add(self.hex_tv)
-        box.pack_start(sw, True, True, 0)
+        box.pack_start(scrolled(self.hex_tv, vexpand=True), True, True, 0)
         bar = Gtk.Box(spacing=8)
         bar.get_style_context().add_class("data-inspector")
         self.decode_lab = label(css="mono", wrap=True, selectable=True)
@@ -2765,27 +2622,17 @@ class Inspector:
         self.dis_entry = Gtk.Entry(width_chars=14)
         self.dis_entry.connect("activate", lambda *_: self.on_disassemble())
         top.pack_start(self.dis_entry, False, False, 0)
-        b = Gtk.Button(label="Disassemble")
-        b.connect("clicked", lambda *_: self.on_disassemble())
-        top.pack_start(b, False, False, 0)
-        entry = Gtk.Button(label="Entry Point")
-        entry.set_sensitive(self.first["entry_offset"] >= 0)
-        entry.connect("clicked", lambda *_: self.on_entry())
-        top.pack_start(entry, False, False, 0)
+        top.pack_start(button("Disassemble", self.on_disassemble), False, False, 0)
+        top.pack_start(button("Entry Point", self.on_entry, sensitive=self.first["entry_offset"] >= 0),
+                       False, False, 0)
         top.pack_end(label("Read-only, from the captured bytes", css="muted"), False, False, 0)
         box.pack_start(top, False, False, 0)
         self.disasm_banner = label(css="disasm-banner", wrap=True)
         self.disasm_banner.set_no_show_all(True)
         box.pack_start(self.disasm_banner, False, False, 0)
         self.dis_store = Gtk.ListStore(str, str, str, str)
-        tv = Gtk.TreeView(model=self.dis_store)
-        for title, col in (("Address", 0), ("Bytes", 1), ("Mnemonic", 2), ("Operands", 3)):
-            column = Gtk.TreeViewColumn(title, Gtk.CellRendererText(family="monospace"), text=col)
-            column.set_resizable(True)
-            tv.append_column(column)
-        sw = Gtk.ScrolledWindow(vexpand=True)
-        sw.add(tv)
-        box.pack_start(sw, True, True, 0)
+        box.pack_start(make_table(self.dis_store, [(t, i, None) for i, t in enumerate(
+            ("Address", "Bytes", "Mnemonic", "Operands"))], None, mono=True, vexpand=True), True, True, 0)
         return box
 
     def disassemble(self, abs_off):
@@ -2824,15 +2671,10 @@ class Inspector:
         top.pack_end(self.str_count, False, False, 0)
         box.pack_start(top, False, False, 0)
         self.str_store = Gtk.ListStore(str, str)
-        self.str_tv = Gtk.TreeView(model=self.str_store)
+        sw = make_table(self.str_store, (("Offset", 0, None), ("String", 1, None)), None, mono=True, vexpand=True)
+        self.str_tv = sw.get_child()
         self.str_tv.set_tooltip_text("Double-click a string to open it in Hex")
-        for title, col in (("Offset", 0), ("String", 1)):
-            column = Gtk.TreeViewColumn(title, Gtk.CellRendererText(family="monospace"), text=col)
-            column.set_resizable(True)
-            self.str_tv.append_column(column)
         self.str_tv.connect("row-activated", lambda _tv, path, _c: self.jump_hex(int(self.str_store[path][0], 16)))
-        sw = Gtk.ScrolledWindow(vexpand=True)
-        sw.add(self.str_tv)
         box.pack_start(sw, True, True, 0)
         return box
 
@@ -2842,11 +2684,7 @@ class Inspector:
             self._str_rows = core.extract_strings(self.ins["data"], base_offset=self.ins["sample_offset"])
         rows = self._str_rows
         shown = core.filter_strings(rows, self.str_search.get_text())
-        self.str_tv.set_model(None)
-        self.str_store.clear()
-        for off, text in shown:
-            self.str_store.append(["0x%08x" % off, text])
-        self.str_tv.set_model(self.str_store)
+        refill_store(self.str_tv, self.str_store, (["0x%08x" % off, text] for off, text in shown))
         self.str_count.set_text("%d of %d strings (4+ printable characters)" % (len(shown), len(rows)))
 
 

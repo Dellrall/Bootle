@@ -1153,6 +1153,23 @@ class TimelineTests(unittest.TestCase):
         back = list(csv.reader(io.StringIO(text, newline="")))[1:]
         self.assertEqual([r[4] for r in back], [r["file"] for r in rows])
 
+    def test_csv_save_is_private_and_refuses_symlink(self):
+        """Save CSV goes through write_report_text: 0600, bytes unchanged, never through a symlink."""
+        text = core.timeline_csv_text(core.parse_mactime_csv(MACTIME_CSV)[0])
+        with tempfile.TemporaryDirectory() as d:
+            dest = os.path.join(d, "timeline.csv")
+            saved, _ = core.write_report_text(dest, text)
+            self.assertEqual(os.stat(saved).st_mode & 0o777, 0o600)
+            with open(saved, newline="") as f:
+                self.assertEqual(f.read(), text)
+            victim = os.path.join(d, "victim")
+            open(victim, "w").close()
+            link = os.path.join(d, "link.csv")
+            os.symlink(victim, link)
+            with self.assertRaises(ValueError):
+                core.write_report_text(link, text)
+            self.assertEqual(os.path.getsize(victim), 0)
+
     def test_args(self):
         with tempfile.TemporaryDirectory() as d:
             body = os.path.join(d, "bodyfile.txt")
