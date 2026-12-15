@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `toram` mode finds the stick by its `BOOTLE_LIVE` label, so it is recognized when re-inserted under a new name (`sdb` -> `sdc`). In SquashFS-backed mode the warning now says a restart is required (re-inserting does not restore the running system) and is no longer cleared by a re-plug; confirmed Reboot / Power Off fall back to an in-RAM kernel `reboot()` when `systemctl` fails with I/O errors.
   - Added a **`Bootle - Graphical Desktop (Copy to RAM - Safe to Unplug USB)`** (`toram`) GRUB boot option to the Live ISO so the whole SquashFS can be copied to RAM at boot and the USB stick unplugged freely.
 
+### Security
+- **Udev write-blocker (`bootle-ro`) UUID matching**: in `toram` or early boot when `/run/live/medium` is unmounted, `bootle-ro` now exempts only the disk whose UUID matches `/etc/bootle-live.uuid` baked at ISO build time, preventing a suspect disk from bypassing `BLKROSET` with a forged `BOOTLE_*` or `persistence` label.
+- **SPI flash dump hardening**: `bootle -c -x` without `-p` now writes to a private `0700` `/tmp/bootle_spi` directory with `O_EXCL|O_NOFOLLOW` (`0600`) instead of `/tmp/spi_flash.bin`.
+- **UEFI shim symlink guard**: `check_shim_vendor()` and `read_efi()` now enforce `lstat()`/`S_ISREG` and `O_NOFOLLOW` so a target cannot symlink a sibling shim out of the scanned root.
+- **LVM VG option-injection guard**: suspect-disk LVM VG names starting with `-` (or `.`/`..`) are rejected, and `--` precedes positional arguments in `pvs`/`vgs`/`vgchange`/`lvs`.
+- **Terminal escape & FIFO/symlink hardening**: stripped C0/C1 control bytes from CLI logs and raw superblock volume labels; hardened ELF, initramfs, SPI, and volatility file opens with `O_NONBLOCK`/`S_ISREG`; routed GUI timeline CSV export through `write_report_text()` (`O_NOFOLLOW`, `0600`).
+
+### Changed
+- **Zero-compromise codebase downsizing**: consolidated duplicated file readers (`scan_io`), binary/hex helpers (`bin_io`), JSON/report/subprocess boilerplate, TUI modal/pane/WM helpers, and GTK3 GUI widget/dialog builders (~838 net LOC removed across 50 files with 100% feature and test parity).
+
 ## [1.15.5] - 2026-12-15
 
 ### Added
