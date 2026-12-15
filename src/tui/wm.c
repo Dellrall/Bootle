@@ -9,11 +9,10 @@
 
 #define WM_MAX_LEAVES 32
 
-static wm_node_t *create_leaf(int id, pane_type_t type) {
+static wm_node_t *create_leaf(pane_type_t type) {
     wm_node_t *node = (wm_node_t *)calloc(1, sizeof(wm_node_t));
     if (!node) return NULL;
     node->type = NODE_LEAF;
-    node->id = id;
     node->pane_type = type;
     node->split_ratio = 0.5f;
     return node;
@@ -41,6 +40,14 @@ static void free_node(wm_node_t *node) {
     free(node);
 }
 
+/* A pane keeps min cells, or half of a narrower parent; never 0 or negative. */
+static int split_first_size(int size, float ratio, int min) {
+    int m = size < 2 * min ? size / 2 : min, first = (int)((float)size * ratio);
+    if (first > size - m) first = size - m;
+    if (first < m) first = m;
+    return first < 1 ? 1 : first;
+}
+
 static void compute_node_layout(wm_node_t *node, int x, int y, int w, int h) {
     if (!node) return;
     node->x = x;
@@ -51,24 +58,13 @@ static void compute_node_layout(wm_node_t *node, int x, int y, int w, int h) {
     /* Siblings overlap by one cell so they share a border; term_draw_box merges it into a junction. */
     if (node->type == NODE_SPLIT) {
         if (node->split_dir == SPLIT_VERTICAL) {
-            /* A pane keeps 10 columns, or half of a narrower parent; never 0 or negative. */
-            int m = w < 20 ? w / 2 : 10, left_w = (int)((float)w * node->split_ratio);
-            if (left_w > w - m) left_w = w - m;
-            if (left_w < m) left_w = m;
-            if (left_w < 1) left_w = 1;
-            int right_w = w - left_w + 1;
-
+            int left_w = split_first_size(w, node->split_ratio, 10);
             compute_node_layout(node->left, x, y, left_w, h);
-            compute_node_layout(node->right, x + left_w - 1, y, right_w, h);
+            compute_node_layout(node->right, x + left_w - 1, y, w - left_w + 1, h);
         } else {
-            int m = h < 8 ? h / 2 : 4, top_h = (int)((float)h * node->split_ratio);
-            if (top_h > h - m) top_h = h - m;
-            if (top_h < m) top_h = m;
-            if (top_h < 1) top_h = 1;
-            int bottom_h = h - top_h + 1;
-
+            int top_h = split_first_size(h, node->split_ratio, 4);
             compute_node_layout(node->left, x, y, w, top_h);
-            compute_node_layout(node->right, x, y + top_h - 1, w, bottom_h);
+            compute_node_layout(node->right, x, y + top_h - 1, w, h - top_h + 1);
         }
     }
 }
@@ -92,49 +88,38 @@ void wm_recalculate_layout(wm_tree_t *tree, int x, int y, int w, int h) {
     }
 }
 
-wm_tree_t *wm_tree_create_default(int screen_w, int screen_h) {
+static void relayout(wm_tree_t *tree) {
+    wm_recalculate_layout(tree, tree->origin_x, tree->origin_y, tree->screen_w, tree->screen_h);
+}
+
+static wm_tree_t *wm_tree_finish(wm_node_t *root, wm_node_t *focus, int screen_w, int screen_h) {
     wm_tree_t *tree = (wm_tree_t *)calloc(1, sizeof(wm_tree_t));
     if (!tree) return NULL;
-
-    tree->next_id = 1;
-
-    // Default 4-pane layout:
-    // Left column: Storage (top) & Engines (bottom)
-    // Right column: Findings (top, holds the verdict) & Log (bottom)
-    wm_node_t *p1 = create_leaf(tree->next_id++, PANE_STORAGE_DEVICES);
-    wm_node_t *p2 = create_leaf(tree->next_id++, PANE_SCANNER_MODULES);
-    wm_node_t *left_col = create_split(SPLIT_HORIZONTAL, 0.62f, p1, p2);
-
-    wm_node_t *p3 = create_leaf(tree->next_id++, PANE_THREAT_INSPECTOR);
-    wm_node_t *p4 = create_leaf(tree->next_id++, PANE_LIVE_LOGS);
-    wm_node_t *right_col = create_split(SPLIT_HORIZONTAL, 0.55f, p3, p4);
-
-    tree->root = create_split(SPLIT_VERTICAL, 0.40f, left_col, right_col);
-    tree->focused_leaf = p1;
-    tree->zoomed_leaf = NULL;
-
+    tree->root = root;
+    tree->focused_leaf = focus;
     wm_recalculate_layout(tree, 0, 1, screen_w, screen_h > 2 ? screen_h - 2 : 1);
     return tree;
 }
 
+/* Left column: Storage over Engines; right column: Findings (holds the verdict) over Log. */
+wm_tree_t *wm_tree_create_default(int screen_w, int screen_h) {
+    wm_node_t *p1 = create_leaf(PANE_STORAGE_DEVICES);
+    wm_node_t *left_col = create_split(SPLIT_HORIZONTAL, 0.62f, p1, create_leaf(PANE_SCANNER_MODULES));
+    wm_node_t *right_col = create_split(SPLIT_HORIZONTAL, 0.55f, create_leaf(PANE_THREAT_INSPECTOR), create_leaf(PANE_LIVE_LOGS));
+    return wm_tree_finish(create_split(SPLIT_VERTICAL, 0.40f, left_col, right_col), p1, screen_w, screen_h);
+}
+
 /* New-user layout: Storage beside the Threat inspector; the engines and log live in the full dashboard. */
 wm_tree_t *wm_tree_create_simple(int screen_w, int screen_h) {
-    wm_tree_t *tree = calloc(1, sizeof(wm_tree_t));
-    if (!tree) return NULL;
-    tree->next_id = 1;
-    wm_node_t *p1 = create_leaf(tree->next_id++, PANE_STORAGE_DEVICES);
-    wm_node_t *p2 = create_leaf(tree->next_id++, PANE_THREAT_INSPECTOR);
-    tree->root = create_split(SPLIT_VERTICAL, 0.45f, p1, p2);
-    tree->focused_leaf = p1;
-    wm_recalculate_layout(tree, 0, 1, screen_w, screen_h > 2 ? screen_h - 2 : 1);
-    return tree;
+    wm_node_t *p1 = create_leaf(PANE_STORAGE_DEVICES);
+    return wm_tree_finish(create_split(SPLIT_VERTICAL, 0.45f, p1, create_leaf(PANE_THREAT_INSPECTOR)), p1, screen_w, screen_h);
 }
 
 /* Zoomed, a focus move carries the zoom along: keys and clicks must never reach a hidden pane. */
 static void follow_zoom(wm_tree_t *tree) {
     if (!tree->zoomed_leaf) return;
     tree->zoomed_leaf = tree->focused_leaf;
-    wm_recalculate_layout(tree, tree->origin_x, tree->origin_y, tree->screen_w, tree->screen_h);
+    relayout(tree);
 }
 
 /* The tiled geometry, even while zoomed (the zoomed leaf otherwise holds the whole screen). */
@@ -220,7 +205,7 @@ void wm_toggle_zoom(wm_tree_t *tree) {
     } else {
         tree->zoomed_leaf = tree->focused_leaf;
     }
-    wm_recalculate_layout(tree, tree->origin_x, tree->origin_y, tree->screen_w, tree->screen_h);
+    relayout(tree);
 }
 
 bool wm_split_focused(wm_tree_t *tree, split_direction_t dir, pane_type_t new_pane) {
@@ -236,7 +221,7 @@ bool wm_split_focused(wm_tree_t *tree, split_direction_t dir, pane_type_t new_pa
     tiled_layout(tree);
     if (dir == SPLIT_VERTICAL ? curr->w / 2 < 10 : curr->h / 2 < 3) return false;
 
-    wm_node_t *new_leaf = create_leaf(tree->next_id++, new_pane);
+    wm_node_t *new_leaf = create_leaf(new_pane);
     if (!new_leaf) return false;
 
     wm_node_t *new_split = create_split(dir, 0.5f, curr, new_leaf);
@@ -259,7 +244,17 @@ bool wm_split_focused(wm_tree_t *tree, split_direction_t dir, pane_type_t new_pa
 
     tree->focused_leaf = new_leaf;
     tree->zoomed_leaf = NULL; /* the new pane must be visible */
-    wm_recalculate_layout(tree, tree->origin_x, tree->origin_y, tree->screen_w, tree->screen_h);
+    relayout(tree);
+    return true;
+}
+
+/* After a focus move, swaps the content of the pane focus left (orig) and the one it landed on. */
+static bool swap_with_focus(wm_tree_t *tree, wm_node_t *orig) {
+    wm_node_t *target = tree->focused_leaf;
+    if (!orig || !target || target == orig) return false;
+    pane_type_t temp_type = orig->pane_type;
+    orig->pane_type = target->pane_type;
+    target->pane_type = temp_type;
     return true;
 }
 
@@ -267,21 +262,14 @@ bool wm_swap_focused_adjacent(wm_tree_t *tree, key_type_t dir) {
     if (!tree || !tree->focused_leaf) return false;
     wm_node_t *orig = tree->focused_leaf;
     wm_focus_direction(tree, dir);
-    wm_node_t *target = tree->focused_leaf;
+    return swap_with_focus(tree, orig);
+}
 
-    if (target != orig) {
-        // Swap pane types and data
-        pane_type_t temp_type = orig->pane_type;
-        void *temp_data = orig->pane_data;
-
-        orig->pane_type = target->pane_type;
-        orig->pane_data = target->pane_data;
-
-        target->pane_type = temp_type;
-        target->pane_data = temp_data;
-        return true;
-    }
-    return false;
+bool wm_swap_focused_next(wm_tree_t *tree) {
+    if (!tree) return false;
+    wm_node_t *orig = tree->focused_leaf;
+    wm_focus_next(tree);
+    return swap_with_focus(tree, orig);
 }
 
 void wm_adjust_split_ratio(wm_tree_t *tree, float delta) {
@@ -290,7 +278,7 @@ void wm_adjust_split_ratio(wm_tree_t *tree, float delta) {
     parent->split_ratio += delta;
     if (parent->split_ratio < 0.15f) parent->split_ratio = 0.15f;
     if (parent->split_ratio > 0.85f) parent->split_ratio = 0.85f;
-    wm_recalculate_layout(tree, tree->origin_x, tree->origin_y, tree->screen_w, tree->screen_h);
+    relayout(tree);
 }
 
 bool wm_close_focused(wm_tree_t *tree) {
@@ -321,7 +309,7 @@ bool wm_close_focused(wm_tree_t *tree) {
     /* sibling may be a split subtree; focus must always be a leaf. */
     while (sibling->type == NODE_SPLIT) sibling = sibling->left;
     tree->focused_leaf = sibling;
-    wm_recalculate_layout(tree, tree->origin_x, tree->origin_y, tree->screen_w, tree->screen_h);
+    relayout(tree);
     return true;
 }
 

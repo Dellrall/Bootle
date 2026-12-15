@@ -15,7 +15,9 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <string.h>
+#include <stdio.h>
 #include <strings.h>
+#include <time.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -109,25 +111,24 @@ static inline bool pane_has_text(const char *s, const char *q) {
     return n == 0;
 }
 
-/* The k-th finding of r at or above min whose name, place, rule or detail holds q: its index in r
- * (copied to *f), or -1 past the end. */
+/* f is at or above min and its name, place, rule or detail holds q. */
+static inline bool pane_finding_matches(const scan_finding_t *f, bootle_severity_t min, const char *q) {
+    return f->severity >= min &&
+           (pane_has_text(f->name, q) || pane_has_text(f->where, q) || pane_has_text(f->rule, q) || pane_has_text(f->detail, q));
+}
+
+/* The k-th finding of r matching min and q: its index in r (copied to *f), or -1 past the end. */
 static inline int pane_finding_index(const forensic_scan_report_t *r, bootle_severity_t min, const char *q, int k,
                                      scan_finding_t *f) {
     for (int i = 0; forensic_scan_finding(r, i, f); i++)
-        if (f->severity >= min &&
-            (pane_has_text(f->name, q) || pane_has_text(f->where, q) || pane_has_text(f->rule, q) || pane_has_text(f->detail, q)) &&
-            k-- == 0)
-            return i;
+        if (pane_finding_matches(f, min, q) && k-- == 0) return i;
     return -1;
 }
 
 static inline int pane_finding_shown(const forensic_scan_report_t *r, bootle_severity_t min, const char *q) {
     int n = 0;
     scan_finding_t f;
-    for (int i = 0; forensic_scan_finding(r, i, &f); i++)
-        if (f.severity >= min &&
-            (pane_has_text(f.name, q) || pane_has_text(f.where, q) || pane_has_text(f.rule, q) || pane_has_text(f.detail, q)))
-            n++;
+    for (int i = 0; forensic_scan_finding(r, i, &f); i++) n += pane_finding_matches(&f, min, q);
     return n;
 }
 
@@ -154,7 +155,6 @@ static inline const char *pane_next_step(bootle_severity_t s) {
 
 typedef struct {
     char name[64];
-    char target_path[64];
     bool enabled;
 } module_item_t;
 
@@ -242,6 +242,24 @@ typedef struct {
     char luks_status_msg[128];
     char status_msg[256];
 } tui_app_state_t;
+
+/* Monotonic clock in milliseconds. */
+static inline long pane_mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+}
+
+/* Opens the passphrase modal for target d, or for the boot USB's report storage when d is NULL. */
+static inline void pane_open_luks_modal(tui_app_state_t *app, const drive_item_t *d) {
+    app->luks_bitlocker = d && strcmp(d->fs_type, "BitLocker") == 0;
+    snprintf(app->luks_target_dev, sizeof(app->luks_target_dev), "%s", d ? d->name : app->persist.dev_path);
+    app->luks_passphrase_len = 0;
+    app->luks_passphrase_input[0] = '\0';
+    app->luks_status_msg[0] = '\0';
+    app->luks_modal_for_persist = !d;
+    app->show_luks_modal = true;
+}
 
 /**
  * @brief Initialize TUI application state with mock/initial forensic data.

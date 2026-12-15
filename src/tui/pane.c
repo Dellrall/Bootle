@@ -20,17 +20,9 @@
 #include <time.h>
 
 /* Modules are listed in scan_module_id_t order, so modules[i] is engine i. */
-static const struct {
-    const char *name;
-    const char *path;
-} MODULE_DEFS[] = {
-    {"MBR/VBR boot code", "sector 0, track 0 gap, VBRs"},
-    {"UEFI boot files", "/boot/efi"},
-    {"Kernel modules", "/lib/modules"},
-    {"Initramfs scripts", "/boot/initrd*, /boot/initramfs-*"},
-    {"Preload, hooks, accounts", "ld.so.preload, PAM, sshd, systemd, udev, cron, accounts"},
-    {"Package integrity", "dpkg, rpm, pacman"},
-    {"Windows boot & triage", "winload, drivers, Run keys, event logs"},
+static const char *const MODULE_NAMES[] = {
+    "MBR/VBR boot code", "UEFI boot files", "Kernel modules", "Initramfs scripts",
+    "Preload, hooks, accounts", "Package integrity", "Windows boot & triage",
 };
 
 /* Fills app->drives from disk discovery; no drive is the target yet. */
@@ -104,11 +96,10 @@ void tui_app_state_init(tui_app_state_t *app, bootle_context_t *ctx) {
     load_drives(app, ctx ? ctx->mock_drives : false);
     app->drive_cursor = 0;
 
-    app->module_count = (int)(sizeof(MODULE_DEFS) / sizeof(MODULE_DEFS[0]));
+    app->module_count = (int)(sizeof(MODULE_NAMES) / sizeof(MODULE_NAMES[0]));
     app->module_cursor = 0;
     for (int i = 0; i < app->module_count; i++) {
-        snprintf(app->modules[i].name, sizeof(app->modules[i].name), "%s", MODULE_DEFS[i].name);
-        snprintf(app->modules[i].target_path, sizeof(app->modules[i].target_path), "%s", MODULE_DEFS[i].path);
+        snprintf(app->modules[i].name, sizeof(app->modules[i].name), "%s", MODULE_NAMES[i]);
         app->modules[i].enabled = true;
     }
 
@@ -173,6 +164,13 @@ static uint32_t row_attr(bool cursor_row, uint32_t attr) {
 static int list_first(int cursor, int vis) {
     int first = cursor - vis + 1;
     return first > 0 ? first : 0;
+}
+
+/* Starts list row y: the cursor row gets the cursor band and is kept for the scroll marks. */
+static void begin_list_row(const wm_node_t *n, int y, bool cur, int *cursor_row) {
+    if (!cur) return;
+    *cursor_row = y;
+    term_fill(n->x + 1, y, n->w - 2, 1, A_CURSOR);
 }
 
 /* Scroll indicators live in the last inner column of the first/last visible row, never on the border. */
@@ -244,15 +242,12 @@ static void render_storage_pane(wm_node_t *n, bool focused, tui_app_state_t *app
         const drive_item_t *d = &app->drives[first + r];
         int y = top + 1 + r;
         bool cur = focused && first + r == app->drive_cursor;
-        if (cur) {
-            cursor_row = y;
-            term_fill(n->x + 1, y, n->w - 2, 1, A_CURSOR);
-        }
+        begin_list_row(n, y, cur, &cursor_row);
         if (d->is_target) term_put_glyph(x0, y, TERM_G_TARGET, row_attr(cur, A_TARGET));
         const char *name = strncmp(d->name, "/dev/", 5) == 0 ? d->name + 5 : d->name;
         term_puts_clip(dev_x, y, dev_w - 1, name, row_attr(cur, pane_drive_is_priority(d) ? A_PRIORITY : d->is_target ? A_TARGET : A_TEXT));
         if (fs_w) {
-            bool unknown = strcmp(d->fs_type, "unknown") == 0 || d->fs_type[0] == '\0';
+            bool unknown = pane_drive_is_blank(d);
             term_puts_clip(fs_x, y, fs_w - 1, unknown ? "-" : d->fs_type, row_attr(cur, unknown ? A_MUTED : A_TEXT));
         }
         term_puts_clip(size_x, y, size_cw, d->size, row_attr(cur, A_MUTED));
@@ -284,10 +279,7 @@ static void render_modules_pane(wm_node_t *n, bool focused, tui_app_state_t *app
         const module_item_t *m = &app->modules[i];
         int y = top + r;
         bool cur = focused && i == app->module_cursor;
-        if (cur) {
-            cursor_row = y;
-            term_fill(n->x + 1, y, n->w - 2, 1, A_CURSOR);
-        }
+        begin_list_row(n, y, cur, &cursor_row);
 
         const char *word = "ready";
         uint32_t word_attr = A_MUTED;
@@ -372,6 +364,15 @@ static void put_row(int x, int *y, int bottom, int w, const char *s, uint32_t at
     (*y)++;
 }
 
+/* One "label  value" row, the value at column x0 + val_col. */
+static void put_kv(int x0, int *y, int bottom, int iw, int val_col, const char *k, const char *v, uint32_t attr) {
+    if (*y < bottom) {
+        term_puts_clip(x0, *y, iw, k, A_MUTED);
+        term_puts_clip(x0 + val_col, *y, iw - val_col, v, attr);
+    }
+    (*y)++;
+}
+
 static void put_wrapped(int x, int *y, int bottom, int w, const char *s, uint32_t attr);
 
 static void render_findings_pane(wm_node_t *n, bool focused, tui_app_state_t *app) {
@@ -391,9 +392,7 @@ static void render_findings_pane(wm_node_t *n, bool focused, tui_app_state_t *ap
         const char *name = step <= app->module_count ? app->modules[step - 1].name
                                                      : forensic_scan_module_name((scan_module_id_t)(step - 1));
         word = " SCANNING ";
-        struct timespec ts;
-        clock_gettime(CLOCK_MONOTONIC, &ts);
-        long s = (ts.tv_sec * 1000L + ts.tv_nsec / 1000000L - app->scan_started_ms) / 1000;
+        long s = (pane_mono_ms() - app->scan_started_ms) / 1000;
         if (s < 0) s = 0;
         snprintf(summary, sizeof(summary), "Engine %d of %d: %.64s  (%ld:%02ld elapsed)", step, (int)SCAN_MOD_COUNT, name, s / 60, s % 60);
     } else if (!r) {
@@ -433,14 +432,14 @@ static void render_findings_pane(wm_node_t *n, bool focused, tui_app_state_t *ap
     y++;
     if (r && !scanning) {
         /* The verdict in plain words: what it means and what to do next. */
-        const char *meaning = r->verdict == SCAN_VERDICT_THREATS
-                                  ? "Signs of a bootkit or rootkit. Press 2 to see each one, F6 to save the report."
-                              : r->verdict == SCAN_VERDICT_SUSPICIOUS
-                                  ? "Findings that clean setups also show (custom builds, third-party drivers). Press 2 and check each against what the owner installed."
-                              : r->verdict == SCAN_VERDICT_INCOMPLETE
-                                  ? "Some checks could not run, so this is not a clean result. Press 4 to see why."
-                                  : "Nothing suspicious in the boot path or the system. Press F6 to save the report.";
-        put_wrapped(x0, &y, bottom, iw, meaning, A_TEXT);
+        static const char *const VERDICT_MEANING[] = {
+            [SCAN_VERDICT_CLEAN] = "Nothing suspicious in the boot path or the system. Press F6 to save the report.",
+            [SCAN_VERDICT_THREATS] = "Signs of a bootkit or rootkit. Press 2 to see each one, F6 to save the report.",
+            [SCAN_VERDICT_INCOMPLETE] = "Some checks could not run, so this is not a clean result. Press 4 to see why.",
+            [SCAN_VERDICT_SUSPICIOUS] = "Findings that clean setups also show (custom builds, third-party drivers). Press 2 and check each against what the owner installed.",
+        };
+        unsigned v = (unsigned)r->verdict;
+        put_wrapped(x0, &y, bottom, iw, VERDICT_MEANING[v <= SCAN_VERDICT_SUSPICIOUS ? v : SCAN_VERDICT_CLEAN], A_TEXT);
     }
     y++;
     if (scanning) return;
@@ -640,10 +639,7 @@ static void render_findings_list(wm_node_t *n, bool focused, tui_app_state_t *ap
     for (int row = 0; row < vis && pane_finding_index(r, min, q, first + row, &f) >= 0; row++) {
         int y = top + 1 + row;
         bool cur = focused && first + row == app->finding_cursor;
-        if (cur) {
-            cursor_row = y;
-            term_fill(n->x + 1, y, n->w - 2, 1, A_CURSOR);
-        }
+        begin_list_row(n, y, cur, &cursor_row);
         term_puts_clip(x0, y, sev_w - 1, bootle_severity_str(f.severity), row_attr(cur, severity_attr(f.severity)));
         term_puts_clip(x0 + sev_w, y, eng_w - 1, forensic_scan_module_name(f.engine), row_attr(cur, A_TEXT));
         term_puts_clip(name_x, y, name_w - 1, f.name, row_attr(cur, A_STRONG));
@@ -657,10 +653,11 @@ static void render_findings_list(wm_node_t *n, bool focused, tui_app_state_t *ap
     static const char *const LABEL[] = {"Finding", "Where", "Checked", "Next", "Rule", "Hash", "Detail"};
     const char *val[] = {f.name, f.where, pane_engine_meaning(f.engine), pane_next_step(f.severity), f.rule[0] ? f.rule : "-",
                          f.hash[0] ? f.hash : "-", f.detail[0] ? f.detail : "-"};
-    for (int k = 0; k < 7 && y < bottom; k++) {
-        term_puts_clip(x0, y, iw, LABEL[k], A_MUTED);
-        if (k < 6) term_puts_clip(x0 + 9, y++, iw - 9, val[k], k == 0 ? A_STRONG : k == 3 ? severity_attr(f.severity) : A_TEXT);
-        else put_wrapped(x0 + 9, &y, bottom, iw - 9, val[k], A_TEXT);
+    for (int k = 0; k < 6; k++)
+        put_kv(x0, &y, bottom, iw, 9, LABEL[k], val[k], k == 0 ? A_STRONG : k == 3 ? severity_attr(f.severity) : A_TEXT);
+    if (y < bottom) {
+        term_puts_clip(x0, y, iw, LABEL[6], A_MUTED);
+        put_wrapped(x0 + 9, &y, bottom, iw - 9, val[6], A_TEXT);
     }
 }
 
@@ -700,15 +697,6 @@ static void render_firmware_page(wm_node_t *n, bool focused, tui_app_state_t *ap
     scroll_end(n, app, top, bottom, y);
 }
 
-/* One "label  value" row of the Evidence page. */
-static void put_kv(int x0, int *y, int bottom, int iw, const char *k, const char *v, uint32_t attr) {
-    if (*y < bottom) {
-        term_puts_clip(x0, *y, iw, k, A_MUTED);
-        term_puts_clip(x0 + 18, *y, iw - 18, v, attr);
-    }
-    (*y)++;
-}
-
 static void render_evidence_page(wm_node_t *n, bool focused, tui_app_state_t *app) {
     draw_frame(n, focused, "Evidence");
     int x0 = n->x + 2, iw = n->w - 4, right = x0 + iw, top = n->y + 1, bottom = n->y + n->h - 1;
@@ -720,34 +708,34 @@ static void render_evidence_page(wm_node_t *n, bool focused, tui_app_state_t *ap
     }
     int y = top + scroll_begin(app, n->pane_type, top, bottom);
     char v[384];
-    put_kv(x0, &y, bottom, iw, "Target", r->target_dev[0] ? r->target_dev : "-", A_TARGET);
+    put_kv(x0, &y, bottom, iw, 18, "Target", r->target_dev[0] ? r->target_dev : "-", A_TARGET);
     snprintf(v, sizeof(v), "%.255s%s", r->scan_root[0] ? r->scan_root : "-", r->mounted ? " (mounted read-only by Bootle)" : "");
-    put_kv(x0, &y, bottom, iw, "Scanned at", v, A_TEXT);
-    put_kv(x0, &y, bottom, iw, "EFI partition", r->esp_dev[0] ? r->esp_dev : "none found", r->esp_dev[0] ? A_TEXT : A_MUTED);
+    put_kv(x0, &y, bottom, iw, 18, "Scanned at", v, A_TEXT);
+    put_kv(x0, &y, bottom, iw, 18, "EFI partition", r->esp_dev[0] ? r->esp_dev : "none found", r->esp_dev[0] ? A_TEXT : A_MUTED);
     y++;
     bool hashed = r->head_before[0] && r->head_after[0];
     bool same = hashed && strcmp(r->head_before, r->head_after) == 0;
-    put_kv(x0, &y, bottom, iw, "First 1 MiB", hashed ? (same ? "unchanged by the scan" : "CHANGED during the scan")
+    put_kv(x0, &y, bottom, iw, 18, "First 1 MiB", hashed ? (same ? "unchanged by the scan" : "CHANGED during the scan")
                                                  : "not checked (could not read the disk)",
            hashed ? (same ? A_OK : A_BAD) : A_WARN);
-    put_kv(x0, &y, bottom, iw, "  SHA-256 before", r->head_before[0] ? r->head_before : "-", A_MUTED);
-    put_kv(x0, &y, bottom, iw, "  SHA-256 after", r->head_after[0] ? r->head_after : "-", A_MUTED);
+    put_kv(x0, &y, bottom, iw, 18, "  SHA-256 before", r->head_before[0] ? r->head_before : "-", A_MUTED);
+    put_kv(x0, &y, bottom, iw, 18, "  SHA-256 after", r->head_after[0] ? r->head_after : "-", A_MUTED);
     y++;
     if (r->quarantined < 0) snprintf(v, sizeof(v), "archive could not be finished");
     else if (r->quarantine_zip[0]) snprintf(v, sizeof(v), "%d file%s in %.300s", r->quarantined, r->quarantined == 1 ? "" : "s", r->quarantine_zip);
     else snprintf(v, sizeof(v), "nothing exported (off, or nothing flagged)");
-    put_kv(x0, &y, bottom, iw, "Quarantine", v, r->quarantined < 0 ? A_BAD : r->quarantine_zip[0] ? A_WARN : A_MUTED);
-    put_kv(x0, &y, bottom, iw, "Measured boot", r->measured_note[0] ? r->measured_note : "not checked", A_TEXT);
+    put_kv(x0, &y, bottom, iw, 18, "Quarantine", v, r->quarantined < 0 ? A_BAD : r->quarantine_zip[0] ? A_WARN : A_MUTED);
+    put_kv(x0, &y, bottom, iw, 18, "Measured boot", r->measured_note[0] ? r->measured_note : "not checked", A_TEXT);
     y++;
     if (r->target_dev[0]) {  // CLI-only evidence tools, ready to paste into the F10 root shell
         const char *cases = app->persist.cases_dir;
         put_row(x0, &y, bottom, iw, "More evidence from the root shell (F10)", A_STRONG);
         snprintf(v, sizeof(v), "bootle -c -t %.120s --acquire %.200s/disk.img", r->target_dev, cases);
-        put_kv(x0, &y, bottom, iw, "Disk image", v, A_TEXT);
+        put_kv(x0, &y, bottom, iw, 18, "Disk image", v, A_TEXT);
         snprintf(v, sizeof(v), "mkdir %.100s/undeleted; bootle -c -t %.100s --undelete %.100s/undeleted", cases, r->target_dev, cases);
-        put_kv(x0, &y, bottom, iw, "Deleted files", v, A_TEXT);
+        put_kv(x0, &y, bottom, iw, 18, "Deleted files", v, A_TEXT);
         snprintf(v, sizeof(v), "bootle -c -t %.120s --hashlist %.200s/hashes.txt", r->target_dev, cases);
-        put_kv(x0, &y, bottom, iw, "Hash list", v, A_TEXT);
+        put_kv(x0, &y, bottom, iw, 18, "Hash list", v, A_TEXT);
         put_row(x0, &y, bottom, iw, "Deleted files: NTFS only. Write to Bootle storage, never to the disk being read.", A_MUTED);
         y++;
     }
@@ -790,35 +778,15 @@ static void render_evidence_page(wm_node_t *n, bool focused, tui_app_state_t *ap
 void pane_render(wm_node_t *node, bool is_focused, tui_app_state_t *app) {
     if (!node || node->type != NODE_LEAF) return;
 
-    switch (node->pane_type) {
-        case PANE_STORAGE_DEVICES:
-            render_storage_pane(node, is_focused, app);
-            break;
-        case PANE_SCANNER_MODULES:
-            render_modules_pane(node, is_focused, app);
-            break;
-        case PANE_LIVE_LOGS:
-            render_logs_pane(node, is_focused, app);
-            break;
-        case PANE_THREAT_INSPECTOR:
-            render_findings_pane(node, is_focused, app);
-            break;
-        case PANE_PERSISTENCE:
-            render_persistence_pane(node, is_focused, app);
-            break;
-        case PANE_FINDINGS_LIST:
-            render_findings_list(node, is_focused, app);
-            break;
-        case PANE_FIRMWARE:
-            render_firmware_page(node, is_focused, app);
-            break;
-        case PANE_EVIDENCE:
-            render_evidence_page(node, is_focused, app);
-            break;
-        default:
-            draw_frame(node, is_focused, "Empty");
-            break;
-    }
+    static void (*const RENDERERS[PANE_COUNT])(wm_node_t *, bool, tui_app_state_t *) = {
+        [PANE_STORAGE_DEVICES] = render_storage_pane,   [PANE_SCANNER_MODULES] = render_modules_pane,
+        [PANE_LIVE_LOGS] = render_logs_pane,             [PANE_THREAT_INSPECTOR] = render_findings_pane,
+        [PANE_PERSISTENCE] = render_persistence_pane,    [PANE_FINDINGS_LIST] = render_findings_list,
+        [PANE_FIRMWARE] = render_firmware_page,          [PANE_EVIDENCE] = render_evidence_page,
+    };
+    unsigned t = (unsigned)node->pane_type;
+    if (t < PANE_COUNT && RENDERERS[t]) RENDERERS[t](node, is_focused, app);
+    else draw_frame(node, is_focused, "Empty");
 }
 
 bool pane_handle_click(wm_node_t *node, int x, int y, tui_app_state_t *app) {
@@ -826,16 +794,12 @@ bool pane_handle_click(wm_node_t *node, int x, int y, tui_app_state_t *app) {
     if (y >= node->y + node->h - 1) return false; /* bottom border */
     bool on_glyph = x == node->x + 2;
     /* Row maths mirror render_*_pane: drives list starts below its header, modules list at the first inner row. */
-    if (node->pane_type == PANE_STORAGE_DEVICES) {
-        int vis = node->h - 3, i = list_first(app->drive_cursor, vis) + y - (node->y + 2);
-        if (vis <= 0 || y < node->y + 2 || i >= app->drive_count) return false;
-        app->drive_cursor = i;
-        if (on_glyph) pane_handle_input(node, &(input_event_t){.type = KEY_CHAR, .ch = ' '}, app);
-        return true;
-    } else if (node->pane_type == PANE_SCANNER_MODULES) {
-        int vis = node->h - 2, i = list_first(app->module_cursor, vis) + y - (node->y + 1);
-        if (vis <= 0 || y < node->y + 1 || i >= app->module_count) return false;
-        app->module_cursor = i;
+    if (node->pane_type == PANE_STORAGE_DEVICES || node->pane_type == PANE_SCANNER_MODULES) {
+        bool drives = node->pane_type == PANE_STORAGE_DEVICES;
+        int *cursor = drives ? &app->drive_cursor : &app->module_cursor, count = drives ? app->drive_count : app->module_count;
+        int y0 = node->y + (drives ? 2 : 1), vis = node->y + node->h - 1 - y0, i = list_first(*cursor, vis) + y - y0;
+        if (vis <= 0 || y < y0 || i >= count) return false;
+        *cursor = i;
         if (on_glyph) pane_handle_input(node, &(input_event_t){.type = KEY_CHAR, .ch = ' '}, app);
         return true;
     } else if (node->pane_type == PANE_FINDINGS_LIST) {
@@ -849,25 +813,29 @@ bool pane_handle_click(wm_node_t *node, int x, int y, tui_app_state_t *app) {
     return false;
 }
 
+/* Moves *v by delta: down to 0 or up to max; a value already past a bound may still move back toward it. */
+static bool step_clamped(int *v, int delta, int max) {
+    int n = *v + delta;
+    if (delta < 0 ? n >= 0 : n <= max) *v = n;
+    return true;
+}
+
 bool pane_handle_input(wm_node_t *node, const input_event_t *event, tui_app_state_t *app) {
     if (!node || !event || !app) return false;
+    bool is_char = event->type == KEY_CHAR;
+    int delta = event->type == KEY_UP || (is_char && event->ch == 'k')     ? -1
+                : event->type == KEY_DOWN || (is_char && event->ch == 'j') ? 1
+                                                                           : 0;
 
     if (node->pane_type == PANE_STORAGE_DEVICES) {
-        if (event->type == KEY_UP || (event->type == KEY_CHAR && event->ch == 'k')) {
-            if (app->drive_cursor > 0) app->drive_cursor--;
-            return true;
-        }
-        if (event->type == KEY_DOWN || (event->type == KEY_CHAR && event->ch == 'j')) {
-            if (app->drive_cursor < app->drive_count - 1) app->drive_cursor++;
-            return true;
-        }
-        bool pick = event->type == KEY_ENTER || (event->type == KEY_CHAR && event->ch == ' ');
+        if (delta) return step_clamped(&app->drive_cursor, delta, app->drive_count - 1);
+        bool space = is_char && event->ch == ' ', pick = event->type == KEY_ENTER || space;
         if (pick && app->drive_count == 0) {
             snprintf(app->status_msg, sizeof(app->status_msg), "No drives found.");
             return true;
         }
         drive_item_t *sel = app->drive_count > 0 ? &app->drives[app->drive_cursor] : NULL;
-        if (sel && sel->is_boot_media && (event->type == KEY_ENTER || (event->type == KEY_CHAR && event->ch == ' '))) {
+        if (sel && sel->is_boot_media && pick) {
             snprintf(app->status_msg, sizeof(app->status_msg), "%.120s is the drive Bootle runs from, not evidence. Pick another drive.",
                      sel->name);
             return true;
@@ -877,15 +845,14 @@ bool pane_handle_input(wm_node_t *node, const input_event_t *event, tui_app_stat
                      "%.120s has no filesystem Bootle knows: nothing to open. Space then F5 still checks its boot sectors.", sel->name);
             return true;
         }
-        if (event->type == KEY_CHAR && event->ch == ' ') {
+        if (space) {
             /* One target at a time: Space selects this drive, or clears it when it is already selected. */
-            drive_item_t *d = &app->drives[app->drive_cursor];
-            bool on = !d->is_target;
+            bool on = !sel->is_target;
             for (int i = 0; i < app->drive_count; i++) app->drives[i].is_target = false;
-            d->is_target = on;
+            sel->is_target = on;
             if (on)
-                snprintf(app->status_msg, sizeof(app->status_msg), "%.120s (%s) is selected. Press F5 to scan it.", d->name,
-                         pane_drive_kind(d));
+                snprintf(app->status_msg, sizeof(app->status_msg), "%.120s (%s) is selected. Press F5 to scan it.", sel->name,
+                         pane_drive_kind(sel));
             else
                 snprintf(app->status_msg, sizeof(app->status_msg), "No drive selected. Press Space on the drive to scan.");
             return true;
@@ -893,18 +860,11 @@ bool pane_handle_input(wm_node_t *node, const input_event_t *event, tui_app_stat
         if (event->type == KEY_ENTER) {
             if (pane_drive_is_locked(sel)) {
                 /* Same path as F3: one mapper device, so a second unlock is refused. */
-                if (app->luks_unlocked) {
+                if (app->luks_unlocked)
                     snprintf(app->status_msg, sizeof(app->status_msg),
                              "A volume is already unlocked at /dev/mapper/bootle_target_luks.");
-                    return true;
-                }
-                app->luks_bitlocker = strcmp(sel->fs_type, "BitLocker") == 0;
-                snprintf(app->luks_target_dev, sizeof(app->luks_target_dev), "%s", app->drives[app->drive_cursor].name);
-                app->luks_passphrase_len = 0;
-                app->luks_passphrase_input[0] = '\0';
-                app->luks_status_msg[0] = '\0';
-                app->luks_modal_for_persist = false;
-                app->show_luks_modal = true;
+                else
+                    pane_open_luks_modal(app, sel);
                 return true;
             }
 
@@ -917,23 +877,20 @@ bool pane_handle_input(wm_node_t *node, const input_event_t *event, tui_app_stat
                         return true;
                     }
                 }
-                bootle_error_t err = disk_mount_ro(app->drives[app->drive_cursor].name,
-                                                   DEFAULT_RO_MOUNT_POINT,
-                                                   app->drives[app->drive_cursor].fs_type);
+                bootle_error_t err = disk_mount_ro(sel->name, DEFAULT_RO_MOUNT_POINT, sel->fs_type);
                 if (err == BOOTLE_OK) {
-                    app->drives[app->drive_cursor].is_ro_mounted = true;
+                    sel->is_ro_mounted = true;
                     tui_app_append_log(app, LOG_LEVEL_INFO, NULL,
                                        "Forensically mounted target storage strictly READ-ONLY (MS_RDONLY, noload)");
                 } else {
                     char msg[160];
-                    snprintf(msg, sizeof(msg), "Failed to mount %.100s read-only (error %d)",
-                             app->drives[app->drive_cursor].name, (int)err);
+                    snprintf(msg, sizeof(msg), "Failed to mount %.100s read-only (error %d)", sel->name, (int)err);
                     tui_app_append_log(app, LOG_LEVEL_ERROR, NULL, msg);
                 }
             } else {
                 bootle_error_t uerr = disk_unmount(DEFAULT_RO_MOUNT_POINT);
                 if (uerr == BOOTLE_OK) {
-                    app->drives[app->drive_cursor].is_ro_mounted = false;
+                    sel->is_ro_mounted = false;
                     tui_app_append_log(app, LOG_LEVEL_INFO, NULL, "Cleanly unmounted target storage");
                 } else {
                     char msg[96];
@@ -944,36 +901,24 @@ bool pane_handle_input(wm_node_t *node, const input_event_t *event, tui_app_stat
             return true;
         }
     } else if (node->pane_type == PANE_SCANNER_MODULES) {
-        if (event->type == KEY_UP || (event->type == KEY_CHAR && event->ch == 'k')) {
-            if (app->module_cursor > 0) app->module_cursor--;
-            return true;
-        }
-        if (event->type == KEY_DOWN || (event->type == KEY_CHAR && event->ch == 'j')) {
-            if (app->module_cursor < app->module_count - 1) app->module_cursor++;
-            return true;
-        }
-        if (event->type == KEY_CHAR && event->ch == ' ') {
+        if (delta) return step_clamped(&app->module_cursor, delta, app->module_count - 1);
+        if (is_char && event->ch == ' ') {
             app->modules[app->module_cursor].enabled = !app->modules[app->module_cursor].enabled;
             snprintf(app->status_msg, sizeof(app->status_msg), "Toggled module: %.200s", app->modules[app->module_cursor].name);
             return true;
         }
     } else if (node->pane_type == PANE_FINDINGS_LIST) {
-        if (event->type == KEY_UP || (event->type == KEY_CHAR && event->ch == 'k')) {
-            if (app->finding_cursor > 0) app->finding_cursor--;
-            return true;
-        }
-        if (event->type == KEY_DOWN || (event->type == KEY_CHAR && event->ch == 'j')) {
-            if (app->finding_cursor < pane_finding_shown(app->last_scan, app->finding_min_sev, app->finding_query) - 1) app->finding_cursor++;
-            return true;
-        }
-        if (event->type == KEY_CHAR && event->ch == '/') {
+        if (delta)
+            return step_clamped(&app->finding_cursor, delta,
+                                pane_finding_shown(app->last_scan, app->finding_min_sev, app->finding_query) - 1);
+        if (is_char && event->ch == '/') {
             app->finding_searching = true;
             app->finding_query[0] = '\0';
             app->finding_cursor = 0;
             snprintf(app->status_msg, sizeof(app->status_msg), "Search: type a word (file, rule, engine), Enter keeps it, Esc clears.");
             return true;
         }
-        if (event->type == KEY_CHAR && (event->ch == 'f' || event->ch == 'F')) {
+        if (is_char && (event->ch == 'f' || event->ch == 'F')) {
             /* All -> MEDIUM and above -> HIGH and above -> all. */
             bootle_severity_t *m = &app->finding_min_sev;
             *m = *m == SEVERITY_INFO ? SEVERITY_MEDIUM : *m == SEVERITY_MEDIUM ? SEVERITY_HIGH : SEVERITY_INFO;
@@ -984,7 +929,6 @@ bool pane_handle_input(wm_node_t *node, const input_event_t *event, tui_app_stat
         }
     } else if (node->pane_type == PANE_THREAT_INSPECTOR || node->pane_type == PANE_PERSISTENCE ||
                node->pane_type == PANE_FIRMWARE || node->pane_type == PANE_EVIDENCE) {
-        int *s = &app->pane_scroll[node->pane_type];
         if (event->type == KEY_ENTER && node->pane_type == PANE_THREAT_INSPECTOR) {
             if (app->last_scan && app->last_scan->inspect.path[0]) {
                 app->show_inspect = true;
@@ -994,27 +938,13 @@ bool pane_handle_input(wm_node_t *node, const input_event_t *event, tui_app_stat
             }
             return true;
         }
-        if (event->type == KEY_UP || (event->type == KEY_CHAR && event->ch == 'k')) {
-            if (*s > 0) (*s)--;
-            return true;
-        }
-        if (event->type == KEY_DOWN || (event->type == KEY_CHAR && event->ch == 'j')) {
-            if (*s < app->pane_scroll_max[node->pane_type]) (*s)++;
-            return true;
-        }
-    } else if (node->pane_type == PANE_LIVE_LOGS) {
-        if (event->type == KEY_UP || (event->type == KEY_CHAR && event->ch == 'k')) {
-            pthread_mutex_lock(&app->log_lock);
-            if (app->log_scroll < app->log_count - 5) app->log_scroll++;
-            pthread_mutex_unlock(&app->log_lock);
-            return true;
-        }
-        if (event->type == KEY_DOWN || (event->type == KEY_CHAR && event->ch == 'j')) {
-            pthread_mutex_lock(&app->log_lock);
-            if (app->log_scroll > 0) app->log_scroll--;
-            pthread_mutex_unlock(&app->log_lock);
-            return true;
-        }
+        if (delta) return step_clamped(&app->pane_scroll[node->pane_type], delta, app->pane_scroll_max[node->pane_type]);
+    } else if (node->pane_type == PANE_LIVE_LOGS && delta) {
+        /* Up scrolls back into older lines. */
+        pthread_mutex_lock(&app->log_lock);
+        step_clamped(&app->log_scroll, -delta, app->log_count - 5);
+        pthread_mutex_unlock(&app->log_lock);
+        return true;
     }
 
     return false;

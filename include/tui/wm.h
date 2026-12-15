@@ -38,7 +38,6 @@ typedef enum {
 
 typedef struct wm_node {
     node_type_t type;
-    int id;
     pane_type_t pane_type;
     int x;
     int y;
@@ -50,15 +49,12 @@ typedef struct wm_node {
     struct wm_node *parent;
     struct wm_node *left;  // or top
     struct wm_node *right; // or bottom
-
-    void *pane_data;
 } wm_node_t;
 
 typedef struct {
     wm_node_t *root;
     wm_node_t *focused_leaf;
     wm_node_t *zoomed_leaf;
-    int next_id;
     int origin_x;
     int origin_y;
     int screen_w;
@@ -104,6 +100,9 @@ bool wm_split_focused(wm_tree_t *tree, split_direction_t dir, pane_type_t new_pa
  * @brief Swap the focused pane with an adjacent pane (Alt+M / Move).
  */
 bool wm_swap_focused_adjacent(wm_tree_t *tree, key_type_t dir);
+
+/** Swaps the focused pane's content with the next leaf's (Alt+M); false with one pane. */
+bool wm_swap_focused_next(wm_tree_t *tree);
 
 /**
  * @brief Adjust split ratio of the focused pane's parent (Alt+[ / Alt+]).

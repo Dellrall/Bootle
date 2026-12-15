@@ -95,6 +95,11 @@ static void handle_fatal_signal(int sig) {
     raise(sig); /* delivered to that handler once this one returns */
 }
 
+static void restore_signals(void) {
+    for (size_t i = 0; i < FATAL_SIGNAL_COUNT; i++) sigaction(FATAL_SIGNALS[i], &g_old_fatal_sa[i], NULL);
+    sigaction(SIGWINCH, &g_old_winch_sa, NULL);
+}
+
 static void handle_sigwinch(int sig) {
     (void)sig;
     g_resized = 1;
@@ -110,27 +115,17 @@ static void update_dimensions(void) {
         cols = ws.ws_col;
     }
 
+    /* One slab: front chars, front attrs, back chars, back attrs; g_front_chars owns it. */
     size_t cells = (size_t)rows * (size_t)cols;
-    uint32_t *fc = malloc(cells * sizeof(uint32_t));
-    uint32_t *fa = malloc(cells * sizeof(uint32_t));
-    uint32_t *bc = malloc(cells * sizeof(uint32_t));
-    uint32_t *ba = malloc(cells * sizeof(uint32_t));
-    if (!fc || !fa || !bc || !ba) {
-        free(fc);
-        free(fa);
-        free(bc);
-        free(ba);
-        return;
-    }
+    if (cells > SIZE_MAX / (4 * sizeof(uint32_t))) return;
+    uint32_t *slab = malloc(4 * cells * sizeof(uint32_t));
+    if (!slab) return;
 
     free(g_front_chars);
-    free(g_front_attrs);
-    free(g_back_chars);
-    free(g_back_attrs);
-    g_front_chars = fc;
-    g_front_attrs = fa;
-    g_back_chars = bc;
-    g_back_attrs = ba;
+    g_front_chars = slab;
+    g_front_attrs = slab + cells;
+    g_back_chars = slab + 2 * cells;
+    g_back_attrs = slab + 3 * cells;
     g_rows = rows;
     g_cols = cols;
     g_need_clear = true;
@@ -204,10 +199,7 @@ int term_init(void) {
     sigaction(SIGWINCH, &sa, &g_old_winch_sa);
 
     if (tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw) == -1) {
-        for (size_t i = 0; i < FATAL_SIGNAL_COUNT; i++) {
-            sigaction(FATAL_SIGNALS[i], &g_old_fatal_sa[i], NULL);
-        }
-        sigaction(SIGWINCH, &g_old_winch_sa, NULL);
+        restore_signals();
         return -1;
     }
     g_raw_active = true;
@@ -242,19 +234,10 @@ void term_shutdown(void) {
     restore_tty(TCSAFLUSH);
     g_raw_active = false;
 
-    for (size_t i = 0; i < FATAL_SIGNAL_COUNT; i++) {
-        sigaction(FATAL_SIGNALS[i], &g_old_fatal_sa[i], NULL);
-    }
-    sigaction(SIGWINCH, &g_old_winch_sa, NULL);
+    restore_signals();
 
-    free(g_front_chars);
-    free(g_front_attrs);
-    free(g_back_chars);
-    free(g_back_attrs);
-    g_front_chars = NULL;
-    g_front_attrs = NULL;
-    g_back_chars = NULL;
-    g_back_attrs = NULL;
+    free(g_front_chars); /* the whole slab */
+    g_front_chars = g_front_attrs = g_back_chars = g_back_attrs = NULL;
     g_pending_len = 0;
     g_need_clear = false;
 }
@@ -462,11 +445,9 @@ static char ascii_for(uint32_t cp) {
     switch (cp) {
         case TERM_G_TARGET: return '*';
         case TERM_G_SQUARE: return '#';
-        case TERM_G_ARROW_R: return '>';
         case TERM_G_UP: return '^';
         case TERM_G_DOWN: return 'v';
         case TERM_G_BLOCK: return '#';
-        case TERM_G_SHADE: return ':';
         case TERM_G_DOT: return '.';
         case TERM_G_ARROW_LR: return '-';
         case TERM_G_ARROW_UD: return '|';
@@ -681,24 +662,17 @@ void term_parse_csi(const unsigned char *s, size_t len, input_event_t *event) {
         case 'D': event->type = alt ? KEY_ALT_LEFT : KEY_LEFT; return;
         case 'H': event->type = KEY_HOME; return;
         case 'F': event->type = KEY_END; return;
+        case '~': {
+            /* ESC [ n ~; 12 = rxvt-style F2; unlisted n stay KEY_NONE */
+            static const key_type_t TILDE_KEYS[25] = {
+                [1] = KEY_HOME, [3] = KEY_BACKSPACE, [5] = KEY_PGUP, [6] = KEY_PGDN, [12] = KEY_F2,
+                [15] = KEY_F5, [17] = KEY_F6, [18] = KEY_F7, [19] = KEY_F8, [20] = KEY_F9,
+                [21] = KEY_F10, [23] = KEY_F11, [24] = KEY_F12,
+            };
+            if (p1 < 25) event->type = TILDE_KEYS[p1];
+            return;
+        }
         default: return;
-        case '~':
-            switch (p1) {
-                case 1:  event->type = KEY_HOME; return;
-                case 3:  event->type = KEY_BACKSPACE; return;
-                case 5:  event->type = KEY_PGUP; return;
-                case 6:  event->type = KEY_PGDN; return;
-                case 12: event->type = KEY_F2; return; /* rxvt-style F2 */
-                case 15: event->type = KEY_F5; return;
-                case 17: event->type = KEY_F6; return;
-                case 18: event->type = KEY_F7; return;
-                case 19: event->type = KEY_F8; return;
-                case 20: event->type = KEY_F9; return;
-                case 21: event->type = KEY_F10; return;
-                case 23: event->type = KEY_F11; return;
-                case 24: event->type = KEY_F12; return;
-                default: return;
-            }
     }
 }
 
@@ -749,13 +723,7 @@ static size_t parse_input(const unsigned char *buf, size_t n, input_event_t *eve
     }
 
     if (buf[1] == 'O' && n > 2) {
-        switch (buf[2]) {
-            case 'P': event->type = KEY_F1; break;
-            case 'Q': event->type = KEY_F2; break;
-            case 'R': event->type = KEY_F3; break;
-            case 'S': event->type = KEY_F4; break;
-            default: break;
-        }
+        if (buf[2] >= 'P' && buf[2] <= 'S') event->type = (key_type_t)(KEY_F1 + (buf[2] - 'P')); /* ESC O P..S = F1-F4 */
         return 3;
     }
 
@@ -771,16 +739,18 @@ static size_t parse_input(const unsigned char *buf, size_t n, input_event_t *eve
     return 2;
 }
 
+static bool consume_resize(input_event_t *event) {
+    if (!g_resized) return false;
+    g_resized = 0;
+    update_dimensions();
+    event->type = KEY_RESIZE;
+    return true;
+}
+
 bool term_poll_event(input_event_t *event, int timeout_ms) {
     if (!event) return false;
     memset(event, 0, sizeof(*event));
-
-    if (g_resized) {
-        g_resized = 0;
-        update_dimensions();
-        event->type = KEY_RESIZE;
-        return true;
-    }
+    if (consume_resize(event)) return true;
 
     if (g_pending_len == 0) {
         fd_set fds;
@@ -796,15 +766,7 @@ bool term_poll_event(input_event_t *event, int timeout_ms) {
         tv.tv_sec = timeout_ms / 1000;
         tv.tv_usec = (timeout_ms % 1000) * 1000;
 
-        if (select(maxfd + 1, &fds, NULL, NULL, &tv) <= 0) {
-            if (g_resized) {
-                g_resized = 0;
-                update_dimensions();
-                event->type = KEY_RESIZE;
-                return true;
-            }
-            return false;
-        }
+        if (select(maxfd + 1, &fds, NULL, NULL, &tv) <= 0) return consume_resize(event);
         for (int i = 0; i < g_abs_count; i++) {
             if (FD_ISSET(g_abs[i].fd, &fds) && read_abs_pointer(&g_abs[i], event)) return true;
             if (g_abs[i].fd < 0) g_abs[i--] = g_abs[--g_abs_count]; /* unplugged: drop it from the select() set */

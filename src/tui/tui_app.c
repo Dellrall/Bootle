@@ -21,6 +21,7 @@
 #include "usb_monitor.h"
 #include "version.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,9 +60,7 @@ static const drive_item_t *target_drive(const tui_app_state_t *app) {
 static void render_top_bar(tui_app_state_t *app, int cols) {
     char scan[32] = "";
     if (atomic_load(&app->scan_active)) {
-        struct timespec ts;
-        clock_gettime(CLOCK_MONOTONIC, &ts);
-        snprintf(scan, sizeof(scan), "%c Scanning %d/%d", "|/-\\"[(ts.tv_nsec / 125000000L) % 4],
+        snprintf(scan, sizeof(scan), "%c Scanning %d/%d", "|/-\\"[(pane_mono_ms() / 125) % 4],
                  atomic_load(&app->scan_step), (int)SCAN_MOD_COUNT);
     }
     /* Only a machine with an encrypted drive has anything to unlock: say nothing otherwise. */
@@ -115,6 +114,15 @@ static void render_top_bar(tui_app_state_t *app, int cols) {
     }
 }
 
+/* Draws a keycap and its label at (x, y), clipped to end, that click as key type/ch; returns the x after the label. */
+static int modal_key(int x, int y, int end, const char *key, const char *label, key_type_t type, int ch) {
+    int x0 = x;
+    put_clip(&x, y, end, key, A_KEYCAP);
+    put_clip(&x, y, end, label, A_TEXT);
+    term_add_click_zone(x0, x, y, type, ch);
+    return x;
+}
+
 static void render_bottom_bar(tui_app_state_t *app, int rows, int cols) {
     const struct {
         const char *key;
@@ -153,14 +161,8 @@ static void render_bottom_bar(tui_app_state_t *app, int rows, int cols) {
     put_clip(&x, y, hx - 2, app->status_msg, A_TEXT);
 
     x = hx;
-    for (int i = 0; i < HINT_COUNT; i++) {
-        if (!shown[i]) continue;
-        int x0 = x;
-        put_clip(&x, y, cols - 1, hints[i].key, A_KEYCAP);
-        put_clip(&x, y, cols - 1, hints[i].label, A_TEXT);
-        term_add_click_zone(x0, x, y, hints[i].type, hints[i].ch);
-        x += 2;
-    }
+    for (int i = 0; i < HINT_COUNT; i++)
+        if (shown[i]) x = modal_key(x, y, cols - 1, hints[i].key, hints[i].label, hints[i].type, hints[i].ch) + 2;
 }
 
 /* Row 1: one tab per page; a click acts as its digit key. */
@@ -207,13 +209,30 @@ static void modal_frame(int rows, int cols, int w, int h, const char *title, int
     term_draw_box(*mx, *my, w, h, title, A_FRAME, A_STRONG);
 }
 
-/* Draws a keycap and its label at (x, y), clipped to end; returns the x after the label. */
-static int modal_key(int x, int y, int end, const char *key, const char *label, key_type_t type) {
-    int x0 = x;
-    put_clip(&x, y, end, key, A_KEYCAP);
-    put_clip(&x, y, end, label, A_TEXT);
-    term_add_click_zone(x0, x, y, type, 0);
-    return x;
+typedef struct {
+    const char *text;
+    uint32_t attr;
+} modal_line_t;
+
+typedef struct {
+    const char *key, *label;
+    key_type_t type;
+    int ch;
+} modal_btn_t;
+
+/* A modal with text lines from its second inner row and one row of buttons at the bottom. */
+static void render_text_modal(int rows, int cols, int w, int h, const char *title, const modal_line_t *lines, int n_lines,
+                              const modal_btn_t *btns, int n_btns) {
+    int mx, my, mw, mh;
+    modal_frame(rows, cols, w, h, title, &mx, &my, &mw, &mh);
+    int end = mx + mw - 2, btn_y = my + mh - 2, x;
+    for (int i = 0; i < n_lines && my + 2 + i < btn_y; i++) {
+        x = mx + 3;
+        put_clip(&x, my + 2 + i, end, lines[i].text, lines[i].attr);
+    }
+    if (btn_y <= my) return;
+    x = mx;
+    for (int i = 0; i < n_btns; i++) x = modal_key(x + 3, btn_y, end, btns[i].key, btns[i].label, btns[i].type, btns[i].ch);
 }
 
 #define BOOTLE_DESKTOP "/usr/local/bin/bootle-desktop"
@@ -225,13 +244,9 @@ static void render_exit_modal(tui_app_state_t *app, int rows, int cols) {
     int mx, my, mw, mh;
     if (app->exit_confirm) {
         bool off = app->exit_confirm == 'p';
-        modal_frame(rows, cols, 40, 7, off ? "Power off" : "Reboot", &mx, &my, &mw, &mh);
-        int end = mx + mw - 2, btn_y = my + mh - 2, x = mx + 3;
-        if (my + 2 < btn_y) put_clip(&x, my + 2, end, off ? "Power off this computer?" : "Reboot this computer?", A_STRONG);
-        if (btn_y > my) {
-            x = modal_key(mx + 3, btn_y, end, " Enter ", off ? " Power off" : " Reboot", KEY_ENTER);
-            modal_key(x + 3, btn_y, end, " Esc ", " Back", KEY_ESC);
-        }
+        const modal_line_t line = {off ? "Power off this computer?" : "Reboot this computer?", A_STRONG};
+        const modal_btn_t btns[] = {{" Enter ", off ? " Power off" : " Reboot", KEY_ENTER, 0}, {" Esc ", " Back", KEY_ESC, 0}};
+        render_text_modal(rows, cols, 40, 7, off ? "Power off" : "Reboot", &line, 1, btns, 2);
         return;
     }
     bool desktop = desktop_available();
@@ -334,14 +349,12 @@ static void render_inspect_modal(tui_app_state_t *app, int rows, int cols) {
     modal_frame(rows, cols, cols, want_h, "Inspect (read-only)", &mx, &my, &mw, &mh); /* covers every pane, keeps both bars */
     int x0 = mx + 2, end = mx + mw - 2, iw = end - x0;
     int x = x0;
-    x = modal_key(x, my + 1, end, " 1 ", " Map ", KEY_CHAR);
-    term_add_click_zone(x0, x, my + 1, KEY_CHAR, '1');
+    x = modal_key(x, my + 1, end, " 1 ", " Map ", KEY_CHAR, '1');
     int hx = x + 2;
-    x = modal_key(hx, my + 1, end, " 2 ", " Hex ", KEY_CHAR);
-    term_add_click_zone(hx, x, my + 1, KEY_CHAR, '2');
+    x = modal_key(hx, my + 1, end, " 2 ", " Hex ", KEY_CHAR, '2');
     term_puts_clip(app->inspect_tab == 0 ? x0 + 3 : hx + 3, my + 1, 5, app->inspect_tab == 0 ? " Map " : " Hex ",
                    A_CURSOR);
-    modal_key(x + 2, my + 1, end, " Esc ", " Close", KEY_ESC);
+    modal_key(x + 2, my + 1, end, " Esc ", " Close", KEY_ESC, 0);
 
     int top = my + 3, vis = my + mh - 1 - top;
     if (vis < 1) return;
@@ -424,79 +437,47 @@ static void inspect_input(tui_app_state_t *app, const input_event_t *ev, int row
 static void render_encrypted_modal(tui_app_state_t *app, int rows, int cols) {
     const drive_item_t *t = target_drive(app);
     bool luks = t && strcmp(t->fs_type, "crypto_LUKS") == 0;
-    int mx, my, mw, mh;
-    modal_frame(rows, cols, 60, 9, "Target is encrypted", &mx, &my, &mw, &mh);
-    int end = mx + mw - 2, btn_y = my + mh - 2, x = mx + 3;
     char line[96];
     snprintf(line, sizeof(line), "%.40s is %s.", t ? t->name : "The target", luks ? "a locked LUKS volume" : "BitLocker-encrypted");
-    if (my + 2 < btn_y) put_clip(&x, my + 2, end, line, A_WARN);
-    x = mx + 3;
-    if (my + 3 < btn_y) put_clip(&x, my + 3, end, "Unlock it first. A scan of the locked volume sees only", A_TEXT);
-    x = mx + 3;
-    if (my + 4 < btn_y) put_clip(&x, my + 4, end, "ciphertext and may not produce correct results.", A_TEXT);
-    if (btn_y > my) {
-        x = mx + 3;
-        x = modal_key(x, btn_y, end, " F3 ", " Unlock", KEY_F3) + 3;
-        x = modal_key(x, btn_y, end, " Enter ", " Scan anyway", KEY_ENTER) + 3;
-        modal_key(x, btn_y, end, " Esc ", " Cancel", KEY_ESC);
-    }
+    const modal_line_t lines[] = {
+        {line, A_WARN},
+        {"Unlock it first. A scan of the locked volume sees only", A_TEXT},
+        {"ciphertext and may not produce correct results.", A_TEXT},
+    };
+    static const modal_btn_t btns[] = {
+        {" F3 ", " Unlock", KEY_F3, 0}, {" Enter ", " Scan anyway", KEY_ENTER, 0}, {" Esc ", " Cancel", KEY_ESC, 0}};
+    render_text_modal(rows, cols, 60, 9, "Target is encrypted", lines, 3, btns, 3);
 }
 
 /* The squashfs root still reads from the unplugged stick: say so, never power off from here.
  * A re-plug does not remount the dead squashfs loop device, so only a restart recovers. */
 static void render_live_usb_modal(int rows, int cols) {
-    static const char *const lines[] = {
-        "The Bootle Live USB was unplugged while this system",
-        "still reads its programs from it. Uncached programs",
-        "and scans may fail with I/O errors or freeze.",
-        "",
-        "Restart required: re-inserting the USB does not",
-        "restore the running system. Next time, boot the",
-        "\"Copy to RAM (toram)\" entry to unplug the USB freely.",
+    const modal_line_t lines[] = {
+        {"The Bootle Live USB was unplugged while this system", A_BAD},
+        {"still reads its programs from it. Uncached programs", A_BAD},
+        {"and scans may fail with I/O errors or freeze.", A_BAD},
+        {"", A_TEXT},
+        {"Restart required: re-inserting the USB does not", A_TEXT},
+        {"restore the running system. Next time, boot the", A_TEXT},
+        {"\"Copy to RAM (toram)\" entry to unplug the USB freely.", A_TEXT},
     };
-    enum { N = (int)(sizeof(lines) / sizeof(lines[0])) };
-    int mx, my, mw, mh;
-    modal_frame(rows, cols, 62, N + 5, "Live USB Removed", &mx, &my, &mw, &mh);
-    int end = mx + mw - 2, btn_y = my + mh - 2;
-    for (int i = 0; i < N && my + 2 + i < btn_y; i++) {
-        int x = mx + 3;
-        put_clip(&x, my + 2 + i, end, lines[i], i < 3 ? A_BAD : A_TEXT);
-    }
-    if (btn_y > my) {
-        int x = modal_key(mx + 3, btn_y, end, " Enter ", " Continue in RAM (risky)", KEY_ENTER) + 3;
-        modal_key(x, btn_y, end, " F10 ", " Exit / Reboot", KEY_F10);
-    }
+    static const modal_btn_t btns[] = {{" Enter ", " Continue in RAM (risky)", KEY_ENTER, 0}, {" F10 ", " Exit / Reboot", KEY_F10, 0}};
+    render_text_modal(rows, cols, 62, 7 + 5, "Live USB Removed", lines, 7, btns, 2);
 }
 
 static void render_welcome_modal(int rows, int cols) {
-    static const char *const lines[] = {
-        "Bootle checks this computer for bootkits and rootkits.",
-        "It only reads the disks: nothing on them is changed.",
-        "",
-        "1  Pick the drive to scan. Bootle already picked the likeliest.",
-        "2  Press F5 to scan it.",
-        "3  Read the findings: red is a threat, yellow is worth a look.",
-        "4  Press F6 to save the report.",
+    const modal_line_t lines[] = {
+        {"Bootle checks this computer for bootkits and rootkits.", A_STRONG},
+        {"It only reads the disks: nothing on them is changed.", A_STRONG},
+        {"", A_TEXT},
+        {"1  Pick the drive to scan. Bootle already picked the likeliest.", A_TEXT},
+        {"2  Press F5 to scan it.", A_TEXT},
+        {"3  Read the findings: red is a threat, yellow is worth a look.", A_TEXT},
+        {"4  Press F6 to save the report.", A_TEXT},
     };
-    int mx, my, mw, mh;
-    modal_frame(rows, cols, 68, 12, "Welcome to Bootle", &mx, &my, &mw, &mh);
-    int end = mx + mw - 2, btn_y = my + mh - 2;
-    for (int i = 0; i < 7 && my + 2 + i < btn_y; i++) {
-        int x = mx + 3;
-        put_clip(&x, my + 2 + i, end, lines[i], i < 2 ? A_STRONG : A_TEXT);
-    }
-    if (btn_y > my) {
-        int x = modal_key(mx + 3, btn_y, end, " Enter ", " Start", KEY_ENTER) + 3;
-        int x0 = x;
-        put_clip(&x, btn_y, end, " ? ", A_KEYCAP);
-        put_clip(&x, btn_y, end, " Help", A_TEXT);
-        term_add_click_zone(x0, x, btn_y, KEY_CHAR, '?');
-        x += 3;
-        x0 = x;
-        put_clip(&x, btn_y, end, " E ", A_KEYCAP);
-        put_clip(&x, btn_y, end, " Expert view", A_TEXT);
-        term_add_click_zone(x0, x, btn_y, KEY_CHAR, 'e');
-    }
+    static const modal_btn_t btns[] = {
+        {" Enter ", " Start", KEY_ENTER, 0}, {" ? ", " Help", KEY_CHAR, '?'}, {" E ", " Expert view", KEY_CHAR, 'e'}};
+    render_text_modal(rows, cols, 68, 12, "Welcome to Bootle", lines, 7, btns, 3);
 }
 
 static void render_help_modal(int rows, int cols) {
@@ -527,7 +508,7 @@ static void render_help_modal(int rows, int cols) {
         int x = mx + 3;
         put_clip(&x, note_y, end, "man bootle in the root shell has every option and finding.", A_MUTED);
     }
-    if (btn_y > my) modal_key(mx + 3, btn_y, end, " Esc ", " Close", KEY_ESC);
+    if (btn_y > my) modal_key(mx + 3, btn_y, end, " Esc ", " Close", KEY_ESC, 0);
 }
 
 static void render_luks_modal(tui_app_state_t *app, int rows, int cols) {
@@ -564,8 +545,8 @@ static void render_luks_modal(tui_app_state_t *app, int rows, int cols) {
     }
 
     if (btn_y > my) {
-        x = modal_key(mx + 3, btn_y, end, " Enter ", persist ? " Unlock" : " Unlock read-only", KEY_ENTER);
-        modal_key(x + 3, btn_y, end, " Esc ", persist ? " Skip (reports stay in RAM)" : " Cancel", KEY_ESC);
+        x = modal_key(mx + 3, btn_y, end, " Enter ", persist ? " Unlock" : " Unlock read-only", KEY_ENTER, 0);
+        modal_key(x + 3, btn_y, end, " Esc ", persist ? " Skip (reports stay in RAM)" : " Cancel", KEY_ESC, 0);
     }
 }
 
@@ -579,23 +560,21 @@ static void render_unfocused_leaves(wm_node_t *node, wm_node_t *focused, tui_app
     }
 }
 
+/* Sets the status line and logs the same text. */
+__attribute__((format(printf, 3, 4))) static void set_status_log(tui_app_state_t *app, log_level_t lvl, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(app->status_msg, sizeof(app->status_msg), fmt, ap);
+    va_end(ap);
+    tui_app_append_log(app, lvl, NULL, app->status_msg);
+}
+
 static void scan_progress_cb(int step, int total, const char *msg, void *user) {
     tui_app_state_t *app = user;
     atomic_store(&app->scan_step, step);
     char log_buf[256];
     snprintf(log_buf, sizeof(log_buf), "[%d/%d] %.200s", step, total, msg ? msg : "");
     tui_app_append_log(app, LOG_LEVEL_INFO, NULL, log_buf);
-}
-
-static scan_module_id_t pane_module_to_scan_id(const char *name) {
-    if (strncmp(name, "MBR", 3) == 0) return SCAN_MOD_MBR;
-    if (strncmp(name, "UEFI", 4) == 0) return SCAN_MOD_UEFI;
-    if (strncmp(name, "Kernel", 6) == 0) return SCAN_MOD_KERNEL;
-    if (strstr(name, "Initramfs")) return SCAN_MOD_INITRAMFS;
-    if (strncmp(name, "Preload", 7) == 0) return SCAN_MOD_PRELOAD;
-    if (strncmp(name, "Package", 7) == 0) return SCAN_MOD_PKG;
-    if (strncmp(name, "Windows", 7) == 0) return SCAN_MOD_WINBOOT;
-    return SCAN_MOD_COUNT;
 }
 
 /* Worker thread: touches only its own pending_* / scan_* inputs, the log (locked) and the atomics. */
@@ -629,10 +608,7 @@ static void start_forensic_scan(tui_app_state_t *app) {
     // Copy inputs so the UI may keep editing drives/modules while the worker runs.
     snprintf(app->scan_target, sizeof(app->scan_target), "%s", target->name);
     memset(app->scan_enabled, 0, sizeof(app->scan_enabled));
-    for (int i = 0; i < app->module_count; i++) {
-        scan_module_id_t id = pane_module_to_scan_id(app->modules[i].name);
-        if (id < SCAN_MOD_COUNT) app->scan_enabled[id] = app->modules[i].enabled;
-    }
+    for (int i = 0; i < app->module_count && i < SCAN_MOD_COUNT; i++) app->scan_enabled[i] = app->modules[i].enabled; /* modules[i] is engine i */
 
     char log_buf[256];
     app->scan_quarantine_dir[0] = '\0';
@@ -654,9 +630,7 @@ static void start_forensic_scan(tui_app_state_t *app) {
 
     atomic_store(&app->scan_step, 0);
     atomic_store(&app->scan_done, false);
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    app->scan_started_ms = ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+    app->scan_started_ms = pane_mono_ms();
     atomic_store(&app->scan_active, true);
     int rc = pthread_create(&app->scan_thread, NULL, scan_worker, app);
     if (rc != 0) {
@@ -725,15 +699,8 @@ static void finish_forensic_scan(tui_app_state_t *app) {
         snprintf(app->status_msg, sizeof(app->status_msg), "Scan incomplete: %d engine%s could not run. Press E for the log.",
                  failed, failed == 1 ? "" : "s");
     } else {
-        tui_app_append_log(app, LOG_LEVEL_INFO, NULL, "Scan finished: no known threats in the disk parts checked. Firmware is not part of this verdict.");
-        snprintf(app->status_msg, sizeof(app->status_msg), "Scan finished: no known threats in the disk parts checked. Firmware is not part of this verdict.");
+        set_status_log(app, LOG_LEVEL_INFO, "Scan finished: no known threats in the disk parts checked. Firmware is not part of this verdict.");
     }
-}
-
-static long mono_ms(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
 }
 
 /* USB storage when unlocked, else RAM. */
@@ -771,8 +738,7 @@ static void take_tui_screenshot(tui_app_state_t *app) {
     screenshot_dir(app, dir, sizeof(dir));
     bootle_error_t err = disk_ensure_report_dir(dir);
     if (err != BOOTLE_OK) {
-        snprintf(app->status_msg, sizeof(app->status_msg), "Screenshot failed: cannot create %.150s (error %d)", dir, (int)err);
-        tui_app_append_log(app, LOG_LEVEL_ERROR, NULL, app->status_msg);
+        set_status_log(app, LOG_LEVEL_ERROR, "Screenshot failed: cannot create %.150s (error %d)", dir, (int)err);
         return;
     }
     char stamp[32] = "unknown";
@@ -797,43 +763,25 @@ static void take_tui_screenshot(tui_app_state_t *app) {
         saved = term_save_text_snapshot(path) == 0;
     }
     if (!saved) {
-        snprintf(app->status_msg, sizeof(app->status_msg), "Screenshot failed: could not write %.180s", path);
-        tui_app_append_log(app, LOG_LEVEL_ERROR, NULL, app->status_msg);
+        set_status_log(app, LOG_LEVEL_ERROR, "Screenshot failed: could not write %.180s", path);
         return;
     }
-    snprintf(app->status_msg, sizeof(app->status_msg), "Screenshot saved to %.170s%s", path,
-             on_usb ? "." : " (RAM only: lost at power-off, press F4 to unlock storage).");
-    tui_app_append_log(app, LOG_LEVEL_INFO, NULL, app->status_msg);
+    set_status_log(app, LOG_LEVEL_INFO, "Screenshot saved to %.170s%s", path, on_usb ? "." : " (RAM only: lost at power-off, press F4 to unlock storage).");
 }
 
 static void render_screenshot_modal(tui_app_state_t *app, int rows, int cols) {
     char dir[300];
     screenshot_dir(app, dir, sizeof(dir));
     bool on_usb = persistence_is_unlocked(&app->persist);
-    int mx, my, mw, mh;
-    modal_frame(rows, cols, 64, 10, "Screenshot", &mx, &my, &mw, &mh);
-    int end = mx + mw - 2, btn_y = my + mh - 2, x;
-    const struct {
-        const char *text;
-        uint32_t attr;
-    } lines[] = {
+    const modal_line_t lines[] = {
         {"Save to:", A_STRONG},
         {dir, A_TEXT},
         {on_usb ? "USB storage: kept across reboots." : "RAM only: press F4 to unlock USB storage.", on_usb ? A_OK : A_WARN},
         {getenv("DISPLAY") ? "PNG via xfce4-screenshooter/scrot" : "UTF-8 screen snapshot (.txt)", A_MUTED},
     };
-    for (int i = 0; i < 4 && my + 2 + i < btn_y; i++) {
-        x = mx + 3;
-        put_clip(&x, my + 2 + i, end, lines[i].text, lines[i].attr);
-    }
-    if (btn_y > my) {
-        x = modal_key(mx + 3, btn_y, end, " Enter ", " Capture now", KEY_ENTER) + 3;
-        int x0 = x;
-        put_clip(&x, btn_y, end, " 5 ", A_KEYCAP);
-        put_clip(&x, btn_y, end, " Wait 5 seconds", A_TEXT);
-        term_add_click_zone(x0, x, btn_y, KEY_CHAR, '5');
-        modal_key(x + 3, btn_y, end, " Esc ", " Cancel", KEY_ESC);
-    }
+    static const modal_btn_t btns[] = {
+        {" Enter ", " Capture now", KEY_ENTER, 0}, {" 5 ", " Wait 5 seconds", KEY_CHAR, '5'}, {" Esc ", " Cancel", KEY_ESC, 0}};
+    render_text_modal(rows, cols, 64, 10, "Screenshot", lines, 4, btns, 3);
 }
 
 static void export_case_report(tui_app_state_t *app) {
@@ -848,8 +796,7 @@ static void export_case_report(tui_app_state_t *app) {
     const char *out_dir = app->persist.cases_dir;
     bootle_error_t err = disk_ensure_report_dir(out_dir);
     if (err != BOOTLE_OK) {
-        snprintf(app->status_msg, sizeof(app->status_msg), "Export failed: cannot create %.150s (error %d)", out_dir, (int)err);
-        tui_app_append_log(app, LOG_LEVEL_ERROR, NULL, app->status_msg);
+        set_status_log(app, LOG_LEVEL_ERROR, "Export failed: cannot create %.150s (error %d)", out_dir, (int)err);
         return;
     }
 
@@ -860,9 +807,7 @@ static void export_case_report(tui_app_state_t *app) {
     char saved_html[512] = "";
     bootle_error_t herr = case_report_generate_html(&sum, out_dir, saved_html, sizeof(saved_html));
     if (jerr != BOOTLE_OK || merr != BOOTLE_OK || herr != BOOTLE_OK) {
-        snprintf(app->status_msg, sizeof(app->status_msg), "Export failed: JSON error %d, Markdown error %d, HTML error %d",
-                 (int)jerr, (int)merr, (int)herr);
-        tui_app_append_log(app, LOG_LEVEL_ERROR, NULL, app->status_msg);
+        set_status_log(app, LOG_LEVEL_ERROR, "Export failed: JSON error %d, Markdown error %d, HTML error %d", (int)jerr, (int)merr, (int)herr);
         return;
     }
     app->exported = true;
@@ -873,24 +818,11 @@ static void export_case_report(tui_app_state_t *app) {
              on_usb ? "." : " (RAM only: lost at power-off, press F4 to unlock storage).");
 }
 
-static void open_persist_modal(tui_app_state_t *app) {
-    snprintf(app->luks_target_dev, sizeof(app->luks_target_dev), "%s", app->persist.dev_path);
-    app->luks_passphrase_len = 0;
-    app->luks_passphrase_input[0] = '\0';
-    app->luks_status_msg[0] = '\0';
-    app->luks_modal_for_persist = true;
-    app->show_luks_modal = true;
-}
-
 static void report_persist_result(tui_app_state_t *app, bootle_error_t err) {
     if (err == BOOTLE_OK) {
-        snprintf(app->status_msg, sizeof(app->status_msg), "Report storage ready: %.150s, %llu MiB free.",
-                 app->persist.cases_dir, (unsigned long long)(app->persist.free_bytes >> 20));
-        tui_app_append_log(app, LOG_LEVEL_INFO, NULL, app->status_msg);
+        set_status_log(app, LOG_LEVEL_INFO, "Report storage ready: %.150s, %llu MiB free.", app->persist.cases_dir, (unsigned long long)(app->persist.free_bytes >> 20));
     } else {
-        snprintf(app->status_msg, sizeof(app->status_msg), "Report storage %s not mounted (error %d); reports stay in RAM.",
-                 app->persist.dev_path, (int)err);
-        tui_app_append_log(app, LOG_LEVEL_ERROR, NULL, app->status_msg);
+        set_status_log(app, LOG_LEVEL_ERROR, "Report storage %s not mounted (error %d); reports stay in RAM.", app->persist.dev_path, (int)err);
     }
 }
 
@@ -953,7 +885,7 @@ static long screensaver_idle_ms(void) {
 /* Report storage: encrypted -> ask for the passphrase now (Esc skips); plain -> mount without asking. */
 static void attach_storage(tui_app_state_t *app) {
     if (persistence_init(&app->persist, NULL) == BOOTLE_OK && app->persist.state == PERSISTENCE_STATE_LOCKED) {
-        if (app->persist.encrypted) open_persist_modal(app);
+        if (app->persist.encrypted) pane_open_luks_modal(app, NULL);
         else report_persist_result(app, persistence_unlock(&app->persist, NULL));
     }
 }
@@ -1009,7 +941,7 @@ int tui_app_run(bootle_context_t *ctx) {
     bool shoot = false; /* capture right after the next frame is drawn */
     long idle_ms = screensaver_idle_ms();
     app.screensaver_enabled = idle_ms > 0;
-    long last_input_ms = mono_ms();
+    long last_input_ms = pane_mono_ms();
     usb_monitor_t usb_mon = {.fd = -1};
     if (!(ctx && ctx->mock_drives) && usb_monitor_open(&usb_mon) != 0)
         tui_app_append_log(&app, LOG_LEVEL_WARN, NULL, "USB hotplug watch unavailable: press F2 to refresh the drive list.");
@@ -1024,8 +956,8 @@ int tui_app_run(bootle_context_t *ctx) {
         }
         bool drives_changed = false, live_removed = false, live_reinserted = false;
         usb_monitor_poll(&usb_mon, &drives_changed, &live_removed, &live_reinserted);
-        if (drives_changed) drive_refresh_at = mono_ms() + 400; /* let new partitions settle */
-        if (drive_refresh_at && mono_ms() >= drive_refresh_at) {
+        if (drives_changed) drive_refresh_at = pane_mono_ms() + 400; /* let new partitions settle */
+        if (drive_refresh_at && pane_mono_ms() >= drive_refresh_at) {
             drive_refresh_at = 0;
             if (atomic_load(&app.scan_active)) {
                 app.pending_drive_refresh = true;
@@ -1041,16 +973,13 @@ int tui_app_run(bootle_context_t *ctx) {
             tui_app_append_log(&app, LOG_LEVEL_CRITICAL, NULL,
                                "Bootle Live USB removed while the system still reads from it: restart required.");
         } else if (live_removed && usb_mon.live_mode == LIVE_MEDIUM_TORAM) {
-            snprintf(app.status_msg, sizeof(app.status_msg),
-                     "Bootle USB unplugged - running in RAM (safe to continue; BOOTLE_DATA unavailable)");
-            tui_app_append_log(&app, LOG_LEVEL_INFO, NULL, app.status_msg);
+            set_status_log(&app, LOG_LEVEL_INFO, "Bootle USB unplugged - running in RAM (safe to continue; BOOTLE_DATA unavailable)");
         }
         if (live_reinserted) { /* toram only: a backed-mode warning stays until restart */
-            snprintf(app.status_msg, sizeof(app.status_msg), "Bootle Live USB re-inserted as /dev/%s.", usb_mon.live_disk);
-            tui_app_append_log(&app, LOG_LEVEL_INFO, NULL, app.status_msg);
+            set_status_log(&app, LOG_LEVEL_INFO, "Bootle Live USB re-inserted as /dev/%s.", usb_mon.live_disk);
         }
         if (app.screenshot_due_ms) {
-            long left = app.screenshot_due_ms - mono_ms();
+            long left = app.screenshot_due_ms - pane_mono_ms();
             if (left <= 0) {
                 app.screenshot_due_ms = 0;
                 app.status_msg[0] = '\0';
@@ -1133,16 +1062,17 @@ int tui_app_run(bootle_context_t *ctx) {
         // 5. Input event polling (the timeout keeps the loop redrawing ~20x/s while a scan runs)
         input_event_t event;
         if (!term_poll_event(&event, 50)) {
-            if (app.screensaver_enabled && !modal && !atomic_load(&app.scan_active) && mono_ms() - last_input_ms >= idle_ms) {
+            if (app.screensaver_enabled && !modal && !atomic_load(&app.scan_active) && pane_mono_ms() - last_input_ms >= idle_ms) {
                 if (!run_screensaver()) app.running = false;
-                last_input_ms = mono_ms();
+                last_input_ms = pane_mono_ms();
             }
         } else {
-            if (event.type != KEY_NONE && event.type != KEY_RESIZE) last_input_ms = mono_ms();
+            if (event.type != KEY_NONE && event.type != KEY_RESIZE) last_input_ms = pane_mono_ms();
             term_apply_click_zone(&event); /* bottom-bar hints and modal buttons act as their keys */
+            int ch = event.type != KEY_CHAR ? 0 : event.ch >= 'A' && event.ch <= 'Z' ? event.ch | 0x20 : event.ch; /* letter keys ignore case */
             if (app.show_exit_modal && app.exit_confirm) {
                 char c = app.exit_confirm;
-                if (event.type == KEY_ENTER || (event.type == KEY_CHAR && (event.ch == 'y' || event.ch == 'Y' || event.ch == c || event.ch == c - 32))) {
+                if (event.type == KEY_ENTER || ch == 'y' || ch == c) {
                     prepare_exit(&app, rows, cols);
                     term_shutdown();
                     /* systemd takes a few seconds to stop services: say so instead of a frozen screen */
@@ -1159,35 +1089,35 @@ int tui_app_run(bootle_context_t *ctx) {
                         reboot(c == 'p' ? RB_POWER_OFF : RB_AUTOBOOT);
                     }
                     exit(0);
-                } else if (event.type == KEY_ESC || event.type == KEY_F10 || (event.type == KEY_CHAR && (event.ch == 'n' || event.ch == 'N'))) {
+                } else if (event.type == KEY_ESC || event.type == KEY_F10 || ch == 'n') {
                     app.exit_confirm = 0;
                 }
                 continue;
             }
             if (app.show_exit_modal) {
-                if (event.type == KEY_CHAR && (event.ch == 'p' || event.ch == 'P' || event.ch == '1')) {
+                if (ch == 'p' || ch == '1') {
                     app.exit_confirm = 'p';
-                } else if (event.type == KEY_CHAR && (event.ch == 'r' || event.ch == 'R' || event.ch == '2')) {
+                } else if (ch == 'r' || ch == '2') {
                     app.exit_confirm = 'r';
-                } else if (event.type == KEY_CHAR && (event.ch == 's' || event.ch == 'S' || event.ch == '3')) {
+                } else if (ch == 's' || ch == '3') {
                     app.show_exit_modal = false;
                     if (!run_shell(NULL)) app.running = false;
-                } else if (event.type == KEY_CHAR && (event.ch == 'q' || event.ch == 'Q')) {
+                } else if (ch == 'q') {
                     app.running = false;
-                } else if (event.type == KEY_CHAR && (event.ch == 'g' || event.ch == 'G') && desktop_available()) {
+                } else if (ch == 'g' && desktop_available()) {
                     start_desktop = true; /* exec'd after the same cleanup as q */
                     app.running = false;
-                } else if (event.type == KEY_ESC || event.type == KEY_F10 || (event.type == KEY_CHAR && (event.ch == 'c' || event.ch == 'C'))) {
+                } else if (event.type == KEY_ESC || event.type == KEY_F10 || ch == 'c') {
                     app.show_exit_modal = false;
                 }
                 continue;
             }
 
             if (app.show_live_usb_modal) {
-                if (event.type == KEY_ENTER || event.type == KEY_ESC || (event.type == KEY_CHAR && (event.ch == 'c' || event.ch == 'C'))) {
+                if (event.type == KEY_ENTER || event.type == KEY_ESC || ch == 'c') {
                     app.show_live_usb_modal = false;
                     snprintf(app.status_msg, sizeof(app.status_msg), "Live USB removed: restart required (F10); re-inserting it does not help.");
-                } else if (event.type == KEY_F10 || (event.type == KEY_CHAR && (event.ch == 'r' || event.ch == 'R'))) {
+                } else if (event.type == KEY_F10 || ch == 'r') {
                     app.show_live_usb_modal = false; /* the exit menu still asks before rebooting */
                     app.show_exit_modal = true;
                     app.exit_confirm = 0;
@@ -1311,13 +1241,13 @@ int tui_app_run(bootle_context_t *ctx) {
             }
 
             if (app.show_screenshot_modal) {
-                if (event.type == KEY_ENTER || (event.type == KEY_CHAR && event.ch == '1')) {
+                if (event.type == KEY_ENTER || ch == '1') {
                     app.show_screenshot_modal = false;
                     app.screenshot_due_ms = 0;
                     shoot = true;
-                } else if (event.type == KEY_CHAR && event.ch == '5') {
+                } else if (ch == '5') {
                     app.show_screenshot_modal = false;
-                    app.screenshot_due_ms = mono_ms() + 5000;
+                    app.screenshot_due_ms = pane_mono_ms() + 5000;
                 } else if (event.type == KEY_ESC || event.type == KEY_F8) {
                     app.show_screenshot_modal = false;
                 }
@@ -1384,12 +1314,12 @@ int tui_app_run(bootle_context_t *ctx) {
                 continue;
             }
 
-            if (event.type == KEY_CHAR && event.ch == '?') {
+            if (ch == '?') {
                 app.show_help = true;
                 continue;
             }
 
-            if (event.type == KEY_CHAR && (event.ch == 'e' || event.ch == 'E')) {
+            if (ch == 'e') {
                 wm_tree_t *t = app.wm;
                 app.wm = other_wm;
                 other_wm = t;
@@ -1418,7 +1348,7 @@ int tui_app_run(bootle_context_t *ctx) {
                 resize_mode = true;
                 snprintf(app.status_msg, sizeof(app.status_msg),
                          "Resize: h/j/k/l move the border, H/J/K/L by 5, Esc when done.");
-            } else if (event.type == KEY_F10 || (event.type == KEY_CHAR && (event.ch == 'q' || event.ch == 'Q'))) {
+            } else if (event.type == KEY_F10 || ch == 'q') {
                 app.show_exit_modal = true;
                 app.exit_confirm = 0;
             } else if (event.type == KEY_F3 && atomic_load(&app.scan_active)) {
@@ -1427,17 +1357,10 @@ int tui_app_run(bootle_context_t *ctx) {
                 snprintf(app.status_msg, sizeof(app.status_msg), "A volume is already unlocked at /dev/mapper/bootle_target_luks.");
             } else if (event.type == KEY_F3 && app.drive_count == 0) {
                 snprintf(app.status_msg, sizeof(app.status_msg), "No drives found to unlock.");
-            } else if (event.type == KEY_F3 && strcmp(app.drives[app.drive_cursor].fs_type, "crypto_LUKS") != 0 &&
-                       strcmp(app.drives[app.drive_cursor].fs_type, "BitLocker") != 0) {
+            } else if (event.type == KEY_F3 && !pane_drive_is_locked(&app.drives[app.drive_cursor])) {
                 snprintf(app.status_msg, sizeof(app.status_msg), "%.200s is not an encrypted (LUKS or BitLocker) volume.", app.drives[app.drive_cursor].name);
             } else if (event.type == KEY_F3) {
-                app.luks_bitlocker = strcmp(app.drives[app.drive_cursor].fs_type, "BitLocker") == 0;
-                snprintf(app.luks_target_dev, sizeof(app.luks_target_dev), "%s", app.drives[app.drive_cursor].name);
-                app.luks_passphrase_len = 0;
-                app.luks_passphrase_input[0] = '\0';
-                app.luks_status_msg[0] = '\0';
-                app.luks_modal_for_persist = false;
-                app.show_luks_modal = true;
+                pane_open_luks_modal(&app, &app.drives[app.drive_cursor]);
             } else if (event.type == KEY_F4) {
                 if (persistence_is_unlocked(&app.persist)) {
                     snprintf(app.status_msg, sizeof(app.status_msg), "Report storage is already mounted at %.150s.", app.persist.mount_path);
@@ -1446,7 +1369,7 @@ int tui_app_run(bootle_context_t *ctx) {
                     if (!run_shell("bootle-storage create; read -rp 'Press Enter to return to Bootle. ' _")) app.running = false;
                     attach_storage(&app);
                 } else if (app.persist.encrypted) {
-                    open_persist_modal(&app);
+                    pane_open_luks_modal(&app, NULL);
                 } else {
                     report_persist_result(&app, persistence_unlock(&app.persist, NULL));
                 }
@@ -1459,30 +1382,15 @@ int tui_app_run(bootle_context_t *ctx) {
                 wm_toggle_zoom(app.wm);
             } else if (event.type == KEY_ALT_M) {
                 // Alt+M carries no direction: swap the focused pane with the next leaf in Tab order.
-                wm_node_t *orig = app.wm->focused_leaf;
-                wm_focus_next(app.wm);
-                wm_node_t *next = app.wm->focused_leaf;
-                if (orig && next && next != orig) {
-                    pane_type_t tmp_type = orig->pane_type;
-                    void *tmp_data = orig->pane_data;
-                    orig->pane_type = next->pane_type;
-                    orig->pane_data = next->pane_data;
-                    next->pane_type = tmp_type;
-                    next->pane_data = tmp_data;
+                if (wm_swap_focused_next(app.wm))
                     tui_app_append_log(&app, LOG_LEVEL_INFO, NULL, "Swapped focused pane with next pane (Alt+M)");
-                }
-            } else if (event.type == KEY_ALT_H) {
+            } else if (event.type == KEY_ALT_H || event.type == KEY_ALT_V) {
+                bool h = event.type == KEY_ALT_H;
                 pane_type_t next_type = (pane_type_t)((app.wm->focused_leaf->pane_type + 1) % PANE_COUNT);
-                wm_split_focused(app.wm, SPLIT_HORIZONTAL, next_type);
-                tui_app_append_log(&app, LOG_LEVEL_INFO, NULL, "Split pane horizontally (Alt+H)");
-            } else if (event.type == KEY_ALT_V) {
-                pane_type_t next_type = (pane_type_t)((app.wm->focused_leaf->pane_type + 1) % PANE_COUNT);
-                wm_split_focused(app.wm, SPLIT_VERTICAL, next_type);
-                tui_app_append_log(&app, LOG_LEVEL_INFO, NULL, "Split pane vertically (Alt+V)");
-            } else if (event.type == KEY_ALT_LBRACKET) {
-                wm_adjust_split_ratio(app.wm, -0.05f);
-            } else if (event.type == KEY_ALT_RBRACKET) {
-                wm_adjust_split_ratio(app.wm, +0.05f);
+                wm_split_focused(app.wm, h ? SPLIT_HORIZONTAL : SPLIT_VERTICAL, next_type);
+                tui_app_append_log(&app, LOG_LEVEL_INFO, NULL, h ? "Split pane horizontally (Alt+H)" : "Split pane vertically (Alt+V)");
+            } else if (event.type == KEY_ALT_LBRACKET || event.type == KEY_ALT_RBRACKET) {
+                wm_adjust_split_ratio(app.wm, event.type == KEY_ALT_LBRACKET ? -0.05f : +0.05f);
             } else if (event.type == KEY_F5) {
                 const drive_item_t *t = target_drive(&app);
                 if (t && pane_drive_is_locked(t) && !atomic_load(&app.scan_active)) app.show_encrypted_modal = true;
@@ -1496,7 +1404,7 @@ int tui_app_run(bootle_context_t *ctx) {
                 app.screensaver_enabled = !app.screensaver_enabled;
                 if (app.screensaver_enabled) {
                     if (idle_ms <= 0) idle_ms = 300 * 1000L;
-                    last_input_ms = mono_ms();
+                    last_input_ms = pane_mono_ms();
                     snprintf(app.status_msg, sizeof(app.status_msg), "Idle screensaver on (%ld %s idle).",
                              idle_ms % 60000 ? idle_ms / 1000 : idle_ms / 60000, idle_ms % 60000 ? "s" : "min");
                 } else {
@@ -1544,9 +1452,7 @@ int tui_app_run(bootle_context_t *ctx) {
                         menu_y = event.mouse_y;
                     } else if (event.mouse_btn == 0) {
                         /* Double-click on a row's label acts on it: Enter on drives (mount / unlock), Space on engines. */
-                        struct timespec ts;
-                        clock_gettime(CLOCK_MONOTONIC, &ts);
-                        long now_ms = (long)ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+                        long now_ms = pane_mono_ms();
                         bool row = pane_handle_click(hit, event.mouse_x, event.mouse_y, &app);
                         bool dbl = row && event.mouse_x != hit->x + 2 && hit == last_click_leaf &&
                                    event.mouse_y == last_click_y && now_ms - last_click_ms <= DOUBLE_CLICK_MS;
