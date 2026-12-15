@@ -7,9 +7,11 @@
 #endif
 
 #include "pkg_integrity.h"
+#include "bin_io.h"
 #include "crypto_utils.h"
 #include "disk_mount.h"
 #include "logger.h"
+#include "scan_io.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -107,16 +109,33 @@ static int open_typed(int rootfd, const char *rel, mode_t type) {
     return fd;
 }
 
-static char *read_diversions(int rootfd) {
-    int fd = open_typed(rootfd, "var/lib/dpkg/diversions", S_IFREG);
+/* opendir inside the root; NULL with errno (ENOENT: no such database). */
+static DIR *open_dir_in_root(int rootfd, const char *rel) {
+    int fd = open_typed(rootfd, rel, S_IFDIR);
+    DIR *dir = fd >= 0 ? fdopendir(fd) : NULL;
+    if (fd >= 0 && !dir) {
+        int err = errno;
+        close(fd);
+        errno = err == ENOENT ? EIO : err;
+    }
+    return dir;
+}
+
+/* Reads at most cap bytes of an untrusted regular file inside the root without following a final symlink,
+ * NUL-terminated past *len. NULL with errno set on failure (EFBIG past cap). */
+static uint8_t *read_in_root(int dirfd, const char *rel, size_t cap, size_t *len) {
+    int fd = open_typed(dirfd, rel, S_IFREG);
     if (fd < 0) return NULL;
-    char *buf = malloc(DIVERSIONS_MAX_BYTES + 1);
-    size_t n = 0;
-    ssize_t r = 0;
-    while (buf && n < DIVERSIONS_MAX_BYTES && (r = read(fd, buf + n, DIVERSIONS_MAX_BYTES - n)) > 0) n += (size_t)r;
+    uint8_t *buf = NULL;
+    int err = scan_read_fd_capped(fd, cap, true, &buf, len);
     close(fd);
-    if (buf) buf[n] = '\0';
+    errno = err;
     return buf;
+}
+
+static char *read_diversions(int rootfd) {
+    size_t len = 0;
+    return (char *)read_in_root(rootfd, "var/lib/dpkg/diversions", DIVERSIONS_MAX_BYTES, &len);
 }
 
 static void add_finding(pkg_scan_result_t *res, const char *rel, const char *pkg, const char *expected,
@@ -266,16 +285,10 @@ static void check_list(int rootfd, int infofd, const char *name, const char *div
 
 /* Scans every md5sums list in <root>/var/lib/dpkg/info; false when the root has no dpkg database. */
 static bool scan_dpkg(int rootfd, pkg_scan_result_t *result) {
-    int infofd = open_typed(rootfd, "var/lib/dpkg/info", S_IFDIR);
-    if (infofd < 0) {
+    DIR *dir = open_dir_in_root(rootfd, "var/lib/dpkg/info");
+    if (!dir) {
         if (errno != ENOENT) result->files_unreadable++;
         return errno != ENOENT;
-    }
-    DIR *dir = fdopendir(infofd);
-    if (!dir) {
-        close(infofd);
-        result->files_unreadable++;
-        return true;
     }
     char *diversions = read_diversions(rootfd);
     struct dirent *de;
@@ -365,73 +378,12 @@ static void check_mtree(int rootfd, char *text, const char *desc, const char *pk
     }
 }
 
-/* Reads at most cap bytes of an untrusted regular file inside the root without following a final symlink.
- * Leaves at least one spare byte past *len for callers that NUL-terminate the returned buffer. */
-static uint8_t *read_in_root(int dirfd, const char *rel, size_t cap, size_t *len) {
-    int fd = open_typed(dirfd, rel, S_IFREG);
-    if (fd < 0) return NULL;
-    struct stat st;
-    if (fstat(fd, &st) != 0) {
-        close(fd);
-        return NULL;
-    }
-    if (st.st_size > 0 && (uint64_t)st.st_size > cap) {
-        close(fd);
-        errno = EFBIG;
-        return NULL;
-    }
-    size_t alloc = (st.st_size > 0 ? (size_t)st.st_size : 4096u) + 1u;
-    if (alloc > cap + 1u) alloc = cap + 1u;
-    uint8_t *buf = malloc(alloc);
-    size_t n = 0;
-    ssize_t r = 0;
-    while (buf) {
-        if (n == alloc) {
-            if (alloc > cap) break; /* n == cap + 1: exceeded cap */
-            size_t next = alloc <= (cap + 1u) / 2u ? alloc * 2u : cap + 1u;
-            uint8_t *grown = realloc(buf, next);
-            if (!grown) {
-                free(buf);
-                buf = NULL;
-                break;
-            }
-            buf = grown;
-            alloc = next;
-        }
-        r = read(fd, buf + n, alloc - n);
-        if (r <= 0) break;
-        n += (size_t)r;
-    }
-    close(fd);
-    if (!buf || r < 0 || n > cap) {
-        free(buf);
-        if (n > cap) errno = EFBIG;
-        return NULL;
-    }
-    if (n == alloc) {
-        uint8_t *grown = realloc(buf, n + 1u);
-        if (!grown) {
-            free(buf);
-            return NULL;
-        }
-        buf = grown;
-    }
-    *len = n;
-    return buf;
-}
-
 /* Scans every <root>/var/lib/pacman/local/<pkg>/mtree; false when the root has no pacman database. */
 static bool scan_pacman(int rootfd, pkg_scan_result_t *result) {
-    int localfd = open_typed(rootfd, "var/lib/pacman/local", S_IFDIR);
-    if (localfd < 0) {
+    DIR *dir = open_dir_in_root(rootfd, "var/lib/pacman/local");
+    if (!dir) {
         if (errno != ENOENT) result->files_unreadable++;
         return errno != ENOENT;
-    }
-    DIR *dir = fdopendir(localfd);
-    if (!dir) {
-        close(localfd);
-        result->files_unreadable++;
-        return true;
     }
     struct dirent *de;
     while ((de = readdir(dir)) != NULL) {
@@ -464,17 +416,12 @@ static bool scan_pacman(int rootfd, pkg_scan_result_t *result) {
         snprintf(rel, sizeof(rel), "%.255s/desc", de->d_name);
         size_t desc_len = 0;
         char *desc = (char *)read_in_root(dirfd(dir), rel, PACMAN_DESC_CAP, &desc_len); /* none: no backup files */
-        if (desc) desc[desc_len] = '\0';
         check_mtree(rootfd, text, desc, de->d_name, result);
         free(desc);
         free(text);
     }
     closedir(dir);
     return true;
-}
-
-static uint32_t be32(const uint8_t *p) {
-    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | (uint32_t)p[3];
 }
 
 typedef struct {
@@ -486,17 +433,17 @@ typedef struct {
 /* Finds tag of the given type in an exported header blob (il, dl, il 16-byte entries, dl data bytes). */
 static bool rpm_find_tag(const uint8_t *blob, size_t len, uint32_t tag, uint32_t type, rpm_tag_t *out) {
     if (len < 8) return false;
-    uint32_t il = be32(blob), dl = be32(blob + 4);
+    uint32_t il = rd32_be(blob), dl = rd32_be(blob + 4);
     if (il > 0xFFFFu || dl > len - 8u || (size_t)il * 16u > len - 8u - dl) return false;
     const uint8_t *store = blob + 8 + (size_t)il * 16u;
     for (uint32_t i = 0; i < il; i++) {
         const uint8_t *e = blob + 8 + (size_t)i * 16u;
-        if (be32(e) != tag || be32(e + 4) != type) continue;
-        uint32_t off = be32(e + 8);
+        if (rd32_be(e) != tag || rd32_be(e + 4) != type) continue;
+        uint32_t off = rd32_be(e + 8);
         if (off >= dl) return false;
         out->data = store + off;
         out->avail = dl - off;
-        out->count = be32(e + 12);
+        out->count = rd32_be(e + 12);
         return out->count > 0;
     }
     return false;
@@ -535,7 +482,7 @@ static void check_rpm_header(int rootfd, const uint8_t *blob, size_t len, pkg_sc
 
     uint32_t algo_id = RPM_ALGO_MD5; /* rpm's default when the tag is absent */
     if (rpm_find_tag(blob, len, RPMTAG_FILEDIGESTALGO, RPM_INT32_TYPE, &algo) && algo.avail >= 4)
-        algo_id = be32(algo.data);
+        algo_id = rd32_be(algo.data);
     if (algo_id != RPM_ALGO_MD5 && algo_id != RPM_ALGO_SHA256) {
         LOG_WARN("rpm package %s uses digest algorithm %u; not verified", pkg, algo_id);
         res->files_unreadable++;
@@ -559,7 +506,7 @@ static void check_rpm_header(int rootfd, const uint8_t *blob, size_t len, pkg_sc
               idx.count == base.count && dig.count == base.count && idx.avail / 4 >= idx.count &&
               (bases = rpm_strings(&base)) && (dirnames = rpm_strings(&dirs)) && (digests = rpm_strings(&dig));
     for (uint32_t i = 0; ok && i < base.count; i++) {
-        uint32_t d = be32(idx.data + (size_t)i * 4u);
+        uint32_t d = rd32_be(idx.data + (size_t)i * 4u);
         if (d >= dirs.count) {
             ok = false;
             break;
@@ -567,8 +514,8 @@ static void check_rpm_header(int rootfd, const uint8_t *blob, size_t len, pkg_sc
         if (strlen(digests[i]) != hex_len) continue; /* directories, symlinks and %ghost files carry no digest */
         /* Not installed by this package, e.g. the i686 copy of a multilib /usr/bin file (WRONGCOLOR). */
         if (has_states && states.data[i] != RPMFILE_STATE_NORMAL) continue;
-        uint32_t ff = has_fflags ? be32(fflags.data + (size_t)i * 4u) : 0;
-        uint32_t vf = has_vflags ? be32(vflags.data + (size_t)i * 4u) : ~0u;
+        uint32_t ff = has_fflags ? rd32_be(fflags.data + (size_t)i * 4u) : 0;
+        uint32_t vf = has_vflags ? rd32_be(vflags.data + (size_t)i * 4u) : ~0u;
         if (ff & RPMFILE_GHOST) continue; /* created at runtime, never shipped */
         bool varies = !(vf & RPMVERIFY_FILEDIGEST);
         bootle_severity_t sev = (ff & RPMFILE_CONFIG) || varies ? SEVERITY_MEDIUM : SEVERITY_CRITICAL;

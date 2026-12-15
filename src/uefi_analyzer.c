@@ -2,6 +2,9 @@
  * @file uefi_analyzer.c
  * @brief Implementation of UEFI PE/COFF binary parser and ESP bootkit scanner.
  */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* strcasestr */
+#endif
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
@@ -10,25 +13,20 @@
 #endif
 
 #include "uefi_analyzer.h"
+#include "bin_io.h"
 #include "crypto_utils.h"
 #include "rules_loader.h"
 #include "logger.h"
+#include "scan_io.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <limits.h>
 #include <strings.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-
-static uint32_t rd32(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-static bool in_bounds(size_t len, uint64_t off, uint64_t size) {
-    return off <= len && size <= len - off;
-}
 
 #define PE_SCN_MEM_EXECUTE 0x20000000u
 
@@ -42,9 +40,9 @@ static bool section_is_vendor_cert(const uint8_t *buf, size_t len, size_t coff, 
     uint64_t off = 0;
     size_t digits = 0;
     while (digits < 7 && e[1 + digits] >= '0' && e[1 + digits] <= '9') off = off * 10 + (uint64_t)(e[1 + digits++] - '0');
-    uint32_t symtab = rd32(buf + coff + 8);
+    uint32_t symtab = rd32_le(buf + coff + 8);
     static const char name[] = ".vendor_cert";
-    uint64_t at = (uint64_t)symtab + (uint64_t)rd32(buf + coff + 12) * 18 + off;
+    uint64_t at = (uint64_t)symtab + (uint64_t)rd32_le(buf + coff + 12) * 18 + off;
     return digits > 0 && symtab != 0 && in_bounds(len, at, sizeof(name)) && memcmp(buf + at, name, sizeof(name)) == 0;
 }
 
@@ -65,7 +63,7 @@ bootle_error_t uefi_parse_pe_buffer(const uint8_t *buf, size_t len, pe_efi_info_
     // 1. Validate DOS Header ("MZ")
     if (buf[0] != 'M' || buf[1] != 'Z') return BOOTLE_ERR_CORRUPT_DATA;
 
-    uint32_t pe_offset = rd32(buf + 0x3C);
+    uint32_t pe_offset = rd32_le(buf + 0x3C);
     if (!in_bounds(len, pe_offset, 24)) {
         LOG_ERROR("PE header offset out of bounds: 0x%x", pe_offset);
         return BOOTLE_ERR_CORRUPT_DATA;
@@ -79,33 +77,33 @@ bootle_error_t uefi_parse_pe_buffer(const uint8_t *buf, size_t len, pe_efi_info_
 
     // 3. COFF File Header
     size_t coff = (size_t)pe_offset + 4;
-    info->machine_type = (uint16_t)(buf[coff] | (buf[coff + 1] << 8));
-    uint16_t num_sections = (uint16_t)(buf[coff + 2] | (buf[coff + 3] << 8));
-    uint16_t opt_hdr_size = (uint16_t)(buf[coff + 16] | (buf[coff + 17] << 8));
+    info->machine_type = rd16_le(buf + coff);
+    uint16_t num_sections = rd16_le(buf + coff + 2);
+    uint16_t opt_hdr_size = rd16_le(buf + coff + 16);
     size_t opt = coff + 20;
     if (!in_bounds(len, opt, opt_hdr_size)) return BOOTLE_ERR_CORRUPT_DATA;
 
     // 4. Optional Header
     if (opt_hdr_size < 2) return BOOTLE_ERR_CORRUPT_DATA;
-    uint16_t opt_magic = (uint16_t)(buf[opt] | (buf[opt + 1] << 8));
+    uint16_t opt_magic = rd16_le(buf + opt);
     if (opt_magic != 0x10b && opt_magic != 0x20b) return BOOTLE_ERR_CORRUPT_DATA;
     info->is_pe32_plus = (opt_magic == 0x20b);
     size_t num_rva_off = info->is_pe32_plus ? 108 : 92;
     size_t dirs_off = info->is_pe32_plus ? 112 : 96;
     if (opt_hdr_size < dirs_off) return BOOTLE_ERR_CORRUPT_DATA;
 
-    info->entry_point = rd32(buf + opt + 16);
-    info->subsystem = (uint16_t)(buf[opt + 68] | (buf[opt + 69] << 8));
-    info->dll_characteristics = (uint16_t)(buf[opt + 70] | (buf[opt + 71] << 8));
-    uint32_t size_of_headers = rd32(buf + opt + 60);
-    uint32_t num_rva = rd32(buf + opt + num_rva_off);
+    info->entry_point = rd32_le(buf + opt + 16);
+    info->subsystem = rd16_le(buf + opt + 68);
+    info->dll_characteristics = rd16_le(buf + opt + 70);
+    uint32_t size_of_headers = rd32_le(buf + opt + 60);
+    uint32_t num_rva = rd32_le(buf + opt + num_rva_off);
     size_t checksum_off = opt + 64;
     size_t cert_dir_off = opt + dirs_off + 4 * 8;
     bool has_cert_dir = num_rva > 4 && cert_dir_off + 8 <= opt + opt_hdr_size;
 
     if (has_cert_dir) {
-        info->cert_table_rva = rd32(buf + cert_dir_off);  // file offset, not an RVA
-        info->cert_table_size = rd32(buf + cert_dir_off + 4);
+        info->cert_table_rva = rd32_le(buf + cert_dir_off);  // file offset, not an RVA
+        info->cert_table_size = rd32_le(buf + cert_dir_off + 4);
         info->has_authenticode = info->cert_table_size > 0 && info->cert_table_rva > 0 &&
                                  in_bounds(len, info->cert_table_rva, info->cert_table_size);
     }
@@ -134,13 +132,13 @@ bootle_error_t uefi_parse_pe_buffer(const uint8_t *buf, size_t len, pe_efi_info_
     }
     for (size_t i = 0; i < num_sections; i++) {
         const uint8_t *e = buf + sect_tbl + i * 40;
-        uint32_t size = rd32(e + 16), ptr = rd32(e + 20);
+        uint32_t size = rd32_le(e + 16), ptr = rd32_le(e + 20);
         if (size == 0) continue;
         if (!in_bounds(len, ptr, size)) {
             free(secs);
             return BOOTLE_ERR_CORRUPT_DATA;
         }
-        if ((rd32(e + 36) & PE_SCN_MEM_EXECUTE) && size > info->exec_size) {
+        if ((rd32_le(e + 36) & PE_SCN_MEM_EXECUTE) && size > info->exec_size) {
             info->exec_ptr = ptr;
             info->exec_size = size;
         }
@@ -151,7 +149,7 @@ bootle_error_t uefi_parse_pe_buffer(const uint8_t *buf, size_t len, pe_efi_info_
         }
         if (size >= 16 && section_is_vendor_cert(buf, len, coff, e)) {
             // cert_table: authorized size, deauthorized size, authorized offset, deauthorized offset (section-relative)
-            uint32_t a_size = rd32(buf + ptr), a_off = rd32(buf + ptr + 8);
+            uint32_t a_size = rd32_le(buf + ptr), a_off = rd32_le(buf + ptr + 8);
             if (a_size && a_off <= size && a_size <= size - a_off) {
                 info->vendor_cert_ptr = ptr + a_off;
                 info->vendor_cert_size = a_size;
@@ -229,36 +227,19 @@ static void sbat_check(const uint8_t *sbat, uint32_t size, char *out, size_t out
     }
 }
 
-// Read a whole EFI binary (at most 64 MB) into a malloc'd buffer. Larger files fail with BOOTLE_ERR_IO.
+// Read a whole EFI binary (at most 64 MB) into a malloc'd buffer, never through a symlink. Larger files fail with
+// BOOTLE_ERR_IO: too large is unread, not corrupt (a 100 MB GPU driver, nvlddmkm.sys, is not "not a valid PE").
 static bootle_error_t read_efi(const char *path, uint8_t **out, long *out_len) {
-    FILE *fp = fopen_regular(path);
-    if (!fp) return BOOTLE_ERR_IO;
-
-    fseek(fp, 0, SEEK_END);
-    long fsize = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-
-    if (fsize <= 0 || fsize > 64 * 1024 * 1024) { // Max 64 MB for EFI binaries
-        fclose(fp);
-        // Too large is unread, not corrupt: a 100 MB GPU driver (nvlddmkm.sys) is not "not a valid PE"
-        return fsize <= 0 ? BOOTLE_ERR_CORRUPT_DATA : BOOTLE_ERR_IO;
+    size_t len = 0;
+    int err = scan_read_regular_file(path, 64u * 1024u * 1024u, true, false, out, &len);
+    if (err == ENOMEM) return BOOTLE_ERR_OUT_OF_MEMORY;
+    if (err) return BOOTLE_ERR_IO;
+    if (len == 0) {
+        free(*out);
+        *out = NULL;
+        return BOOTLE_ERR_CORRUPT_DATA;
     }
-
-    uint8_t *buf = (uint8_t *)malloc((size_t)fsize);
-    if (!buf) {
-        fclose(fp);
-        return BOOTLE_ERR_OUT_OF_MEMORY;
-    }
-
-    size_t r = fread(buf, 1, (size_t)fsize, fp);
-    fclose(fp);
-
-    if (r != (size_t)fsize) {
-        free(buf);
-        return BOOTLE_ERR_IO;
-    }
-    *out = buf;
-    *out_len = fsize;
+    *out_len = (long)len;
     return BOOTLE_OK;
 }
 
@@ -334,6 +315,9 @@ static void check_shim_vendor(const char *efi_path, const pe_efi_info_t *pe, uef
             strcasecmp(de->d_name, "bootx64.efi") != 0) continue;
         char path[800];
         snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
+        // A symlinked shim on a non-FAT ESP or --scan-dir target could point at a host or live-USB file.
+        struct stat st;
+        if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) continue;
         if (read_efi(path, &shim, &shim_len) != BOOTLE_OK) continue;
         if (uefi_parse_pe_buffer(shim, (size_t)shim_len, &sh) != BOOTLE_OK || !sh.vendor_cert_size) {
             free(shim);
@@ -365,28 +349,18 @@ static bool has_ext(const char *name, const char *ext) {
     return n >= e && strcasecmp(name + n - e, ext) == 0;
 }
 
-static bool ext_is_efi(const char *name) {
-    return has_ext(name, ".efi");
-}
-
-static bool path_has(const char *path, const char *needle) {
-    for (size_t n = strlen(needle); *path; path++)
-        if (strncasecmp(path, needle, n) == 0) return true;
-    return false;
-}
-
 // Only by its name a first-stage loader: the removable-media fallback EFI/BOOT/BOOT*.EFI (systemd-boot, rEFInd and
 // Ventoy install unsigned ones there) or an OEM tool under EFI/<vendor>/. bootmgfw and shim are not.
 static bool fallback_loader(const char *path, const char *base) {
-    return strncasecmp(base, "boot", 4) == 0 && strncasecmp(base, "bootmgfw", 8) != 0 && path_has(path, "EFI/BOOT/") &&
-           !path_has(path, "Microsoft/Boot/");
+    return strncasecmp(base, "boot", 4) == 0 && strncasecmp(base, "bootmgfw", 8) != 0 && strcasestr(path, "EFI/BOOT/") &&
+           !strcasestr(path, "Microsoft/Boot/");
 }
 
 static bool oem_loader(const char *path, const char *base) {
     static const char *const vendors[] = { "EFI/HP/", "EFI/Dell/", "EFI/Lenovo/", "EFI/APPLE/" };
     if (strncasecmp(base, "boot", 4) != 0) return false;
     for (size_t i = 0; i < sizeof(vendors) / sizeof(vendors[0]); i++)
-        if (path_has(path, vendors[i])) return true;
+        if (strcasestr(path, vendors[i])) return true;
     return false;
 }
 
@@ -439,15 +413,15 @@ bootle_error_t uefi_inspect_efi_file(const char *efi_path, uefi_scan_result_t *r
 
     if (pe.authenticode_state == AUTHENTICODE_HASH_MISMATCH) {
         add_uefi_threat(result,
-                        ext_is_efi(base) ? "Tampered Signed EFI Image"
+                        has_ext(base, ".efi") ? "Tampered Signed EFI Image"
                                          : "Signed Non-EFI Image Hash Mismatch",
                         efi_path,
                         pe.sha256,
                         "UEFI_AUTHENTICODE_HASH_MISMATCH",
                         // Firmware boots .efi files; a PE under another name (Dell BIOS_CUR.rcv recovery capsules)
                         // is an update payload whose signed layout differs
-                        ext_is_efi(base) ? SEVERITY_CRITICAL : SEVERITY_MEDIUM,
-                        ext_is_efi(base) ? "Authenticode signature is intact but the image was modified after signing (patched loader)"
+                        has_ext(base, ".efi") ? SEVERITY_CRITICAL : SEVERITY_MEDIUM,
+                        has_ext(base, ".efi") ? "Authenticode signature is intact but the image was modified after signing (patched loader)"
                                          : "Signed PE that is not a .efi file fails its image hash: firmware update capsules "
                                            "(Dell .rcv) do; a patched loader renamed to hide does too");
     } else if (pe.authenticode_state == AUTHENTICODE_UNSUPPORTED && pe.subsystem >= 10 && pe.subsystem <= 13) {
@@ -527,16 +501,16 @@ static void check_esp_layout(const char *full_path, const char *rel, uefi_scan_r
     if (strncasecmp(rel, "system32/", 9) == 0)
         add_uefi_threat(result, "Windows Boot Files Outside EFI/Microsoft", full_path, "", "UEFI_ESP_SYSTEM32",
                         SEVERITY_HIGH, "Executable in ESP:/system32, where BlackLotus stages its vulnerable boot chain");
-    if (path_has(rel, "EFI/Microsoft/") && (strncasecmp(base, "grub", 4) == 0 || strncasecmp(base, "shim", 4) == 0))
+    if (strcasestr(rel, "EFI/Microsoft/") && (strncasecmp(base, "grub", 4) == 0 || strncasecmp(base, "shim", 4) == 0))
         add_uefi_threat(result, "Linux Loader In Windows Boot Directory", full_path, "", "UEFI_ESP_FOREIGN_LOADER",
                         SEVERITY_HIGH, "GRUB or shim inside EFI/Microsoft, the BlackLotus payload layout");
     // A loader renamed aside so a replacement can chainload it (bootmgfw.efi.bak, grubx64-real.efi).
     static const char *const loaders[] = { "bootmgfw", "bootx64", "grubx64", "shimx64" };
     static const char *const aside[] = { "real", ".bak", ".old", "orig" };
     for (size_t i = 0; i < sizeof(loaders) / sizeof(loaders[0]); i++) {
-        if (!path_has(base, loaders[i])) continue;
+        if (!strcasestr(base, loaders[i])) continue;
         for (size_t j = 0; j < sizeof(aside) / sizeof(aside[0]); j++) {
-            if (!path_has(base, aside[j])) continue;
+            if (!strcasestr(base, aside[j])) continue;
             add_uefi_threat(result, "Shadowed Boot Loader", full_path, "", "UEFI_ESP_SHADOW_LOADER", SEVERITY_MEDIUM,
                             "Copy of a boot loader renamed aside, how a replacement loader chainloads the original");
             return;

@@ -2,6 +2,9 @@
  * @file mbr_auditor.c
  * @brief Implementation of MBR, Track 0 Slack Gap, and VBR bootkit forensic analyzer.
  */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* memmem */
+#endif
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
@@ -10,6 +13,7 @@
 #endif
 
 #include "mbr_auditor.h"
+#include "bin_io.h"
 #include "crypto_utils.h"
 #include "logger.h"
 #include "rules_loader.h"
@@ -21,7 +25,7 @@
 #include <string.h>
 #include <unistd.h>
 
-const char *mbr_bootloader_to_string(bootloader_type_t type) {
+static const char *mbr_bootloader_to_string(bootloader_type_t type) {
     switch (type) {
         case BOOTLOADER_GRUB2:          return "GRUB 2 (GNU GRUB)";
         case BOOTLOADER_GRUB_LEGACY:   return "GRUB Legacy (0.9x)";
@@ -29,7 +33,6 @@ const char *mbr_bootloader_to_string(bootloader_type_t type) {
         case BOOTLOADER_WINDOWS_NT:     return "Windows Boot Manager (NT 6+)";
         case BOOTLOADER_WINDOWS_LEGACY: return "Windows Legacy MBR (NT 5 / XP)";
         case BOOTLOADER_LILO:           return "LILO Bootloader";
-        case BOOTLOADER_CUSTOM_CLEAN:   return "Custom Standard Bootstrap";
         case BOOTLOADER_VERACRYPT:      return "VeraCrypt / TrueCrypt Boot Loader";
         default:                        return "Unknown / Custom Bootstrap";
     }
@@ -59,18 +62,8 @@ static void add_mbr_threat(mbr_scan_result_t *result,
                  f->threat_name, f->target_device, (unsigned long long)f->sector_lba, f->rule_id);
 }
 
-// Helper: search byte pattern in buffer
-static const uint8_t *mem_search(const uint8_t *haystack, size_t haystack_len,
-                                  const uint8_t *needle, size_t needle_len) {
-    if (!haystack || !needle || needle_len == 0 || haystack_len < needle_len) {
-        return NULL;
-    }
-    for (size_t i = 0; i <= haystack_len - needle_len; i++) {
-        if (memcmp(&haystack[i], needle, needle_len) == 0) {
-            return &haystack[i];
-        }
-    }
-    return NULL;
+static bool mem_search(const uint8_t *haystack, size_t haystack_len, const uint8_t *needle, size_t needle_len) {
+    return needle_len != 0 && memmem(haystack, haystack_len, needle, needle_len) != NULL;
 }
 
 // Report every rule for `target` whose patterns (any of them) occur in buf[0..len).
@@ -170,17 +163,13 @@ bootle_error_t mbr_audit_buffer(const uint8_t *buffer, size_t len, const char *d
     sha256_buffer_hex(buffer, MBR_BOOTSTRAP_SIZE, info->bootstrap_sha256);
 
     // 1. Verify MBR Boot Signature 0x55AA (at offset 510-511)
-    uint16_t sig = (uint16_t)((uint16_t)buffer[MBR_SIGNATURE_OFFSET] |
-                              ((uint16_t)buffer[MBR_SIGNATURE_OFFSET + 1] << 8));
+    uint16_t sig = rd16_le(buffer + MBR_SIGNATURE_OFFSET);
     info->has_valid_signature = (sig == MBR_BOOT_SIGNATURE);
     // BIOS boots no sector 0 without 0x55AA, so a filesystem magic there means its bytes are no partition table.
     if (!info->has_valid_signature) info->whole_disk_fs = whole_disk_fs(buffer, len);
 
     // 2. Parse MBR Disk Signature (at offset 440 / 0x1B8, 4 bytes)
-    info->disk_signature = (uint32_t)buffer[0x1B8] |
-                           ((uint32_t)buffer[0x1B9] << 8) |
-                           ((uint32_t)buffer[0x1BA] << 16) |
-                           ((uint32_t)buffer[0x1BB] << 24);
+    info->disk_signature = rd32_le(buffer + 0x1B8);
 
     // 3. Parse and Validate Partition Table (at offset 446 / 0x1BE)
     const mbr_partition_record_t *ptable = (const mbr_partition_record_t *)(const void *)&buffer[MBR_PARTITION_TABLE_OFFSET];
@@ -375,8 +364,7 @@ bootle_error_t mbr_audit_vbr_buffer(const uint8_t *buffer, size_t len, uint64_t 
     sha256_buffer_hex(buffer, MBR_SECTOR_SIZE, vbr_sha256);
 
     // 1. Verify VBR signature (0x55AA at offset 510)
-    uint16_t sig = (uint16_t)((uint16_t)buffer[MBR_SIGNATURE_OFFSET] |
-                              ((uint16_t)buffer[MBR_SIGNATURE_OFFSET + 1] << 8));
+    uint16_t sig = rd16_le(buffer + MBR_SIGNATURE_OFFSET);
     if (sig != MBR_BOOT_SIGNATURE) {
         // Some filesystems (like ext4) don't have 0x55AA at sector 0; only flag if NTFS/FAT OEM ID present
         if (memcmp(&buffer[3], "NTFS    ", 8) == 0 ||
@@ -390,7 +378,7 @@ bootle_error_t mbr_audit_vbr_buffer(const uint8_t *buffer, size_t len, uint64_t 
     }
 
     // 2. Validate BPB (BIOS Parameter Block)
-    uint16_t bytes_per_sector = (uint16_t)(buffer[11] | (buffer[12] << 8));
+    uint16_t bytes_per_sector = rd16_le(buffer + 11);
     if (bytes_per_sector != 0 && bytes_per_sector != 512 && bytes_per_sector != 1024 &&
         bytes_per_sector != 2048 && bytes_per_sector != 4096) {
         add_mbr_threat(result, "Corrupted BPB Sector Geometry", dev_str, vbr_sha256,

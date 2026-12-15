@@ -2,6 +2,9 @@
  * @file initramfs_auditor.c
  * @brief In-memory CPIO archive unpacker and initramfs script security auditor.
  */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* memmem */
+#endif
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
@@ -10,11 +13,14 @@
 #endif
 
 #include "initramfs_auditor.h"
+#include "bin_io.h"
 #include "disk_mount.h"
 #include "logger.h"
+#include "scan_io.h"
 #include "yara_scan.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,7 +55,7 @@ static const size_t G_SCRIPT_RULES_COUNT = sizeof(G_SCRIPT_RULES) / sizeof(G_SCR
 #define CPIO_MAX_DECOMP_DEPTH 1
 #define INITRD_DECOMP_CAP   ((size_t)1024 * 1024 * 1024)
 /* Dracut images with GPU firmware pass 150 MiB; 512 MiB read plus one INITRD_DECOMP_CAP bounds the RAM used. */
-#define INITRD_FILE_CAP     (512L * 1024 * 1024)
+#define INITRD_FILE_CAP     ((size_t)512 * 1024 * 1024)
 
 typedef struct {
     uint8_t magic[6];
@@ -71,28 +77,12 @@ static const initrd_codec_t G_CODECS[] = {
 static bool parse_hex8(const char *hex, uint32_t *out) {
     uint32_t v = 0;
     for (int i = 0; i < 8; i++) {
-        char c = hex[i];
-        uint32_t d;
-        if (c >= '0' && c <= '9') d = (uint32_t)(c - '0');
-        else if (c >= 'a' && c <= 'f') d = (uint32_t)(c - 'a' + 10);
-        else if (c >= 'A' && c <= 'F') d = (uint32_t)(c - 'A' + 10);
-        else return false;
-        v = (v << 4) | d;
+        int d = hex_nibble(hex[i]);
+        if (d < 0) return false;
+        v = (v << 4) | (uint32_t)d;
     }
     *out = v;
     return true;
-}
-
-static bool mem_contains(const char *hay, size_t hay_len, const char *needle) {
-    size_t nlen = strlen(needle);
-    if (nlen == 0 || nlen > hay_len) return false;
-    const char *last = hay + (hay_len - nlen);
-    for (const char *p = hay; p <= last; p++) {
-        p = (const char *)memchr(p, needle[0], (size_t)(last - p) + 1);
-        if (!p) return false;
-        if (memcmp(p, needle, nlen) == 0) return true;
-    }
-    return false;
 }
 
 static void add_initramfs_threat(initramfs_scan_result_t *result,
@@ -151,7 +141,7 @@ static void audit_script_content(const char *file_name, const char *content, siz
         if (lead < line_len && ptr[lead] != '#') {
             for (size_t r = 0; r < G_SCRIPT_RULES_COUNT; r++) {
                 const script_audit_rule_t *rule = &G_SCRIPT_RULES[r];
-                if (mem_contains(ptr, line_len, rule->pattern) &&
+                if (rule->pattern[0] && memmem(ptr, line_len, rule->pattern, strlen(rule->pattern)) &&
                     (!rule->needs_shell_pipe || pipes_to_shell(ptr, line_len))) {
                     add_initramfs_threat(result, rule->severity, file_name, rule->threat_name, rule->pattern, line_no, rule->description);
                 }
@@ -316,33 +306,17 @@ bootle_error_t initramfs_audit_file(const char *initrd_path, initramfs_scan_resu
 
     LOG_INFO("Auditing in-memory initramfs image: %s", initrd_path);
 
-    FILE *fp = fopen(initrd_path, "rb");
-    if (!fp) return BOOTLE_ERR_IO;
-
-    fseek(fp, 0, SEEK_END);
-    long fsize = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-
-    if (fsize <= 0 || fsize > INITRD_FILE_CAP) {
-        fclose(fp);
+    uint8_t *buf;
+    size_t len;
+    int err = scan_read_regular_file(initrd_path, INITRD_FILE_CAP, false, false, &buf, &len);
+    if (err == EFBIG || (!err && len == 0)) {
+        free(buf);
         return BOOTLE_ERR_CORRUPT_DATA;
     }
+    if (err == ENOMEM) return BOOTLE_ERR_OUT_OF_MEMORY;
+    if (err) return BOOTLE_ERR_IO;
 
-    uint8_t *buf = (uint8_t *)malloc((size_t)fsize);
-    if (!buf) {
-        fclose(fp);
-        return BOOTLE_ERR_OUT_OF_MEMORY;
-    }
-
-    size_t r = fread(buf, 1, (size_t)fsize, fp);
-    fclose(fp);
-
-    if (r != (size_t)fsize) {
-        free(buf);
-        return BOOTLE_ERR_IO;
-    }
-
-    bootle_error_t ret = initramfs_audit_buffer(buf, (size_t)fsize, result);
+    bootle_error_t ret = initramfs_audit_buffer(buf, len, result);
     free(buf);
     return ret;
 }

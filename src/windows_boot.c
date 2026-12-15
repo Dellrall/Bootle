@@ -16,9 +16,11 @@
 #include "firmware_auditor.h"
 #include "reg_hive.h"
 #include "crypto_utils.h"
+#include "scan_io.h"
 
 #include <ctype.h>
 #include <dirent.h>
+#include <stdarg.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,17 +87,25 @@ static FILE *open_regular(const char *path) {
     return fp;
 }
 
-/* Whole file in a malloc'd buffer, or NULL. */
-static uint8_t *read_file(const char *path, uint64_t cap, size_t *len) {
-    FILE *fp = open_regular(path);
-    if (!fp) return NULL;
-    uint8_t *buf = NULL;
-    struct stat st;
-    if (fstat(fileno(fp), &st) == 0 && st.st_size > 0 && (uint64_t)st.st_size <= cap &&
-        (buf = malloc((size_t)st.st_size)) != NULL) {
-        *len = fread(buf, 1, (size_t)st.st_size, fp);
+/* Whole non-empty regular file (no symlink, FIFO or device) in a malloc'd buffer, or NULL. */
+static uint8_t *read_file(const char *path, size_t cap, size_t *len) {
+    uint8_t *buf;
+    if (scan_read_regular_file(path, cap, true, false, &buf, len) != 0) return NULL;
+    if (*len == 0) {
+        free(buf);
+        return NULL;
     }
-    fclose(fp);
+    return buf;
+}
+
+/* A registry hive file parsed into h; the caller frees the returned buffer, NULL when unreadable or not a hive. */
+static uint8_t *open_hive(const char *path, reg_hive_t *h, uint32_t *top) {
+    size_t len = 0;
+    uint8_t *buf = read_file(path, HIVE_CAP, &len);
+    if (buf && (reg_hive_open(buf, len, h) != BOOTLE_OK || (*top = reg_hive_root(h)) == 0)) {
+        free(buf);
+        buf = NULL;
+    }
     return buf;
 }
 
@@ -181,8 +191,15 @@ static bool cat_has(const cat_index_t *ix, const char *hex) {
     return bsearch(key, ix->h, ix->n, 32, cmp_hash) != NULL;
 }
 
-static void add(winboot_scan_result_t *res, const char *path, const pe_efi_info_t *pe, bootle_severity_t sev,
-                const char *reason) {
+/* rule is a WIN_* ID for persistence and ransomware findings, NULL for boot chain findings. */
+__attribute__((format(printf, 6, 7)))
+static void add_findingf(winboot_scan_result_t *res, const char *path, const pe_efi_info_t *pe, bootle_severity_t sev,
+                         const char *rule, const char *fmt, ...) {
+    char reason[sizeof(res->findings[0].reason)];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(reason, sizeof(reason), fmt, ap);
+    va_end(ap);
     LOG_WARN("Windows boot: %s %s", path, reason);
     // Count past a full table so the verdict knows a finding, maybe a worse one, was dropped.
     if (res->threats_detected++ >= MAX_WINBOOT_THREATS) return;
@@ -190,14 +207,8 @@ static void add(winboot_scan_result_t *res, const char *path, const pe_efi_info_
     snprintf(f->file_path, sizeof(f->file_path), "%s", path);
     snprintf(f->sha256, sizeof(f->sha256), "%s", pe ? pe->sha256 : "");
     snprintf(f->reason, sizeof(f->reason), "%s", reason);
+    snprintf(f->rule_id, sizeof(f->rule_id), "%s", rule ? rule : "");
     f->severity = sev;
-}
-
-static void add_rule(winboot_scan_result_t *res, const char *path, bootle_severity_t sev, const char *rule,
-                     const char *reason) {
-    int before = res->threats_detected;
-    add(res, path, NULL, sev, reason);
-    if (before < MAX_WINBOOT_THREATS) snprintf(res->findings[before].rule_id, sizeof(res->findings[before].rule_id), "%s", rule);
 }
 
 /* name in lc at or after from, as a program: after the start, a blank, a quote or a path separator, then ".exe" or
@@ -239,30 +250,28 @@ static void check_file(winboot_scan_result_t *res, const cat_index_t *cat, const
     memset(&pe, 0, sizeof(pe));
     bootle_error_t e = uefi_parse_pe_file(path, &pe);
     res->files_checked++;
-    if (e == BOOTLE_ERR_CORRUPT_DATA) { add(res, path, NULL, SEVERITY_HIGH, "is not a valid PE image"); return; }
+    if (e == BOOTLE_ERR_CORRUPT_DATA) { add_findingf(res, path, NULL, SEVERITY_HIGH, NULL, "is not a valid PE image"); return; }
     if (e != BOOTLE_OK) { res->not_checked++; res->core_unverified += core; return; }
     switch (pe.authenticode_state) {
         case AUTHENTICODE_HASH_MISMATCH:
-            add(res, path, &pe, SEVERITY_CRITICAL, "was changed after it was signed"); break;
+            add_findingf(res, path, &pe, SEVERITY_CRITICAL, NULL, "was changed after it was signed"); break;
         case AUTHENTICODE_INVALID:
-            add(res, path, &pe, SEVERITY_HIGH, "has a signature that does not verify"); break;
+            add_findingf(res, path, &pe, SEVERITY_HIGH, NULL, "has a signature that does not verify"); break;
         case AUTHENTICODE_UNSUPPORTED:
             res->not_checked++; res->core_unverified += core; break;
         case AUTHENTICODE_NONE:
             if (cat_has(cat, pe.authenticode_sha256)) res->catalog_signed++;
-            else if (core) add(res, path, &pe, SEVERITY_HIGH, "has no embedded signature");
+            else if (core) add_findingf(res, path, &pe, SEVERITY_HIGH, NULL, "has no embedded signature");
             else res->drivers_unsigned++;
             break;
         case AUTHENTICODE_VALID:
             if (pe.authenticode_microsoft) break;
-            if (core) add(res, path, &pe, SEVERITY_CRITICAL, "is signed, but not by Microsoft");
+            if (core) add_findingf(res, path, &pe, SEVERITY_CRITICAL, NULL, "is signed, but not by Microsoft");
             else res->drivers_third_party++;  // shortcut: legacy cross-signed drivers chain elsewhere; check against db later
             break;
     }
-    char reason[96];
     for (int i = 0; i < pe.yara_count && !pe.authenticode_microsoft; i++) {
-        snprintf(reason, sizeof(reason), "matches YARA rule %.63s", pe.yara[i].rule);
-        add(res, path, &pe, pe.yara[i].severity, reason);
+        add_findingf(res, path, &pe, pe.yara[i].severity, NULL, "matches YARA rule %.63s", pe.yara[i].rule);
     }
 }
 
@@ -294,12 +303,10 @@ static void check_boot_start(winboot_scan_result_t *res, const cat_index_t *cat,
     char path[512], hive[512], cs[16], name[256], img[512];
     if (!ci_path(win, "System32/config/SYSTEM", path, sizeof(path))) return;
     memcpy(hive, path, sizeof(hive));  // path is reused for each driver below
-    size_t len = 0;
-    uint8_t *buf = read_file(path, HIVE_CAP, &len);
     reg_hive_t h;
-    uint32_t cur = 0, svcs = 0, top;
-    if (buf && reg_hive_open(buf, len, &h) == BOOTLE_OK && (top = reg_hive_root(&h)) != 0 &&
-        reg_hive_dword(&h, reg_hive_subkey(&h, top, "Select"), "Current", &cur) && cur > 0 && cur < 1000) {
+    uint32_t cur = 0, svcs = 0, top = 0;
+    uint8_t *buf = open_hive(path, &h, &top);
+    if (buf && reg_hive_dword(&h, reg_hive_subkey(&h, top, "Select"), "Current", &cur) && cur > 0 && cur < 1000) {
         snprintf(cs, sizeof(cs), "ControlSet%03u", cur);
         svcs = reg_hive_subkey(&h, reg_hive_subkey(&h, top, cs), "Services");
     }
@@ -316,9 +323,7 @@ static void check_boot_start(winboot_scan_result_t *res, const cat_index_t *cat,
         bool has_img = reg_hive_string(&h, svc, "ImagePath", img, sizeof(img));
         const char *why = has_img ? winboot_suspect_command(img) : NULL;
         if (why) {
-            char reason[96];
-            snprintf(reason, sizeof(reason), "auto-start service %.30s %s: %.30s", name, why, img);
-            add_rule(res, hive, SEVERITY_HIGH, "WIN_SERVICE_COMMAND", reason);
+            add_findingf(res, hive, NULL, SEVERITY_HIGH, "WIN_SERVICE_COMMAND", "auto-start service %.30s %s: %.30s", name, why, img);
         }
         if (start != 0) continue;
         res->boot_start++;
@@ -364,10 +369,10 @@ bootle_error_t winboot_check_bcd(const char *esp, winboot_scan_result_t *res) {
     if (reg_hive_open(buf, len, &h) == BOOTLE_OK) objs = reg_hive_subkey(&h, reg_hive_root(&h), "Objects");
     if (!objs) {
         free(buf);
-        add(res, path, NULL, SEVERITY_HIGH, "BCD store is not a valid registry hive");
+        add_findingf(res, path, NULL, SEVERITY_HIGH, NULL, "BCD store is not a valid registry hive");
         return BOOTLE_OK;
     }
-    char guid[64], app[512], why[96];
+    char guid[64], app[512];
     uint32_t obj, type, blen;
     const uint8_t *d;
     for (uint32_t i = 0; (obj = reg_hive_subkey_at(&h, objs, i, guid, sizeof(guid))) != 0; i++) {
@@ -375,10 +380,10 @@ bootle_error_t winboot_check_bcd(const char *esp, winboot_scan_result_t *res) {
         for (size_t f = 0; f < sizeof(BCD_FLAGS) / sizeof(BCD_FLAGS[0]); f++)
             if (reg_hive_value(&h, reg_hive_subkey(&h, els, BCD_FLAGS[f].type), "Element", &type, &d, &blen) &&
                 blen > 0 && d[0] != 0)
-                add(res, path, NULL, BCD_FLAGS[f].sev, BCD_FLAGS[f].reason);
+                add_findingf(res, path, NULL, BCD_FLAGS[f].sev, NULL, "%s", BCD_FLAGS[f].reason);
         if (reg_hive_value(&h, reg_hive_subkey(&h, els, "16000009"), "Element", &type, &d, &blen) && blen > 0 && d[0] == 0) {
             int before = res->threats_detected;
-            add(res, path, NULL, SEVERITY_MEDIUM, "BCD: automatic recovery is off (bcdedit recoveryenabled No)");
+            add_findingf(res, path, NULL, SEVERITY_MEDIUM, NULL, "BCD: automatic recovery is off (bcdedit recoveryenabled No)");
             if (before < MAX_WINBOOT_THREATS)
                 snprintf(res->findings[before].rule_id, sizeof(res->findings[before].rule_id), "WIN_RANSOM_RECOVERY_OFF");
         }
@@ -393,8 +398,7 @@ bootle_error_t winboot_check_bcd(const char *esp, winboot_scan_result_t *res) {
         size_t l = 0;
         while (l < 4 && strcasecmp(app, loaders[l]) != 0) l++;
         if (l == 4) {
-            snprintf(why, sizeof(why), "BCD: Windows loads %.60s, not winload", app);
-            add(res, path, NULL, SEVERITY_CRITICAL, why);
+            add_findingf(res, path, NULL, SEVERITY_CRITICAL, NULL, "BCD: Windows loads %.60s, not winload", app);
         }
     }
     free(buf);
@@ -459,28 +463,25 @@ static void check_run_keys(winboot_scan_result_t *res, const char *hive, const r
     static const char *const keys[] = { "Microsoft\\Windows\\CurrentVersion\\Run", "Microsoft\\Windows\\CurrentVersion\\RunOnce",
                                         "Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\Run",
                                         "Wow6432Node\\Microsoft\\Windows\\CurrentVersion\\RunOnce" };
-    char name[256], v[512], reason[96];  // value names up to reg_hive's 255 bytes
+    char name[256], v[512];  // value names up to reg_hive's 255 bytes
     for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]); k++) {
         uint32_t key = key_path(h, base, keys[k]);
         for (uint32_t i = 0; key && reg_hive_value_name_at(h, key, i, name, sizeof(name)); i++) {
             const char *why = reg_hive_string(h, key, name, v, sizeof(v)) ? winboot_suspect_command(v) : NULL;
             if (!why) continue;
-            snprintf(reason, sizeof(reason), "Run value %.20s %s: %.30s", name, why, v);
-            add_rule(res, hive, SEVERITY_MEDIUM, "WIN_RUN_KEY", reason);
+            add_findingf(res, hive, NULL, SEVERITY_MEDIUM, "WIN_RUN_KEY", "Run value %.20s %s: %.30s", name, why, v);
         }
     }
 }
 
 /* SOFTWARE hive: Winlogon Shell and Userinit, IFEO debuggers, AppInit_DLLs and the machine Run keys. */
 static void check_software(winboot_scan_result_t *res, const char *win) {
-    char hive[512], v[512], name[256], reason[96];
+    char hive[512], v[512], name[256];
     if (!ci_path(win, "System32/config/SOFTWARE", hive, sizeof(hive))) return;
-    size_t len = 0;
-    uint8_t *buf = read_file(hive, HIVE_CAP, &len);
     reg_hive_t h;
     uint32_t top = 0;
-    if (buf && reg_hive_open(buf, len, &h) == BOOTLE_OK) top = reg_hive_root(&h);
-    if (!top) {
+    uint8_t *buf = open_hive(hive, &h, &top);
+    if (!buf) {
         res->not_checked++;
         free(buf);
         return;
@@ -488,12 +489,10 @@ static void check_software(winboot_scan_result_t *res, const char *win) {
     uint32_t nt = key_path(&h, top, "Microsoft\\Windows NT\\CurrentVersion");
     uint32_t wl = reg_hive_subkey(&h, nt, "Winlogon");
     if (reg_hive_string(&h, wl, "Shell", v, sizeof(v)) && !only_entries(v, "explorer.exe")) {
-        snprintf(reason, sizeof(reason), "Winlogon Shell is %.55s, not explorer.exe", v);
-        add_rule(res, hive, SEVERITY_HIGH, "WIN_WINLOGON_SHELL", reason);
+        add_findingf(res, hive, NULL, SEVERITY_HIGH, "WIN_WINLOGON_SHELL", "Winlogon Shell is %.55s, not explorer.exe", v);
     }
     if (reg_hive_string(&h, wl, "Userinit", v, sizeof(v)) && !only_entries(v, "userinit.exe")) {
-        snprintf(reason, sizeof(reason), "Winlogon Userinit also runs: %.60s", v);
-        add_rule(res, hive, SEVERITY_HIGH, "WIN_WINLOGON_USERINIT", reason);
+        add_findingf(res, hive, NULL, SEVERITY_HIGH, "WIN_WINLOGON_USERINIT", "Winlogon Userinit also runs: %.60s", v);
     }
     uint32_t ifeo = reg_hive_subkey(&h, nt, "Image File Execution Options"), sub;
     for (uint32_t i = 0; ifeo && (sub = reg_hive_subkey_at(&h, ifeo, i, name, sizeof(name))) != 0; i++) {
@@ -501,9 +500,8 @@ static void check_software(winboot_scan_result_t *res, const char *win) {
         // Windows ships this sample key with Debugger "ntsd -d"; any other debugger under it is still reported.
         if (strcasecmp(name, "Your Image File Name Here without a path") == 0 && strcasecmp(v, "ntsd -d") == 0) continue;
         bool acc = is_accessibility(name);
-        snprintf(reason, sizeof(reason), "IFEO starts %.45s instead of %.24s", v, name);
-        add_rule(res, hive, acc ? SEVERITY_CRITICAL : SEVERITY_MEDIUM, acc ? "WIN_IFEO_ACCESSIBILITY" : "WIN_IFEO_DEBUGGER",
-                 reason);
+        add_findingf(res, hive, NULL, acc ? SEVERITY_CRITICAL : SEVERITY_MEDIUM,
+                     acc ? "WIN_IFEO_ACCESSIBILITY" : "WIN_IFEO_DEBUGGER", "IFEO starts %.45s instead of %.24s", v, name);
     }
     static const char *const appinit[] = { "Microsoft\\Windows NT\\CurrentVersion\\Windows",
                                            "Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Windows" };
@@ -511,8 +509,7 @@ static void check_software(winboot_scan_result_t *res, const char *win) {
         uint32_t wk = key_path(&h, top, appinit[k]), load = 0;
         if (reg_hive_dword(&h, wk, "LoadAppInit_DLLs", &load) && load &&
             reg_hive_string(&h, wk, "AppInit_DLLs", v, sizeof(v)) && v[0]) {
-            snprintf(reason, sizeof(reason), "AppInit_DLLs loads %.50s into every GUI process", v);
-            add_rule(res, hive, SEVERITY_HIGH, "WIN_APPINIT_DLLS", reason);
+            add_findingf(res, hive, NULL, SEVERITY_HIGH, "WIN_APPINIT_DLLS", "AppInit_DLLs loads %.50s into every GUI process", v);
         }
     }
     check_run_keys(res, hive, &h, top);
@@ -522,16 +519,15 @@ static void check_software(winboot_scan_result_t *res, const char *win) {
 /* Sticky keys backdoor: an accessibility program replaced by a copy of a shell, run from the logon screen. */
 static void check_accessibility(winboot_scan_result_t *res, const char *s32) {
     static const char *const shells[] = { "cmd.exe", "WindowsPowerShell/v1.0/powershell.exe", "taskmgr.exe" };
-    char hashes[3][65] = { "", "", "" }, path[512], hex[65], reason[96];
+    char hashes[3][65] = { "", "", "" }, path[512], hex[65];
     for (size_t i = 0; i < 3; i++)
         if (!ci_path(s32, shells[i], path, sizeof(path)) || !sha256_file_hex(path, hashes[i])) hashes[i][0] = '\0';
     for (size_t a = 0; a < sizeof(ACCESSIBILITY) / sizeof(ACCESSIBILITY[0]); a++) {
         if (!ci_path(s32, ACCESSIBILITY[a], path, sizeof(path)) || !sha256_file_hex(path, hex)) continue;
         for (size_t i = 0; i < 3; i++) {
             if (!hashes[i][0] || strcmp(hex, hashes[i]) != 0) continue;
-            snprintf(reason, sizeof(reason), "%.20s is a copy of %.40s: logon-screen shell", ACCESSIBILITY[a],
-                     shells[i]);
-            add_rule(res, path, SEVERITY_CRITICAL, "WIN_ACCESSIBILITY_SWAP", reason);
+            add_findingf(res, path, NULL, SEVERITY_CRITICAL, "WIN_ACCESSIBILITY_SWAP", "%.20s is a copy of %.40s: logon-screen shell",
+                         ACCESSIBILITY[a], shells[i]);
             break;
         }
     }
@@ -549,15 +545,14 @@ static void check_startup(winboot_scan_result_t *res, const char *dir) {
     DIR *d = opendir(dir);
     if (!d) return;
     struct dirent *de;
-    char path[800], reason[96];
+    char path[800];
     struct stat st;
     while ((de = readdir(d)) != NULL) {
         const char *dot = strrchr(de->d_name, '.');
         snprintf(path, sizeof(path), "%.500s/%.250s", dir, de->d_name);
         if (!dot || !ext_in(dot + 1, run, sizeof(run) / sizeof(run[0])) || lstat(path, &st) != 0 || !S_ISREG(st.st_mode))
             continue;
-        snprintf(reason, sizeof(reason), "Startup folder runs %.60s at logon", de->d_name);
-        add_rule(res, path, SEVERITY_MEDIUM, "WIN_STARTUP_FILE", reason);
+        add_findingf(res, path, NULL, SEVERITY_MEDIUM, "WIN_STARTUP_FILE", "Startup folder runs %.60s at logon", de->d_name);
     }
     closedir(d);
 }
@@ -604,7 +599,7 @@ static void check_ransom_dir(winboot_scan_result_t *res, const char *dir) {
     if (!d) return;
     char exts[RANSOM_MAX_EXTS][25];
     int counts[RANSOM_MAX_EXTS] = {0}, nexts = 0;
-    char path[800], lc[256], reason[96];
+    char path[800], lc[256];
     struct stat st;
     struct dirent *de;
     while ((de = readdir(d)) != NULL) {
@@ -618,8 +613,7 @@ static void check_ransom_dir(winboot_scan_result_t *res, const char *dir) {
         bool word = false;
         for (size_t w = 0; w < sizeof(note_words) / sizeof(note_words[0]) && !word; w++) word = strstr(lc, note_words[w]);
         if (word && (uint64_t)st.st_size <= RANSOM_NOTE_MAX && ext_in(ext2 + 1, note_ext, 4) && note_has_onion(path)) {
-            snprintf(reason, sizeof(reason), "ransom note %.50s names a Tor .onion site", de->d_name);
-            add_rule(res, path, SEVERITY_HIGH, "WIN_RANSOM_NOTE", reason);
+            add_findingf(res, path, NULL, SEVERITY_HIGH, "WIN_RANSOM_NOTE", "ransom note %.50s names a Tor .onion site", de->d_name);
             continue;
         }
         *ext2 = '\0';
@@ -636,8 +630,7 @@ static void check_ransom_dir(winboot_scan_result_t *res, const char *dir) {
     closedir(d);
     for (int e = 0; e < nexts; e++) {
         if (counts[e] < RANSOM_MIN_FILES) continue;
-        snprintf(reason, sizeof(reason), "%d documents renamed to <name>.<type>.%.20s, as ransomware does", counts[e], exts[e]);
-        add_rule(res, dir, SEVERITY_HIGH, "WIN_RANSOM_ENCRYPTED", reason);
+        add_findingf(res, dir, NULL, SEVERITY_HIGH, "WIN_RANSOM_ENCRYPTED", "%d documents renamed to <name>.<type>.%.20s, as ransomware does", counts[e], exts[e]);
     }
 }
 
@@ -654,12 +647,10 @@ static void check_users(winboot_scan_result_t *res, const char *root) {
         snprintf(prof, sizeof(prof), "%.500s/%.250s", users, de->d_name);
         if (lstat(prof, &st) != 0 || !S_ISDIR(st.st_mode)) continue;  // "All Users" and "Default User" are links
         if (ci_path(prof, "NTUSER.DAT", path, sizeof(path))) {
-            size_t len = 0;
-            uint8_t *buf = read_file(path, HIVE_CAP, &len);
             reg_hive_t h;
             uint32_t top = 0;
-            if (buf && reg_hive_open(buf, len, &h) == BOOTLE_OK && (top = reg_hive_root(&h)) != 0)
-                check_run_keys(res, path, &h, reg_hive_subkey(&h, top, "Software"));
+            uint8_t *buf = open_hive(path, &h, &top);
+            if (buf) check_run_keys(res, path, &h, reg_hive_subkey(&h, top, "Software"));
             free(buf);
         }
         if (ci_dir(prof, "AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup", path, sizeof(path)))
@@ -724,19 +715,18 @@ static int evtx_scan_file(const char *path, uint64_t *records) {
 
 /* A log cleared (1102/104), or Security.evtx deleted or emptied while the Logs folder is still there. */
 static void check_evtx(winboot_scan_result_t *res, const char *s32) {
-    char logs[512], path[512], why[96];
+    char logs[512], path[512];
     if (!ci_dir(s32, "winevt/Logs", logs, sizeof(logs))) return;
     static const char *const LOGS[] = {"Security.evtx", "System.evtx"};
     for (size_t i = 0; i < 2; i++) {
         uint64_t n = 0;
         int cleared = ci_path(logs, LOGS[i], path, sizeof(path)) ? evtx_scan_file(path, &n) : -1;
         if (cleared > 0) {
-            snprintf(why, sizeof(why), "log was cleared (event %s) in %d chunk(s)", i ? "104" : "1102", cleared);
-            add_rule(res, path, SEVERITY_MEDIUM, "WIN_EVTX_LOG_CLEARED", why);
+            add_findingf(res, path, NULL, SEVERITY_MEDIUM, "WIN_EVTX_LOG_CLEARED", "log was cleared (event %s) in %d chunk(s)", i ? "104" : "1102", cleared);
         } else if (i == 0 && n == 0) {
             snprintf(path, sizeof(path), "%.480s/Security.evtx", logs);
-            add_rule(res, path, SEVERITY_MEDIUM, "WIN_EVTX_LOG_MISSING",
-                     cleared < 0 ? "Security log is missing or unreadable" : "Security log holds no events");
+            add_findingf(res, path, NULL, SEVERITY_MEDIUM, "WIN_EVTX_LOG_MISSING", "%s",
+                         cleared < 0 ? "Security log is missing or unreadable" : "Security log holds no events");
         }
     }
 }

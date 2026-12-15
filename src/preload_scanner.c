@@ -14,6 +14,7 @@
 #include "disk_mount.h"
 #include "logger.h"
 #include "rules_loader.h"
+#include "scan_io.h"
 #include "yara_scan.h"
 
 #include <ctype.h>
@@ -35,7 +36,8 @@ static void add_preload_threat(preload_scan_result_t *result,
                                const char *target_lib,
                                const char *sha256,
                                const char *rule_id,
-                               const char *description) {
+                               const char *description,
+                               bootle_severity_t severity) {
     // Count past a full table so the verdict knows a finding, maybe a worse one, was dropped.
     if (!result || result->threats_detected++ >= MAX_PRELOAD_THREATS) return;
 
@@ -46,19 +48,10 @@ static void add_preload_threat(preload_scan_result_t *result,
     snprintf(f->sha256, sizeof(f->sha256), "%.64s", sha256 ? sha256 : "");
     snprintf(f->rule_id, sizeof(f->rule_id), "%.63s", rule_id ? rule_id : "RULE_UNKNOWN");
     snprintf(f->description, sizeof(f->description), "%.255s", description ? description : "");
-    f->severity = SEVERITY_CRITICAL;
+    f->severity = severity;
 
     LOG_CRITICAL("[PRELOAD ALERT] %s in %s (Target: '%s', Rule: %s)",
                  f->threat_name, f->file_path, f->target_library, f->rule_id);
-}
-
-// add_preload_threat with a severity other than CRITICAL; no-op when the findings table is full.
-static void add_graded_threat(preload_scan_result_t *result, const char *file_path, const char *threat_name,
-                              const char *target_lib, const char *sha256, const char *rule_id, const char *description,
-                              bootle_severity_t severity) {
-    int before = result->threats_detected;
-    add_preload_threat(result, file_path, threat_name, target_lib, sha256, rule_id, description);
-    if (before < MAX_PRELOAD_THREATS) result->findings[before].severity = severity;
 }
 
 #define PRELOAD_MAX_FILE_BYTES (1024u * 1024u)
@@ -69,24 +62,21 @@ static bootle_error_t read_config_file(const char *rootfs, const char *rel, char
     char path[PATH_MAX];
     bootle_error_t err = disk_resolve_in_root(rootfs, rel, S_IFREG, path, sizeof(path));
     if (err != BOOTLE_OK) return err == BOOTLE_ERR_NOT_FOUND ? err : BOOTLE_ERR_IO;
-    FILE *fp = fopen(path, "rb");
-    if (!fp) return errno == ENOENT ? BOOTLE_ERR_NOT_FOUND : BOOTLE_ERR_IO;
-    char *buf = malloc(PRELOAD_MAX_FILE_BYTES + 1);
-    if (!buf) {
-        fclose(fp);
-        return BOOTLE_ERR_OUT_OF_MEMORY;
-    }
-    size_t n = fread(buf, 1, PRELOAD_MAX_FILE_BYTES + 1, fp);
-    bool failed = ferror(fp) != 0;
-    fclose(fp);
-    if (failed || n > PRELOAD_MAX_FILE_BYTES) {
-        free(buf);
-        return failed ? BOOTLE_ERR_IO : BOOTLE_ERR_CORRUPT_DATA;
-    }
-    buf[n] = '\0';
-    *out = buf;
-    *out_len = n;
-    return BOOTLE_OK;
+    int rc = scan_read_regular_file(path, PRELOAD_MAX_FILE_BYTES, false, true, (uint8_t **)out, out_len);
+    return !rc ? BOOTLE_OK : rc == ENOENT ? BOOTLE_ERR_NOT_FOUND : rc == EFBIG ? BOOTLE_ERR_CORRUPT_DATA
+         : rc == ENOMEM ? BOOTLE_ERR_OUT_OF_MEMORY : BOOTLE_ERR_IO;
+}
+
+// True when path opens as a regular file that starts with the ELF magic.
+static bool is_elf_file(const char *path) {
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct stat st;
+    unsigned char magic[4] = {0};
+    bool elf = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && read(fd, magic, 4) == 4 &&
+               memcmp(magic, "\x7f" "ELF", 4) == 0;
+    close(fd);
+    return elf;
 }
 
 // End of a path segment inside a config line or command.
@@ -188,7 +178,7 @@ static void report_preload_tokens(const char *rootfs, const char *cfg_path, cons
         if (disk_resolve_in_root(rootfs, lib, S_IFREG, target_full, sizeof(target_full)) == BOOTLE_OK)
             sha256_file_hex(target_full, sha256);
 
-        add_graded_threat(result, cfg_path, threat_name, lib, sha256, rule_id, description,
+        add_preload_threat(result, cfg_path, threat_name, lib, sha256, rule_id, description,
                           graded ? preload_severity(rootfs, lib) : SEVERITY_CRITICAL);
     }
 }
@@ -255,10 +245,20 @@ static bootle_error_t scan_environment(const char *rootfs, preload_scan_result_t
     return BOOTLE_OK;
 }
 
-// A program run from a temp dir or a hidden (dot) path; prefixes, so /usr/sbin/tmpwatch is not a temp path.
-static bool is_suspicious_program(const char *p) {
-    return strncmp(p, "/tmp/", 5) == 0 || strncmp(p, "/var/tmp/", 9) == 0 || strncmp(p, "/dev/shm/", 9) == 0 ||
-           has_hidden_segment(p);
+// Under a temp dir; prefixes, so /usr/sbin/tmpwatch is not a temp path.
+static bool is_temp_prefix(const char *p) {
+    return strncmp(p, "/tmp/", 5) == 0 || strncmp(p, "/var/tmp/", 9) == 0 || strncmp(p, "/dev/shm/", 9) == 0;
+}
+
+// A program run from a temp dir or a hidden (dot) path.
+static bool is_suspicious_program(const char *p) { return is_temp_prefix(p) || has_hidden_segment(p); }
+
+// Merged-/usr roots symlink /lib to usr/lib; walking a /lib/ dir too would report every hook twice.
+static bool is_merged_lib(const char *rootfs, const char *rel_dir) {
+    char lib[512];
+    struct stat st;
+    snprintf(lib, sizeof(lib), "%.400s/lib", rootfs);
+    return strncmp(rel_dir, "/lib/", 5) == 0 && lstat(lib, &st) == 0 && S_ISLNK(st.st_mode);
 }
 
 // curl/wget/base64 output piped into a shell: the code that runs is fetched or unpacked at run time, never on disk.
@@ -330,12 +330,7 @@ static void for_each_conf_file(const char *rootfs, const char *rel_dir, const ch
                                const void *arg, preload_scan_result_t *result) {
     char conf_dir[512], real_dir[PATH_MAX];
     snprintf(conf_dir, sizeof(conf_dir), "%.400s%s", rootfs, rel_dir);
-
-    // Merged-/usr roots symlink /lib to usr/lib; walking both would report every hook twice.
-    char lib[512];
-    struct stat st;
-    snprintf(lib, sizeof(lib), "%.400s/lib", rootfs);
-    if (strncmp(rel_dir, "/lib/", 5) == 0 && lstat(lib, &st) == 0 && S_ISLNK(st.st_mode)) return;
+    if (is_merged_lib(rootfs, rel_dir)) return;
 
     // Resolved inside rootfs: an absolute symlink (/etc/cron.d -> /x) must not swap in the live system's folder.
     if (disk_resolve_in_root(rootfs, rel_dir, S_IFDIR, real_dir, sizeof(real_dir)) != BOOTLE_OK) return;
@@ -386,7 +381,7 @@ static void ld_conf_line(const char *rootfs, const char *file, const char *line,
     (void)rootfs;
     if (is_suspicious_path(line)) {
         add_preload_threat(result, file, "Suspicious Dynamic Linker Path", line, "", "PRELOAD_SUSPICIOUS_CONF_PATH",
-                           "ld.so.conf references temporary or hidden directory for library resolution");
+                           "ld.so.conf references temporary or hidden directory for library resolution", SEVERITY_CRITICAL);
     }
 }
 
@@ -408,7 +403,7 @@ static void report_program(const char *rootfs, const char *file, const char *pro
     char sha256[65] = "0000000000000000000000000000000000000000000000000000000000000000";
     if (program[0] && disk_resolve_in_root(rootfs, program, S_IFREG, full, sizeof(full)) == BOOTLE_OK)
         sha256_file_hex(full, sha256);
-    add_graded_threat(result, file, threat_name, program, sha256, rule_id, description, severity);
+    add_preload_threat(result, file, threat_name, program, sha256, rule_id, description, severity);
 }
 
 // Copies the first absolute path in s (the program a hook runs) into out; empty when there is none.
@@ -590,8 +585,7 @@ static void profile_line(const char *rootfs, const char *file, const char *line,
     char program[256];
     first_program(p, program, sizeof(program));
     /* Temp dirs only: profiles source dotfiles (~/.cargo/env) all the time. */
-    bool temp = strncmp(program, "/tmp/", 5) == 0 || strncmp(program, "/var/tmp/", 9) == 0 ||
-                strncmp(program, "/dev/shm/", 9) == 0;
+    bool temp = is_temp_prefix(program);
     if (!temp && !runs_hidden_code(line) && !sets_ld_var(line, "LD_PRELOAD=") && !sets_ld_var(line, "LD_AUDIT="))
         return;
     first_abs_path(p, program, sizeof(program));
@@ -619,7 +613,7 @@ static void sshd_line(const char *rootfs, const char *file, const char *line, pr
     first_program(v, first, sizeof(first));
     if (k == 20 && strncasecmp(line, "PermitEmptyPasswords", k) == 0) {
         if (strcasecmp(first, "yes") == 0)
-            add_graded_threat(result, file, "SSH Empty Password Login", "PermitEmptyPasswords yes", "",
+            add_preload_threat(result, file, "SSH Empty Password Login", "PermitEmptyPasswords yes", "",
                               "PERSIST_SSHD_EMPTY_PASSWORDS", "sshd lets accounts with an empty password log in",
                               SEVERITY_HIGH);
         return;
@@ -654,7 +648,7 @@ static void passwd_line(const char *rootfs, const char *file, const char *line, 
     if (!file_is(file, "passwd") || !colon_field(line, 0, name, sizeof(name)) || !colon_field(line, 2, uid, sizeof(uid)))
         return;
     if (uid[0] && strspn(uid, "0") == strlen(uid) && strcmp(name, "root") != 0)
-        add_graded_threat(result, file, "Second Root Account", name, "", "ACCT_UID0_ALIAS",
+        add_preload_threat(result, file, "Second Root Account", name, "", "ACCT_UID0_ALIAS",
                           "account other than root has UID 0", SEVERITY_HIGH);
 }
 
@@ -665,7 +659,7 @@ static void shadow_line(const char *rootfs, const char *file, const char *line, 
     if (!file_is(file, "shadow") || !colon_field(line, 0, name, sizeof(name)) || !colon_field(line, 1, hash, sizeof(hash)))
         return;
     if (hash[0] == '\0')
-        add_graded_threat(result, file, "Account Without Password", name, "", "ACCT_EMPTY_PASSWORD",
+        add_preload_threat(result, file, "Account Without Password", name, "", "ACCT_EMPTY_PASSWORD",
                           "shadow entry has an empty password field: login needs no password", SEVERITY_MEDIUM);
 }
 
@@ -679,7 +673,7 @@ static void sudoers_line(const char *rootfs, const char *file, const char *line,
     if (strcmp(np, "ALL") != 0) return;
     char who[64];
     snprintf(who, sizeof(who), "%.*s", (int)strcspn(line, " \t"), line);
-    add_graded_threat(result, file, "Passwordless Full sudo", who, "", "ACCT_SUDO_NOPASSWD_ALL",
+    add_preload_threat(result, file, "Passwordless Full sudo", who, "", "ACCT_SUDO_NOPASSWD_ALL",
                       "sudoers grants every command as root with no password", SEVERITY_MEDIUM);
 }
 
@@ -789,7 +783,7 @@ static void pam_file(const char *rootfs, const char *file, char *buf, size_t len
         permit = true;
         if (pam_can_skip(ctl)) {
             // Fedora's anaconda installer stack ships "auth sufficient pam_permit.so".
-            add_graded_threat(result, file, "PAM Authentication Bypass", module, "", "PERSIST_PAM_PERMIT",
+            add_preload_threat(result, file, "PAM Authentication Bypass", module, "", "PERSIST_PAM_PERMIT",
                               "pam_permit lets authentication succeed without checking a password",
                               strcmp(service, "anaconda") == 0 ? SEVERITY_MEDIUM : SEVERITY_HIGH);
             reported = true;
@@ -798,7 +792,7 @@ static void pam_file(const char *rootfs, const char *file, char *buf, size_t len
     bool is_gated = false;
     for (size_t i = 0; i < sizeof(gated) / sizeof(gated[0]); i++) is_gated |= strcmp(service, gated[i]) == 0;
     if (permit && !other_auth && !reported && is_gated)
-        add_graded_threat(result, file, "PAM Authentication Bypass", "pam_permit.so", "", "PERSIST_PAM_PERMIT",
+        add_preload_threat(result, file, "PAM Authentication Bypass", "pam_permit.so", "", "PERSIST_PAM_PERMIT",
                           "auth stack has nothing but pam_permit: any password logs in", SEVERITY_HIGH);
 }
 
@@ -833,7 +827,7 @@ static void scan_wtmp(const char *rootfs, preload_scan_result_t *result) {
     if (zeroed == 0) return;
     char what[64];
     snprintf(what, sizeof(what), "%u zeroed record(s)", zeroed);
-    add_graded_threat(result, path, "Wiped Login Record", what, "", "ACCT_WTMP_ZEROED",
+    add_preload_threat(result, path, "Wiped Login Record", what, "", "ACCT_WTMP_ZEROED",
                       "wtmp has login records overwritten with zeros: a log wiper erased logins", SEVERITY_HIGH);
 }
 
@@ -848,13 +842,23 @@ static void check_history(const char *rootfs, const char *home_rel, preload_scan
         if (n <= 0) continue;
         target[n] = '\0';
         if (strcmp(target, "/dev/null") == 0)
-            add_graded_threat(result, path, "Shell History Disabled", target, "", "ACCT_HISTORY_DEVNULL",
+            add_preload_threat(result, path, "Shell History Disabled", target, "", "ACCT_HISTORY_DEVNULL",
                               "shell history is a symlink to /dev/null, so commands leave no trace", SEVERITY_MEDIUM);
     }
 }
 
 // Per-user dotfiles. /home is resolved inside rootfs (a /home -> / link stays in the target) and entries must be real
 // directories; d_type is DT_UNKNOWN on some filesystems (XFS ftype=0), so those are checked with fstatat.
+// One home's shell startup files, authorized_keys and shell history.
+static void scan_home_dir(const char *rootfs, const char *home_rel, preload_scan_result_t *result) {
+    char rel[300];
+    scan_conf_dir_join(rootfs, home_rel, "bashrc", profile_line, JOIN_DELETE, result);
+    scan_conf_dir_join(rootfs, home_rel, "profile", profile_line, JOIN_DELETE, result);
+    snprintf(rel, sizeof(rel), "%.255s/.ssh", home_rel);
+    scan_conf_dir(rootfs, rel, "authorized_keys", ssh_key_line, result);
+    check_history(rootfs, home_rel, result);
+}
+
 static void scan_homes(const char *rootfs, preload_scan_result_t *result) {
     char home[PATH_MAX];
     if (disk_resolve_in_root(rootfs, "/home", S_IFDIR, home, sizeof(home)) != BOOTLE_OK) return;
@@ -870,12 +874,7 @@ static void scan_homes(const char *rootfs, preload_scan_result_t *result) {
         if (!is_dir) continue;
         char rel[300];
         snprintf(rel, sizeof(rel), "/home/%.255s", entry->d_name);
-        scan_conf_dir_join(rootfs, rel, "bashrc", profile_line, JOIN_DELETE, result);
-        scan_conf_dir_join(rootfs, rel, "profile", profile_line, JOIN_DELETE, result);
-        snprintf(rel, sizeof(rel), "/home/%.255s/.ssh", entry->d_name);
-        scan_conf_dir(rootfs, rel, "authorized_keys", ssh_key_line, result);
-        snprintf(rel, sizeof(rel), "/home/%.255s", entry->d_name);
-        check_history(rootfs, rel, result);
+        scan_home_dir(rootfs, rel, result);
     }
     closedir(dir);
 }
@@ -971,7 +970,7 @@ static bootle_error_t scan_file_iocs(const char *rootfs, preload_scan_result_t *
             char sha256[65] = "0000000000000000000000000000000000000000000000000000000000000000";
             if (S_ISREG(st.st_mode)) sha256_file_hex(full, sha256);
             add_preload_threat(result, full, e->name, S_ISREG(st.st_mode) ? e->paths[j] : "", sha256, e->rule_id,
-                               e->description);
+                               e->description, SEVERITY_CRITICAL);
         }
     }
     return BOOTLE_OK;
@@ -1009,10 +1008,7 @@ static void yara_dir(const char *rootfs, const char *rel_dir, dir_set_t *seen, p
         snprintf(path, sizeof(path), "%s/%.255s", dir_path, e->d_name);
         if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 4 || (uint64_t)st.st_size > YARA_SWEEP_MAX_BYTES)
             continue;
-        FILE *fp = fopen(path, "rb");
-        unsigned char magic[4] = {0};
-        bool elf = fp && fread(magic, 1, 4, fp) == 4 && memcmp(magic, "\x7f" "ELF", 4) == 0;
-        if (fp) fclose(fp);
+        bool elf = is_elf_file(path);
         if (!elf) continue;
         result->files_scanned++;
         yara_match_t m[YARA_MAX_MATCHES];
@@ -1022,7 +1018,7 @@ static void yara_dir(const char *rootfs, const char *rel_dir, dir_set_t *seen, p
         char sha256[65] = "";
         sha256_file_hex(path, sha256);
         for (int i = 0; i < n; i++)
-            add_graded_threat(result, path, "YARA Rule Match", "", sha256, m[i].rule, m[i].description, m[i].severity);
+            add_preload_threat(result, path, "YARA Rule Match", "", sha256, m[i].rule, m[i].description, m[i].severity);
     }
     closedir(d);
 }
@@ -1078,10 +1074,7 @@ static void scan_generators(const char *rootfs, const char *rel_dir, preload_sca
             report_program(rootfs, shown, target, "systemd Generator Hook", "PERSIST_SYSTEMD_GENERATOR",
                            "systemd generator links to a program missing from the target disk", SEVERITY_MEDIUM, result);
         if (!found || st.st_size == 0) continue;
-        FILE *fp = fopen(real, "rb");
-        unsigned char magic[4] = {0};
-        bool elf = fp && fread(magic, 1, 4, fp) == 4 && memcmp(magic, "\x7f" "ELF", 4) == 0;
-        if (fp) fclose(fp);
+        bool elf = is_elf_file(real);
         int before = result->threats_detected;
         if (!elf) {  // a script: its commands are checked like a cron script's, '\' continuations joined
             char *buf = NULL, *cur, *line;
@@ -1109,10 +1102,7 @@ static void scan_generators(const char *rootfs, const char *rel_dir, preload_sca
 // <unit_dir>/<name>.service.d/*.conf drop-ins add or replace Exec and Environment lines of the unit they extend.
 static void scan_dropins(const char *rootfs, const char *unit_dir, preload_scan_result_t *result) {
     char real_dir[PATH_MAX];
-    char lib[512];
-    struct stat st;
-    snprintf(lib, sizeof(lib), "%.400s/lib", rootfs);
-    if (strncmp(unit_dir, "/lib/", 5) == 0 && lstat(lib, &st) == 0 && S_ISLNK(st.st_mode)) return;  // merged /usr
+    if (is_merged_lib(rootfs, unit_dir)) return;
     if (disk_resolve_in_root(rootfs, unit_dir, S_IFDIR, real_dir, sizeof(real_dir)) != BOOTLE_OK) return;
     DIR *dir = opendir(real_dir);
     if (!dir) return;
@@ -1139,6 +1129,47 @@ void preload_scan_conf_buffer(preload_conf_kind_t kind, const char *rootfs, cons
         feed_lines(rootfs, file, buf, len, &jobs[kind], result);
 }
 
+/* Config files read line by line; dropins: also the unit's <name>.service.d/ drop-ins. */
+typedef struct {
+    const char *dir, *suffix;
+    conf_line_fn fn;
+    int join;
+    bool dropins;
+} conf_scan_t;
+
+/* Crontab lines have no '\' continuation; cron.daily scripts and rc.local are shell, whose '\' does join. */
+static const conf_scan_t CONF_SCANS[] = {
+    { "/etc/ld.so.conf.d", "", ld_conf_line, JOIN_NONE, false },
+    { "/etc/modprobe.d", ".conf", modprobe_line, JOIN_NONE, false },
+    { "/usr/lib/modprobe.d", ".conf", modprobe_line, JOIN_NONE, false },
+    { "/lib/modprobe.d", ".conf", modprobe_line, JOIN_NONE, false },
+    { "/run/modprobe.d", ".conf", modprobe_line, JOIN_NONE, false },
+    { "/etc/udev/rules.d", ".rules", udev_admin_line, JOIN_NONE, false },
+    { "/usr/lib/udev/rules.d", ".rules", udev_vendor_line, JOIN_NONE, false },
+    { "/lib/udev/rules.d", ".rules", udev_vendor_line, JOIN_NONE, false },
+    { "/etc/systemd/system", ".service", systemd_line, JOIN_SPACE, true },
+    { "/usr/lib/systemd/system", ".service", systemd_line, JOIN_SPACE, true },
+    { "/lib/systemd/system", ".service", systemd_line, JOIN_SPACE, true },
+    { "/etc/cron.d", "", cron_line, JOIN_NONE, false },
+    { "/var/spool/cron", "", cron_line, JOIN_NONE, false },
+    { "/var/spool/cron/crontabs", "", cron_line, JOIN_NONE, false },
+    { "/etc/cron.hourly", "", cron_line, JOIN_DELETE, false },
+    { "/etc/cron.daily", "", cron_line, JOIN_DELETE, false },
+    { "/etc/cron.weekly", "", cron_line, JOIN_DELETE, false },
+    { "/etc/cron.monthly", "", cron_line, JOIN_DELETE, false },
+    { "/etc", "crontab", cron_line, JOIN_NONE, false },   /* crontab and anacrontab */
+    { "/etc", "rc.local", cron_line, JOIN_DELETE, false },
+    { "/etc/profile.d", ".sh", profile_line, JOIN_DELETE, false },
+    { "/etc", "bashrc", profile_line, JOIN_DELETE, false },  /* bash.bashrc, bashrc */
+    { "/etc", "profile", profile_line, JOIN_DELETE, false },
+    { "/etc/ssh", "sshd_config", sshd_line, JOIN_NONE, false },
+    { "/etc/ssh/sshd_config.d", ".conf", sshd_line, JOIN_NONE, false },
+    { "/etc", "passwd", passwd_line, JOIN_NONE, false },
+    { "/etc", "shadow", shadow_line, JOIN_NONE, false },
+    { "/etc", "sudoers", sudoers_line, JOIN_NONE, false },
+    { "/etc/sudoers.d", "", sudoers_line, JOIN_NONE, false },
+};
+
 bootle_error_t preload_scan_rootfs(const char *target_rootfs, preload_scan_result_t *result) {
     if (!target_rootfs || !result) return BOOTLE_ERR_INVALID_ARG;
     memset(result, 0, sizeof(*result));
@@ -1147,48 +1178,18 @@ bootle_error_t preload_scan_rootfs(const char *target_rootfs, preload_scan_resul
 
     bootle_error_t err = scan_ld_so_preload(target_rootfs, result);
     bootle_error_t env_err = scan_environment(target_rootfs, result);
-    scan_conf_dir(target_rootfs, "/etc/ld.so.conf.d", "", ld_conf_line, result);
-    static const char *const modprobe_dirs[] = { "/etc/modprobe.d", "/usr/lib/modprobe.d", "/lib/modprobe.d",
-                                                 "/run/modprobe.d" };
-    for (size_t i = 0; i < sizeof(modprobe_dirs) / sizeof(modprobe_dirs[0]); i++)
-        scan_conf_dir(target_rootfs, modprobe_dirs[i], ".conf", modprobe_line, result);
-    scan_conf_dir(target_rootfs, "/etc/udev/rules.d", ".rules", udev_admin_line, result);
-    scan_conf_dir(target_rootfs, "/usr/lib/udev/rules.d", ".rules", udev_vendor_line, result);
-    scan_conf_dir(target_rootfs, "/lib/udev/rules.d", ".rules", udev_vendor_line, result);
-    static const char *const unit_dirs[] = { "/etc/systemd/system", "/usr/lib/systemd/system", "/lib/systemd/system" };
-    for (size_t i = 0; i < sizeof(unit_dirs) / sizeof(unit_dirs[0]); i++) {
-        scan_conf_dir_join(target_rootfs, unit_dirs[i], ".service", systemd_line, JOIN_SPACE, result);
-        scan_dropins(target_rootfs, unit_dirs[i], result);
+    for (size_t i = 0; i < sizeof(CONF_SCANS) / sizeof(CONF_SCANS[0]); i++) {
+        const conf_scan_t *c = &CONF_SCANS[i];
+        scan_conf_dir_join(target_rootfs, c->dir, c->suffix, c->fn, c->join, result);
+        if (c->dropins) scan_dropins(target_rootfs, c->dir, result);
     }
     scan_generators(target_rootfs, "/etc/systemd/system-generators", result);
     scan_generators(target_rootfs, "/usr/local/lib/systemd/system-generators", result);
-    /* Crontab lines have no '\' continuation; cron.daily scripts and rc.local are shell, whose '\' does join. */
-    static const char *const cron_dirs[] = { "/etc/cron.d", "/var/spool/cron", "/var/spool/cron/crontabs" };
-    for (size_t i = 0; i < sizeof(cron_dirs) / sizeof(cron_dirs[0]); i++)
-        scan_conf_dir(target_rootfs, cron_dirs[i], "", cron_line, result);
-    static const char *const cron_script_dirs[] = { "/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly",
-                                                    "/etc/cron.monthly" };
-    for (size_t i = 0; i < sizeof(cron_script_dirs) / sizeof(cron_script_dirs[0]); i++)
-        scan_conf_dir_join(target_rootfs, cron_script_dirs[i], "", cron_line, JOIN_DELETE, result);
-    scan_conf_dir(target_rootfs, "/etc", "crontab", cron_line, result);   /* crontab and anacrontab */
-    scan_conf_dir_join(target_rootfs, "/etc", "rc.local", cron_line, JOIN_DELETE, result);
-    scan_conf_dir_join(target_rootfs, "/etc/profile.d", ".sh", profile_line, JOIN_DELETE, result);
-    scan_conf_dir_join(target_rootfs, "/etc", "bashrc", profile_line, JOIN_DELETE, result);  /* bash.bashrc, bashrc */
-    scan_conf_dir_join(target_rootfs, "/etc", "profile", profile_line, JOIN_DELETE, result);
-    scan_conf_dir_join(target_rootfs, "/root", "bashrc", profile_line, JOIN_DELETE, result);
-    scan_conf_dir_join(target_rootfs, "/root", "profile", profile_line, JOIN_DELETE, result);
-    scan_conf_dir(target_rootfs, "/root/.ssh", "authorized_keys", ssh_key_line, result);
+    scan_home_dir(target_rootfs, "/root", result);
     scan_homes(target_rootfs, result);
-    scan_conf_dir(target_rootfs, "/etc/ssh", "sshd_config", sshd_line, result);
-    scan_conf_dir(target_rootfs, "/etc/ssh/sshd_config.d", ".conf", sshd_line, result);
-    scan_conf_dir(target_rootfs, "/etc", "passwd", passwd_line, result);
-    scan_conf_dir(target_rootfs, "/etc", "shadow", shadow_line, result);
-    scan_conf_dir(target_rootfs, "/etc", "sudoers", sudoers_line, result);
-    scan_conf_dir(target_rootfs, "/etc/sudoers.d", "", sudoers_line, result);
     for_each_conf_file(target_rootfs, "/etc/pam.d", "", pam_file, NULL, result);
     for_each_conf_file(target_rootfs, "/usr/lib/pam.d", "", pam_file, NULL, result);  /* openSUSE, Fedora vendor stacks */
     scan_wtmp(target_rootfs, result);
-    check_history(target_rootfs, "/root", result);
     bootle_error_t ioc_err = scan_file_iocs(target_rootfs, result);
     bootle_error_t yara_err = scan_yara_dirs(target_rootfs, result);
     if (err == BOOTLE_OK) err = env_err;
