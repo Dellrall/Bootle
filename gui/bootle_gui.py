@@ -8,8 +8,10 @@ Logic lives in bootle_gui_core (tested headless); this file is widgets only.
 
 import argparse
 import collections
+import errno
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -439,6 +441,12 @@ class BootleWindow(Gtk.ApplicationWindow):
         self._screensaver_proc = None
         self._last_activity = time.monotonic()
         self._last_pointer = None
+        self._live = {"mode": "none", "live_disk": None} if self.mock else core.detect_live_medium()
+        self._live_gone = False
+        self._pending_drive_refresh = False
+        self._keep_dev = None
+        self._hotplug_timer = None
+        self._usb_stop = threading.Event()
         self.set_icon_name("security-high")
         wa_w, wa_h = self.monitor_workarea()
         win_w, win_h = core.fit_window_size(wa_w, wa_h, wa_w, wa_h, margin_w=0, margin_h=0, min_w=640, min_h=420)
@@ -448,6 +456,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.build_header()
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=12)
         self.add(root)
+        root.pack_start(self.build_live_usb_banner(), False, False, 0)
         root.pack_start(self.build_banner(), False, False, 0)
 
         outer = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
@@ -476,6 +485,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         for sig in ("key-press-event", "button-press-event", "motion-notify-event"):
             self.connect(sig, self._note_activity)
         self.connect("destroy", self._stop_screensaver)
+        self.connect("destroy", lambda *_: self._usb_stop.set())
         GLib.timeout_add_seconds(5, self._check_screensaver_idle)
         if not opts.expert:
             self.expert_box.set_no_show_all(True)
@@ -497,6 +507,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         in_thread(self.read_version, self.on_version)
         if not self.mock:
             self.run_storage("status", auto=True)
+            self._start_usb_monitor()
 
     def monitor_workarea(self):
         """Usable (width, height) of the active monitor (excluding desktop panels), or a safe fallback."""
@@ -625,6 +636,114 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.banner.pack_end(self.fp_pill, False, False, 0)
         return self.banner
 
+    # ---------- USB hotplug and live USB removal ----------
+    def build_live_usb_banner(self):
+        self.live_banner = Gtk.Box(spacing=12)
+        self.live_banner.get_style_context().add_class("live-usb-banner")
+        self.live_banner_text = label(wrap=True)
+        self.live_banner.pack_start(self.live_banner_text, True, True, 0)
+        self.live_power_btn = Gtk.Button(label="Restart / Power")
+        self.live_power_btn.get_style_context().add_class("danger")
+        self.live_power_btn.connect("clicked", lambda *_: self.on_power())
+        dismiss = Gtk.Button(label="Dismiss")
+        dismiss.connect("clicked", lambda *_: self.live_banner.hide())
+        for b in (self.live_power_btn, dismiss):
+            b.set_valign(Gtk.Align.CENTER)
+            self.live_banner.pack_end(b, False, False, 0)
+        self.live_banner.show_all()
+        self.live_banner.set_no_show_all(True)
+        self.live_banner.hide()
+        return self.live_banner
+
+    def _start_usb_monitor(self):
+        """Kernel block uevents on a daemon thread; without netlink (no permission, old kernel) hotplug is just off."""
+        try:
+            sock = socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM, 15)  # NETLINK_KOBJECT_UEVENT
+            sock.bind((os.getpid(), 1))
+            sock.settimeout(1.0)  # so the destroy stop flag is seen; close() does not wake a blocked recv
+        except (OSError, AttributeError):
+            return
+
+        def listen():
+            with sock:
+                while not self._usb_stop.is_set():
+                    try:
+                        raw = sock.recv(core.MAX_UEVENT_BYTES)
+                    except socket.timeout:
+                        continue
+                    except OSError as e:
+                        if e.errno != errno.ENOBUFS:
+                            return
+                        raw = b"ACTION=change\0SUBSYSTEM=block\0DEVNAME=?\0"  # events were dropped: refresh anyway
+                    ev = core.parse_block_uevent(raw)
+                    if ev:
+                        GLib.idle_add(self._on_block_uevent, ev)
+        threading.Thread(target=listen, daemon=True).start()
+
+    def _on_block_uevent(self, ev):
+        info = core.classify_usb_event(ev, self._live)
+        if info["live_removed"] and not self._live_gone:  # one unplug sends remove for each partition, then the disk
+            self._live_gone = True
+            self.show_live_removed(info["toram"])
+        elif info["live_reinserted"] and self._live_gone:
+            self._live_gone = False
+            self.live_banner.hide()
+            self.append_log("[bootle-gui] Bootle Live USB re-inserted\n")
+        if info["refresh_drives"]:
+            if self._hotplug_timer:
+                GLib.source_remove(self._hotplug_timer)
+            self._hotplug_timer = GLib.timeout_add(450, self._on_hotplug_settled)
+        return False
+
+    def _on_hotplug_settled(self):
+        self._hotplug_timer = None
+        if self.proc is not None:
+            self._pending_drive_refresh = True
+        else:
+            self._hotplug_refresh()
+        return False
+
+    def _run_pending_refresh(self):
+        if self._pending_drive_refresh:
+            self._pending_drive_refresh = False
+            self._hotplug_refresh()
+
+    def _hotplug_refresh(self):
+        # bootle runs from the squashfs on the stick: exec it with the backed medium gone and it can hang in I/O
+        if self._live_gone and self._live["mode"] == "backed":
+            return
+        self.refresh_drives()
+        if not self.mock:
+            in_thread(self._fetch_storage, lambda st: None if st is None or isinstance(st, Exception)
+                      else self.set_storage(st))
+
+    def show_live_removed(self, toram):
+        ctx = self.live_banner.get_style_context()
+        ctx.remove_class("live-usb-backed" if toram else "live-usb-toram")
+        ctx.add_class("live-usb-toram" if toram else "live-usb-backed")
+        self.live_power_btn.set_visible(not toram)
+        if toram:
+            self.live_banner_text.set_text("Bootle Live USB unplugged \u2014 running fully in RAM. Safe to continue "
+                                           "scanning; BOOTLE_DATA report storage is unavailable until re-inserted.")
+        else:
+            self.live_banner_text.set_text("Bootle Live USB was unplugged while the system is still reading from it. "
+                                           "Re-insert the USB stick or restart to avoid I/O errors.")
+        self.live_banner.show()
+        self.append_log("[bootle-gui] Bootle Live USB unplugged (%s)\n" % ("running in RAM" if toram else "backed"))
+        if toram:
+            return
+        dlg = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.WARNING,
+                                buttons=Gtk.ButtonsType.NONE, text="Bootle Live USB unplugged")
+        dlg.format_secondary_text(
+            "The running system still reads programs and files from the USB stick. Until it is re-inserted, "
+            "scans and tools may fail with I/O errors or freeze. Re-insert the stick, or restart.\n\n"
+            "To unplug the stick freely, boot the \"Copy to RAM (toram)\" GRUB option next time.")
+        dlg.add_buttons("Continue in RAM (Risky)", Gtk.ResponseType.CANCEL, "Restart / Power", Gtk.ResponseType.OK)
+        resp = dlg.run()
+        dlg.destroy()
+        if resp == Gtk.ResponseType.OK:
+            self.on_power()
+
     # ---------- step 1: drives ----------
     def build_drives(self):
         c = card("Pick a drive", 1)
@@ -654,6 +773,8 @@ class BootleWindow(Gtk.ApplicationWindow):
         return c
 
     def refresh_drives(self):
+        d = self.selected_drive()
+        self._keep_dev = d["dev"] if d else None
         for r in self.drive_list.get_children():
             self.drive_list.remove(r)
         self.drive_list.set_placeholder(label("Looking for drives...", css="muted", wrap=True))
@@ -684,9 +805,13 @@ class BootleWindow(Gtk.ApplicationWindow):
         rec = core.recommended_drive(res)
         for i, d in enumerate(res):
             self.drive_list.add(self.drive_row(d, i == rec))
+            if d["is_boot_media"] and not self._live["live_disk"] and self._live["mode"] == "toram":
+                self._live["live_disk"] = d["dev"]  # toram often leaves /run/live/medium unmounted
         self.drive_list.show_all()
-        if rec is not None and not self.scan_dir:
-            self.drive_list.select_row(self.drive_list.get_row_at_index(rec))
+        keep = next((i for i, d in enumerate(res) if d["dev"] == self._keep_dev), None)
+        pick = keep if keep is not None else rec
+        if pick is not None and not self.scan_dir:
+            self.drive_list.select_row(self.drive_list.get_row_at_index(pick))
         self.update_target()
 
     def drive_row(self, d, recommended):
@@ -838,11 +963,15 @@ class BootleWindow(Gtk.ApplicationWindow):
         """Re-read the USB storage state (TUI or a terminal may have locked or unlocked it since the last look)."""
         if self.mock:
             return
+        st = self._fetch_storage()
+        if st is not None:
+            self.set_storage(st)
+
+    def _fetch_storage(self):
         st = core.fetch_storage_status(self.bootle, self._bootle_cwd)
         if st is not None and core.should_auto_unlock(st):  # plain BOOTLE_DATA mounts without asking, as at start-up
             st = core.fetch_storage_status(self.bootle, self._bootle_cwd, action="unlock") or st
-        if st is not None:
-            self.set_storage(st)
+        return st
 
     def storage_unlocked(self):
         return not self.mock and self.storage["state"] == "unlocked"
@@ -1049,6 +1178,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.append_log("\n[bootle-gui] bootle exited with status %d\n" % rc)
         self.refresh_report_view()
         self.update_target()
+        self._run_pending_refresh()
         return False
 
     def on_tool_done(self, rc, name):
@@ -1060,6 +1190,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.progress_label.set_text("%s %s" % (name, state))
         self.append_log("\n[bootle-gui] %s %s\n" % (name, state))
         self.update_target()
+        self._run_pending_refresh()
         return False
 
     def on_cancel(self):
