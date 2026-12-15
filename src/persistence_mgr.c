@@ -29,14 +29,6 @@
 /* live-boot mounts the medium it booted from here (live-media=removable keeps it off internal disks). */
 #define LIVE_MEDIUM_MOUNT "/run/live/medium"
 
-const char *persistence_state_to_string(persistence_state_t state) {
-    switch (state) {
-        case PERSISTENCE_STATE_UNLOCKED: return "UNLOCKED (Encrypted Writes Active)";
-        case PERSISTENCE_STATE_LOCKED:   return "LOCKED (Amnesic RAM Mode)";
-        default:                         return "ABSENT (No Persistence Partition)";
-    }
-}
-
 bool persistence_is_unlocked(const persistence_mgr_t *mgr) {
     return (mgr && mgr->state == PERSISTENCE_STATE_UNLOCKED);
 }
@@ -59,9 +51,7 @@ static bool uevent_value(const char *path, const char *key, char *out, size_t ou
     return found;
 }
 
-/* Finds mount point want in mountinfo: its major:minor into devnum and its mount source into src (may be NULL).
- * Returns BOOTLE_OK, BOOTLE_ERR_NOT_FOUND, or BOOTLE_ERR_IO when mountinfo is unreadable. */
-static bootle_error_t mountinfo_find(const char *mountinfo_path, const char *want, char devnum[32], char src[256]) {
+bootle_error_t persistence_mountinfo_find(const char *mountinfo_path, const char *want, char devnum[32], char src[256]) {
     FILE *f = fopen(mountinfo_path, "re");
     if (!f) return BOOTLE_ERR_IO;
     char line[1024], mnt[512];
@@ -82,7 +72,7 @@ static bootle_error_t mountinfo_find(const char *mountinfo_path, const char *wan
 bool persistence_mounted(const char *mountinfo_path, const char *dev_path) {
     char devnum[32], src[256];
     if (!mountinfo_path || !dev_path || !dev_path[0] ||
-        mountinfo_find(mountinfo_path, DEFAULT_PERSISTENCE_MOUNT, devnum, src) != BOOTLE_OK)
+        persistence_mountinfo_find(mountinfo_path, DEFAULT_PERSISTENCE_MOUNT, devnum, src) != BOOTLE_OK)
         return false;
     return strcmp(src, dev_path) == 0 || strcmp(src, "/dev/mapper/" PERSISTENCE_MAPPER_NAME) == 0;
 }
@@ -91,7 +81,7 @@ bootle_error_t persistence_find_boot_disk(const char *mountinfo_path, const char
     if (!mountinfo_path || !sysfs_root || !disk || len < PATH_MAX) return BOOTLE_ERR_INVALID_ARG;
 
     char devnum[32];
-    bootle_error_t found = mountinfo_find(mountinfo_path, LIVE_MEDIUM_MOUNT, devnum, NULL);
+    bootle_error_t found = persistence_mountinfo_find(mountinfo_path, LIVE_MEDIUM_MOUNT, devnum, NULL);
     if (found != BOOTLE_OK) return found;
 
     char path[PATH_MAX];
@@ -186,11 +176,11 @@ bootle_error_t persistence_init(persistence_mgr_t *mgr, const char *preferred_de
     return BOOTLE_OK;
 }
 
-static void close_mapper(void) {
+static bool close_mapper(void) {
     const char *const argv[] = {"cryptsetup", "close", PERSISTENCE_MAPPER_NAME, NULL};
-    if (disk_exec_argv(argv, NULL, 0, NULL) != BOOTLE_OK) {
-        LOG_ERROR("Failed to close LUKS mapper '%s'", PERSISTENCE_MAPPER_NAME);
-    }
+    if (disk_exec_argv(argv, NULL, 0, NULL) == BOOTLE_OK) return true;
+    LOG_ERROR("Failed to close LUKS mapper '%s'", PERSISTENCE_MAPPER_NAME);
+    return false;
 }
 
 bootle_error_t persistence_unlock(persistence_mgr_t *mgr, const char *passphrase) {
@@ -268,13 +258,7 @@ bootle_error_t persistence_lock(persistence_mgr_t *mgr) {
         return BOOTLE_ERR_IO;
     }
 
-    if (mgr->encrypted) {
-        const char *const argv[] = {"cryptsetup", "close", PERSISTENCE_MAPPER_NAME, NULL};
-        if (disk_exec_argv(argv, NULL, 0, NULL) != BOOTLE_OK) {
-            LOG_ERROR("Failed to close LUKS mapper '%s'", PERSISTENCE_MAPPER_NAME);
-            return BOOTLE_ERR_IO;
-        }
-    }
+    if (mgr->encrypted && !close_mapper()) return BOOTLE_ERR_IO;
 
     mgr->state = PERSISTENCE_STATE_LOCKED;
     LOG_INFO("Persistence volume cleanly detached and locked (Amnesic Mode restored)");

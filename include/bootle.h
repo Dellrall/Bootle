@@ -80,12 +80,6 @@ typedef struct {
     char notes[256];           /**< Free text on the report (--notes) */
 } bootle_context_t;
 
-/**
- * @brief Initialize the global context with safe defaults.
- * @param ctx Pointer to bootle_context_t instance.
- */
-void bootle_context_init(bootle_context_t *ctx);
-
 #ifdef __cplusplus
 }
 #endif

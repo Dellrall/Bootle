@@ -19,16 +19,6 @@
 #define IMG_CHUNK (1u << 20)
 #define IMG_BLOCK 4096u
 
-static bool write_all(int fd, const uint8_t *buf, size_t len) {
-    while (len > 0) {
-        ssize_t n = write(fd, buf, len);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return false;
-        buf += n, len -= (size_t)n;
-    }
-    return true;
-}
-
 // Fills buf[0..len) from offset; a failed read retries per 4 KiB block and zero-fills what stays unreadable.
 // *log_bad is set when an unreadable range could not be written to the log.
 static void read_chunk(int fd, uint8_t *buf, size_t len, off_t off, FILE **log, const char *dst, uint64_t *bad,
@@ -82,7 +72,7 @@ bootle_error_t disk_image_acquire(const char *src, const char *dst, disk_image_r
     for (off_t off = 0; ok && off < size; off += IMG_CHUNK) {
         size_t len = (uint64_t)(size - off) < IMG_CHUNK ? (size_t)(size - off) : IMG_CHUNK;
         read_chunk(in, buf, len, off, &log, dst, &res->bad_bytes, &log_bad);
-        ok = EVP_DigestUpdate(sha, buf, len) == 1 && write_all(out, buf, len);
+        ok = EVP_DigestUpdate(sha, buf, len) == 1 && fd_write_all(out, buf, len);
         res->bytes += len;
         if (res->bytes % (1ull << 30) == 0) LOG_INFO("Imaged %llu GiB of %s", (unsigned long long)(res->bytes >> 30), src);
     }
@@ -98,12 +88,7 @@ bootle_error_t disk_image_acquire(const char *src, const char *dst, disk_image_r
     // Zero-filled ranges the log does not name are indistinguishable from evidence, so the image fails too.
     if (!ok || log_bad) return BOOTLE_ERR_IO;  // partial image kept for the examiner, but no .sha256 vouches for it
 
-    static const char HEX[] = "0123456789abcdef";
-    for (int i = 0; i < 32; i++) {
-        res->sha256[i * 2] = HEX[digest[i] >> 4];
-        res->sha256[i * 2 + 1] = HEX[digest[i] & 0x0fu];
-    }
-    res->sha256[64] = '\0';
+    bytes_to_hex(digest, 32, res->sha256);
     char path[PATH_MAX + 8];
     snprintf(path, sizeof(path), "%s.sha256", dst);
     FILE *fp = fopen_output(path, false);

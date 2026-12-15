@@ -11,6 +11,7 @@
 
 #include "crypto_utils.h"
 
+#include <errno.h>
 #include <fcntl.h>
 #ifndef __EMSCRIPTEN__
 #include <openssl/evp.h>
@@ -92,7 +93,7 @@ void sha256_init(sha256_ctx_t *ctx) {
     ctx->state[7] = 0x5be0cd19;
 }
 
-static void bytes_to_hex(const uint8_t *in, size_t n, char *out) {
+void bytes_to_hex(const uint8_t *in, size_t n, char *out) {
     static const char HEX[] = "0123456789abcdef";
     for (size_t i = 0; i < n; i++) {
         out[i * 2] = HEX[in[i] >> 4];
@@ -212,6 +213,16 @@ void sha256_buffer_hex(const uint8_t *data, size_t len, char hex_out[65]) {
     bytes_to_hex(hash, 32, hex_out);
 }
 
+bool fd_write_all(int fd, const uint8_t *buf, size_t len) {
+    while (len > 0) {
+        ssize_t n = write(fd, buf, len);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return false;
+        buf += n, len -= (size_t)n;
+    }
+    return true;
+}
+
 FILE *fopen_regular(const char *path) {
     // O_NONBLOCK: a FIFO planted on the target must not hang the open; it is then refused below.
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
@@ -233,103 +244,61 @@ FILE *fopen_output(const char *path, bool append) {
     return fp;
 }
 
-bool sha256_file_hex(const char *file_path, char hex_out[65]) {
-    if (!file_path || !hex_out) return false;
-
-    FILE *fp = fopen_regular(file_path);
-    if (!fp) return false;
-
-    uint8_t hash[32];
-#ifdef __EMSCRIPTEN__
-    sha256_ctx_t ctx;
-    sha256_init(&ctx);
-    uint8_t buf[65536];
-    size_t bytes_read;
-    while ((bytes_read = fread(buf, 1, sizeof(buf), fp)) > 0) {
-        sha256_update(&ctx, buf, bytes_read);
-    }
-    bool failed = ferror(fp) != 0;
-    fclose(fp);
-    if (failed) return false;
-    sha256_final(&ctx, hash);
-#else
-    EVP_MD_CTX *md = EVP_MD_CTX_new();
-    if (!md || EVP_DigestInit_ex(md, EVP_sha256(), NULL) != 1) {
-        EVP_MD_CTX_free(md);
-        fclose(fp);
-        return false;
-    }
-
-    uint8_t buf[65536];
-    size_t bytes_read;
-    bool ok = true;
-    while (ok && (bytes_read = fread(buf, 1, sizeof(buf), fp)) > 0) {
-        ok = EVP_DigestUpdate(md, buf, bytes_read) == 1;
-    }
-    bool failed = !ok || ferror(fp) != 0;
-    fclose(fp);
-
-    unsigned int hlen = 0;
-    if (!failed) failed = EVP_DigestFinal_ex(md, hash, &hlen) != 1 || hlen != 32;
-    EVP_MD_CTX_free(md);
-    if (failed) return false;  // a read error would hash a truncated file
-#endif
-
-    bytes_to_hex(hash, 32, hex_out);
-    return true;
-}
-
-bool sha256_head_hex(const char *path, size_t bytes, char hex_out[65]) {
+/* SHA-256 of up to `bytes` bytes of path; block devices only when allow_blk. *done gets the count hashed. */
+static bool sha256_path_hex(const char *path, bool allow_blk, size_t bytes, char hex_out[65], size_t *done) {
     if (!path || !hex_out) return false;
-    // O_NONBLOCK + fstat: allow regular files and block devices, refuse directories and planted FIFOs.
+    // O_NONBLOCK + fstat: a FIFO planted on the target must not hang the open; it is then refused here.
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) return false;
     struct stat st;
-    FILE *fp = (fstat(fd, &st) == 0 && (S_ISREG(st.st_mode) || S_ISBLK(st.st_mode))) ? fdopen(fd, "rb") : NULL;
+    FILE *fp = (fstat(fd, &st) == 0 && (S_ISREG(st.st_mode) || (allow_blk && S_ISBLK(st.st_mode))))
+                   ? fdopen(fd, "rb") : NULL;
     if (!fp) {
         close(fd);
         return false;
     }
 
-    uint8_t hash[32];
-    size_t done = 0, n;
+    uint8_t hash[32], buf[65536];
+    size_t n;
+    bool ok = true;
+    *done = 0;
 #ifdef __EMSCRIPTEN__
     sha256_ctx_t ctx;
     sha256_init(&ctx);
-    uint8_t buf[65536];
-    while (done < bytes && (n = fread(buf, 1, bytes - done < sizeof(buf) ? bytes - done : sizeof(buf), fp)) > 0) {
-        sha256_update(&ctx, buf, n);
-        done += n;
-    }
-    bool failed = ferror(fp) != 0;
-    fclose(fp);
-    if (failed) return false;
-    sha256_final(&ctx, hash);
 #else
     EVP_MD_CTX *md = EVP_MD_CTX_new();
-    if (!md || EVP_DigestInit_ex(md, EVP_sha256(), NULL) != 1) {
-        EVP_MD_CTX_free(md);
-        fclose(fp);
-        return false;
-    }
-
-    uint8_t buf[65536];
-    bool ok = true;
-    while (ok && done < bytes && (n = fread(buf, 1, bytes - done < sizeof(buf) ? bytes - done : sizeof(buf), fp)) > 0) {
+    ok = md && EVP_DigestInit_ex(md, EVP_sha256(), NULL) == 1;
+#endif
+    while (ok && *done < bytes && (n = fread(buf, 1, bytes - *done < sizeof(buf) ? bytes - *done : sizeof(buf), fp)) > 0) {
+#ifdef __EMSCRIPTEN__
+        sha256_update(&ctx, buf, n);
+#else
         ok = EVP_DigestUpdate(md, buf, n) == 1;
-        done += n;
+#endif
+        *done += n;
     }
-    bool failed = !ok || ferror(fp) != 0;
+    bool failed = !ok || ferror(fp) != 0;  // a read error would hash a truncated file
     fclose(fp);
-
+#ifdef __EMSCRIPTEN__
+    if (!failed) sha256_final(&ctx, hash);
+#else
     unsigned int hlen = 0;
     if (!failed) failed = EVP_DigestFinal_ex(md, hash, &hlen) != 1 || hlen != 32;
     EVP_MD_CTX_free(md);
-    if (failed) return false;
 #endif
-
+    if (failed) return false;
     bytes_to_hex(hash, 32, hex_out);
-    return done > 0;
+    return true;
+}
+
+bool sha256_file_hex(const char *file_path, char hex_out[65]) {
+    size_t done;
+    return sha256_path_hex(file_path, false, SIZE_MAX, hex_out, &done);
+}
+
+bool sha256_head_hex(const char *path, size_t bytes, char hex_out[65]) {
+    size_t done;
+    return sha256_path_hex(path, true, bytes, hex_out, &done) && done > 0;
 }
 
 /* MD5 (RFC 1321): only to compare against dpkg's md5sums lists, never as a security hash on its own. */
@@ -444,11 +413,26 @@ static int utf8_len(const unsigned char *p) {
     return n;
 }
 
+void str_scrub_controls(char *s) {
+    for (unsigned char *p = (unsigned char *)s; *p; p++) {
+        int n;
+        if ((*p < 0x20 && *p != '\t') || *p == 0x7F) *p = '?';
+        else if (*p < 0x80) continue;
+        else if ((n = utf8_len(p)) > 0) {
+            if (*p == 0xC2 && p[1] <= 0x9F) p[0] = p[1] = '?'; /* U+0080..U+009F: C1 controls */
+            p += n - 1;
+        } else if (*p <= 0x9F) *p = '?'; /* a bare 0x80..0x9F is CSI/OSC on an 8-bit terminal */
+    }
+}
+
 void json_write_string(FILE *fp, const char *s) {
     fputc('"', fp);
     for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
         int n;
         if (*p == '"' || *p == '\\') fprintf(fp, "\\%c", *p);
+        else if (*p == '\n') fputs("\\n", fp);
+        else if (*p == '\r') fputs("\\r", fp);
+        else if (*p == '\t') fputs("\\t", fp);
         else if (*p < 0x20 || *p == 0x7F) fprintf(fp, "\\u%04x", *p);
         else if (*p < 0x80) fputc(*p, fp);
         else if ((n = utf8_len(p)) > 0) p += fwrite(p, 1, (size_t)n, fp) - 1;

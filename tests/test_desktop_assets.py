@@ -288,6 +288,36 @@ class DesktopAssets(unittest.TestCase):
         self.assertLess(text.index("Amnesic RAM Mode"), text.index(title))
         self.assertLess(text.index(title), text.index("Console TUI Only"))
 
+    def test_write_blocker_trusts_iso_uuid_not_labels(self):
+        with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:
+            iso = f.read()
+        self.assertIn('printf \'%s\\n\' "${ISO_UUID}" > "${ROOTFS_DIR}/etc/bootle-live.uuid"', iso)
+        self.assertIn('chmod 0644 "${ROOTFS_DIR}/etc/bootle-live.uuid"', iso)
+        ro = os.path.join(ROOT, "assets", "udev", "bootle-ro")
+        with open(ro) as f:
+            text = f.read()
+        self.assertIn("/etc/bootle-live.uuid", text)
+        self.assertIn('lsblk -nro UUID "/dev/$disk"', text)
+        self.assertNotIn("BOOTLE_[A-Z]", text)
+        self.assertNotIn("persistence", text)
+        # toram with a forged BOOTLE_LIVE label and no matching UUID: the disk still goes read-only.
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "log")
+            stubs = {"findmnt": "", "lsblk": "echo 'BOOTLE_LIVE BOOTLE_LIVE'",
+                     "blockdev": 'echo "$@" >> ' + log}
+            for name, body in stubs.items():
+                with open(os.path.join(d, name), "w") as f:
+                    f.write("#!/bin/sh\n" + body + "\n")
+                os.chmod(os.path.join(d, name), 0o755)
+            env = dict(os.environ, PATH=d + ":/usr/bin:/bin")
+            subprocess.run(["sh", ro, "/dev/null"], env=env, check=True)  # not a block device: no-op
+            dev = next((p for p in ("/dev/loop0", "/dev/sda", "/dev/vda", "/dev/nvme0n1") if os.path.exists(p)), None)
+            if dev is None or os.path.exists("/etc/bootle-live.uuid"):
+                return
+            subprocess.run(["sh", ro, dev], env=env, check=True)
+            with open(log) as f:
+                self.assertEqual(f.read(), "--setro " + dev + "\n")
+
     def test_shell_syntax(self):
         for path in ("assets/xfce/bootle-desktop", "assets/xfce/xinitrc", "assets/xfce/bootle-reports",
                      "assets/xfce/bootle-display-autoresize", "assets/bootle-storage",

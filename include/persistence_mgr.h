@@ -93,6 +93,12 @@ bootle_error_t persistence_lock(persistence_mgr_t *mgr);
 bool persistence_mounted(const char *mountinfo_path, const char *dev_path);
 
 /**
+ * @brief Find mount point want in mountinfo: its major:minor into devnum and its mount source into src
+ *        (src may be NULL). Returns BOOTLE_OK, BOOTLE_ERR_NOT_FOUND, or BOOTLE_ERR_IO when mountinfo is unreadable.
+ */
+bootle_error_t persistence_mountinfo_find(const char *mountinfo_path, const char *want, char devnum[32], char src[256]);
+
+/**
  * @brief Write the storage state as one JSON object and a newline, for --storage-status and bootle-gui:
  *        {"state":"unlocked"|"locked"|"unavailable","dev","encrypted","mount_point","cases_dir","can_create"}.
  * @param can_create The caller's check that bootle-storage can make a BOOTLE_DATA partition here.
@@ -103,11 +109,6 @@ void persistence_write_status_json(FILE *fp, const persistence_mgr_t *mgr, bool 
  * @brief Check if persistence is currently unlocked and ready for writes.
  */
 bool persistence_is_unlocked(const persistence_mgr_t *mgr);
-
-/**
- * @brief Convert persistence state enum to human-readable string.
- */
-const char *persistence_state_to_string(persistence_state_t state);
 
 #ifdef __cplusplus
 }

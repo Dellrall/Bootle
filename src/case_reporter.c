@@ -43,24 +43,6 @@ static bool case_id_is_safe(const char *id) {
     return true;
 }
 
-/* Emit s as a quoted JSON string (RFC 8259 escaping). */
-static void json_put_string(FILE *fp, const char *s) {
-    fputc('"', fp);
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        switch (*p) {
-            case '"':  fputs("\\\"", fp); break;
-            case '\\': fputs("\\\\", fp); break;
-            case '\n': fputs("\\n", fp); break;
-            case '\r': fputs("\\r", fp); break;
-            case '\t': fputs("\\t", fp); break;
-            default:
-                if (*p < 0x20) fprintf(fp, "\\u%04x", *p);
-                else fputc(*p, fp);
-        }
-    }
-    fputc('"', fp);
-}
-
 /* Emit s inside a Markdown table code span: backticks, pipes and control chars would break the cell. */
 static void md_put_cell(FILE *fp, const char *s) {
     fputc('`', fp);
@@ -83,6 +65,18 @@ static bootle_error_t finish_report(FILE *fp, const char *filename) {
     return BOOTLE_OK;
 }
 
+/* O_EXCL | O_NOFOLLOW: an existing report or a planted symlink is refused, never followed or replaced. */
+static FILE *open_report_file(const char *filename, mode_t mode, const char *what) {
+    int fd = open(filename, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
+    FILE *fp = fd >= 0 ? fdopen(fd, "w") : NULL;
+    if (!fp) {
+        int e = errno;
+        if (fd >= 0) close(fd);
+        LOG_ERROR("Failed to create %s '%s': %s", what, filename, strerror(e));
+    }
+    return fp;
+}
+
 static char g_key_dir[256] = DEFAULT_PERSISTENCE_MOUNT "/keys";
 static char g_mountinfo_path[256] = "/proc/self/mountinfo";
 static char g_key_mountpoint[256] = DEFAULT_PERSISTENCE_MOUNT;
@@ -99,25 +93,13 @@ void case_report_set_mount_check(const char *mountinfo_path, const char *mountpo
              mountpoint ? mountpoint : DEFAULT_PERSISTENCE_MOUNT);
 }
 
-static bool mountpoint_is_mounted(const char *mountinfo_path, const char *want) {
-    if (!want || !want[0]) return true;
-    FILE *f = fopen(mountinfo_path, "re");
-    if (!f) return false;
-    char line[1024], mnt[512];
-    bool found = false;
-    while (!found && fgets(line, sizeof(line), f)) {
-        if (sscanf(line, "%*u %*u %*u:%*u %*s %511s", mnt) == 1 && strcmp(mnt, want) == 0)
-            found = true;
-    }
-    fclose(f);
-    return found;
-}
-
 // The USB's Ed25519 report key, made on first use. Kept outside the cases folder so sharing reports never leaks it.
 static EVP_PKEY *report_key(void) {
     // On the live ISO, /persistence exists as an empty directory in RAM even when BOOTLE_DATA is unmounted:
     // never generate an ephemeral RAM key that will fail verification against the USB's bootle_report_key.pub.
-    if (g_key_mountpoint[0] && !mountpoint_is_mounted(g_mountinfo_path, g_key_mountpoint)) return NULL;
+    char devnum[32];
+    if (g_key_mountpoint[0] && persistence_mountinfo_find(g_mountinfo_path, g_key_mountpoint, devnum, NULL) != BOOTLE_OK)
+        return NULL;
     char path[300];
     snprintf(path, sizeof(path), "%.255s/report_ed25519.pem", g_key_dir);
     FILE *fp = fopen(path, "r");
@@ -205,6 +187,15 @@ bootle_error_t case_report_sign_and_seal(const char *report_path, char sha256_se
     return BOOTLE_OK;
 }
 
+/* Close a finished report, hand back its path and seal it. */
+static bootle_error_t close_and_seal_report(FILE *fp, const char *filename, char *saved_path, size_t max_path) {
+    bootle_error_t err = finish_report(fp, filename);
+    if (err != BOOTLE_OK) return err;
+    snprintf(saved_path, max_path, "%s", filename);
+    char seal[65];
+    return case_report_sign_and_seal(filename, seal);
+}
+
 /* case_<id>_inspect.json beside the report: the first flagged file's bytes for bootle-gui's inspector.
  * Returns its bare name in name, or "" when there is nothing to write or it cannot be written. */
 static void write_inspect_file(const forensic_case_summary_t *summary, const char *output_dir, char name[80]) {
@@ -214,14 +205,8 @@ static void write_inspect_file(const forensic_case_summary_t *summary, const cha
     char base[80], filename[512];
     snprintf(base, sizeof(base), "case_%.50s_inspect.json", summary->case_id);
     snprintf(filename, sizeof(filename), "%.400s/%s", output_dir, base);
-    // O_EXCL never follows a symlink and never replaces an earlier case's file; 0600: raw bytes of a suspect file.
-    int fd = open(filename, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-    FILE *fp = fd >= 0 ? fdopen(fd, "w") : NULL;
-    if (!fp) {
-        if (fd >= 0) close(fd);
-        LOG_ERROR("Failed to create inspect file '%s': %s", filename, strerror(errno));
-        return;
-    }
+    FILE *fp = open_report_file(filename, 0600, "inspect file");  // 0600: raw bytes of a suspect file
+    if (!fp) return;
     inspect_write_json(s, fp);
     char seal[65];
     if (finish_report(fp, filename) == BOOTLE_OK && case_report_sign_and_seal(filename, seal) == BOOTLE_OK)
@@ -230,20 +215,20 @@ static void write_inspect_file(const forensic_case_summary_t *summary, const cha
 
 /* What the scan read, as on the TUI's Evidence page. */
 static void write_evidence(FILE *fp, const struct forensic_scan_report *r) {
-    fputs("\"target_dev\":", fp); json_put_string(fp, r->target_dev);
-    fputs(",\"scan_root\":", fp); json_put_string(fp, r->scan_root);
+    fputs("\"target_dev\":", fp); json_write_string(fp, r->target_dev);
+    fputs(",\"scan_root\":", fp); json_write_string(fp, r->scan_root);
     fprintf(fp, ",\"mounted\":%s,\"esp_dev\":", r->mounted ? "true" : "false");
-    json_put_string(fp, r->esp_dev);
+    json_write_string(fp, r->esp_dev);
     fprintf(fp, ",\"quarantined\":%d,\"quarantine_zip\":", r->quarantined);
-    json_put_string(fp, r->quarantine_zip);
-    fputs(",\"measured_note\":", fp); json_put_string(fp, r->measured_note);
+    json_write_string(fp, r->quarantine_zip);
+    fputs(",\"measured_note\":", fp); json_write_string(fp, r->measured_note);
     fprintf(fp, ",\"engines_read\":{\"MBR/VBR\":{\"sectors\":%d,\"vbrs\":%d,\"bootloader_name\":",
             r->mbr.sectors_scanned, r->mbr.vbr_scanned);
-    json_put_string(fp, r->mbr.mbr_info.bootloader_name ? r->mbr.mbr_info.bootloader_name : "");
+    json_write_string(fp, r->mbr.mbr_info.bootloader_name ? r->mbr.mbr_info.bootloader_name : "");
     fprintf(fp, "},\"UEFI ESP\":{\"efi_files\":%d},\"Kernel LKM\":{\"modules\":%d}", r->uefi.efi_files_scanned,
             r->kernel.modules_scanned);
     fprintf(fp, ",\"Initramfs\":{\"segments\":%d,\"compression\":", r->initramfs.segments_parsed);
-    json_put_string(fp, r->initramfs.compression);
+    json_write_string(fp, r->initramfs.compression);
     fprintf(fp, ",\"files\":%d,\"scripts\":%d},\"Preload/users\":{\"files\":%d}", r->initramfs.files_extracted,
             r->initramfs.scripts_audited, r->preload.files_scanned);
     fprintf(fp, ",\"Packages\":{\"packages_checked\":%d,\"files_checked\":%d,\"files_missing\":%d,\"files_unreadable\":%d}",
@@ -271,61 +256,58 @@ bootle_error_t case_report_generate_json(const forensic_case_summary_t *summary,
     write_inspect_file(summary, output_dir, inspect_name);
 
     // "x": an existing report is evidence and is never replaced.
-    FILE *fp = fopen(filename, "wx");
-    if (!fp) {
-        LOG_ERROR("Failed to create JSON case report '%s': %s", filename, strerror(errno));
-        return BOOTLE_ERR_IO;
-    }
+    FILE *fp = open_report_file(filename, 0666, "JSON case report");
+    if (!fp) return BOOTLE_ERR_IO;
 
     // One line, no indentation: the Markdown file is the human-readable copy.
     fprintf(fp, "{\"generator\":\"Bootle\",\"version\":\"%s\",\"git_hash\":\"%s\",\"case_metadata\":{",
             BOOTLE_VERSION_STRING, BOOTLE_GIT_HASH);
-    fputs("\"case_id\":", fp); json_put_string(fp, summary->case_id);
-    fputs(",\"timestamp\":", fp); json_put_string(fp, summary->timestamp);
-    fputs(",\"examiner\":", fp); json_put_string(fp, summary->examiner);
-    fputs(",\"evidence_number\":", fp); json_put_string(fp, summary->evidence_number);
-    fputs(",\"notes\":", fp); json_put_string(fp, summary->notes);
-    fputs(",\"target_disk\":", fp); json_put_string(fp, summary->target_disk);
-    fputs(",\"target_model\":", fp); json_put_string(fp, summary->target_model);
-    fputs(",\"target_serial\":", fp); json_put_string(fp, summary->target_serial);
-    fputs(",\"target_fs\":", fp); json_put_string(fp, summary->target_fs);
-    fputs(",\"target_first_mib_sha256_before\":", fp); json_put_string(fp, summary->head_before);
-    fputs(",\"target_first_mib_sha256_after\":", fp); json_put_string(fp, summary->head_after);
-    fputs(",\"volatility_file\":", fp); json_put_string(fp, summary->volatility_file);
+    fputs("\"case_id\":", fp); json_write_string(fp, summary->case_id);
+    fputs(",\"timestamp\":", fp); json_write_string(fp, summary->timestamp);
+    fputs(",\"examiner\":", fp); json_write_string(fp, summary->examiner);
+    fputs(",\"evidence_number\":", fp); json_write_string(fp, summary->evidence_number);
+    fputs(",\"notes\":", fp); json_write_string(fp, summary->notes);
+    fputs(",\"target_disk\":", fp); json_write_string(fp, summary->target_disk);
+    fputs(",\"target_model\":", fp); json_write_string(fp, summary->target_model);
+    fputs(",\"target_serial\":", fp); json_write_string(fp, summary->target_serial);
+    fputs(",\"target_fs\":", fp); json_write_string(fp, summary->target_fs);
+    fputs(",\"target_first_mib_sha256_before\":", fp); json_write_string(fp, summary->head_before);
+    fputs(",\"target_first_mib_sha256_after\":", fp); json_write_string(fp, summary->head_after);
+    fputs(",\"volatility_file\":", fp); json_write_string(fp, summary->volatility_file);
     fprintf(fp, ",\"volatility_suspicious_rows\":%d", summary->volatility_file[0] ? summary->volatility_rows : 0);
     fprintf(fp, "},\"findings_summary\":{\"total_threats\":%d,\"highest_severity\":", summary->total_threats);
-    json_put_string(fp, summary->highest_severity);
+    json_write_string(fp, summary->highest_severity);
     fprintf(fp, ",\"mbr_bootkit_threats\":%d,\"kernel_lkm_threats\":%d,\"uefi_bootkit_threats\":%d,"
                 "\"initramfs_script_threats\":%d,\"userland_preload_threats\":%d,\"package_integrity_threats\":%d,"
                 "\"windows_boot_threats\":%d},",
             summary->mbr_threats_count, summary->kernel_threats_count, summary->uefi_threats_count,
             summary->initramfs_threats_count, summary->preload_threats_count, summary->pkg_threats_count,
             summary->winboot_threats_count);
-    fputs("\"verdict\":", fp); json_put_string(fp, summary->verdict);
+    fputs("\"verdict\":", fp); json_write_string(fp, summary->verdict);
     fputs(",\"module_status\":{", fp);
     for (int i = 0; i < SCAN_MOD_COUNT; i++) {
         if (i) fputc(',', fp);
-        json_put_string(fp, forensic_scan_module_name((scan_module_id_t)i));
+        json_write_string(fp, forensic_scan_module_name((scan_module_id_t)i));
         fputc(':', fp);
-        json_put_string(fp, summary->module_status[i]);
+        json_write_string(fp, summary->module_status[i]);
     }
     fputs("},\"module_notes\":{", fp);
     for (int i = 0; i < SCAN_MOD_COUNT; i++) {
         if (i) fputc(',', fp);
-        json_put_string(fp, forensic_scan_module_name((scan_module_id_t)i));
+        json_write_string(fp, forensic_scan_module_name((scan_module_id_t)i));
         fputc(':', fp);
-        json_put_string(fp, summary->module_note[i]);
+        json_write_string(fp, summary->module_note[i]);
     }
     fputs("},\"findings\":[", fp);
     scan_finding_t f;
     for (int i = 0; summary->scan && forensic_scan_finding(summary->scan, i, &f); i++) {
-        fputs(i ? ",{\"engine\":" : "{\"engine\":", fp); json_put_string(fp, forensic_scan_module_name(f.engine));
-        fputs(",\"severity\":", fp); json_put_string(fp, bootle_severity_str(f.severity));
-        fputs(",\"name\":", fp); json_put_string(fp, f.name);
-        fputs(",\"where\":", fp); json_put_string(fp, f.where);
-        fputs(",\"rule\":", fp); json_put_string(fp, f.rule);
-        fputs(",\"hash\":", fp); json_put_string(fp, f.hash);
-        fputs(",\"detail\":", fp); json_put_string(fp, f.detail);
+        fputs(i ? ",{\"engine\":" : "{\"engine\":", fp); json_write_string(fp, forensic_scan_module_name(f.engine));
+        fputs(",\"severity\":", fp); json_write_string(fp, bootle_severity_str(f.severity));
+        fputs(",\"name\":", fp); json_write_string(fp, f.name);
+        fputs(",\"where\":", fp); json_write_string(fp, f.where);
+        fputs(",\"rule\":", fp); json_write_string(fp, f.rule);
+        fputs(",\"hash\":", fp); json_write_string(fp, f.hash);
+        fputs(",\"detail\":", fp); json_write_string(fp, f.detail);
         fputc('}', fp);
     }
     fputs("],\"host_firmware\":", fp);
@@ -336,9 +318,9 @@ bootle_error_t case_report_generate_json(const forensic_case_summary_t *summary,
                 summary->firmware.uefi_boot ? "true" : "false");
         for (int i = 0; i < FW_CHECK_COUNT; i++) {
             const fw_check_t *c = &summary->firmware.checks[i];
-            fputs(i ? ",{\"name\":" : "{\"name\":", fp); json_put_string(fp, firmware_check_name((fw_check_id_t)i));
-            fputs(",\"result\":", fp); json_put_string(fp, firmware_result_str(c->result));
-            fputs(",\"detail\":", fp); json_put_string(fp, c->detail);
+            fputs(i ? ",{\"name\":" : "{\"name\":", fp); json_write_string(fp, firmware_check_name((fw_check_id_t)i));
+            fputs(",\"result\":", fp); json_write_string(fp, firmware_result_str(c->result));
+            fputs(",\"detail\":", fp); json_write_string(fp, c->detail);
             fputc('}', fp);
         }
         fputs("]}", fp);
@@ -351,16 +333,10 @@ bootle_error_t case_report_generate_json(const forensic_case_summary_t *summary,
     } else {
         fputs("null", fp);
     }
-    fputs(",\"inspect_file\":", fp); json_put_string(fp, inspect_name);
+    fputs(",\"inspect_file\":", fp); json_write_string(fp, inspect_name);
     fputs("}\n", fp);
 
-    bootle_error_t err = finish_report(fp, filename);
-    if (err != BOOTLE_OK) return err;
-
-    snprintf(saved_path, max_path, "%s", filename);
-
-    char seal[65];
-    return case_report_sign_and_seal(filename, seal);
+    return close_and_seal_report(fp, filename, saved_path, max_path);
 }
 
 static int summary_module_threats(const forensic_case_summary_t *s, scan_module_id_t id) {
@@ -389,11 +365,8 @@ bootle_error_t case_report_generate_markdown(const forensic_case_summary_t *summ
     char filename[512];
     snprintf(filename, sizeof(filename), "%.400s/case_%.50s.md", output_dir, summary->case_id);
 
-    FILE *fp = fopen(filename, "wx");
-    if (!fp) {
-        LOG_ERROR("Failed to create Markdown case report '%s': %s", filename, strerror(errno));
-        return BOOTLE_ERR_IO;
-    }
+    FILE *fp = open_report_file(filename, 0666, "Markdown case report");
+    if (!fp) return BOOTLE_ERR_IO;
 
     fputs("# Bootle case ", fp); md_put_cell(fp, summary->case_id);
     fputs("\n\n", fp); md_put_cell(fp, summary->timestamp);
@@ -455,13 +428,7 @@ bootle_error_t case_report_generate_markdown(const forensic_case_summary_t *summ
         }
     }
 
-    bootle_error_t err = finish_report(fp, filename);
-    if (err != BOOTLE_OK) return err;
-
-    snprintf(saved_path, max_path, "%s", filename);
-
-    char seal[65];
-    return case_report_sign_and_seal(filename, seal);
+    return close_and_seal_report(fp, filename, saved_path, max_path);
 }
 
 /* Emit s as HTML text: every untrusted byte that can open a tag or attribute is an entity, control chars a space. */
@@ -536,14 +503,8 @@ bootle_error_t case_report_generate_html(const forensic_case_summary_t *summary,
     char filename[512];
     snprintf(filename, sizeof(filename), "%.400s/case_%.50s.html", output_dir, summary->case_id);
 
-    // O_EXCL | O_NOFOLLOW: an existing report or a planted symlink is refused, never followed or replaced.
-    int fd = open(filename, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
-    FILE *fp = fd >= 0 ? fdopen(fd, "w") : NULL;
-    if (!fp) {
-        if (fd >= 0) close(fd);
-        LOG_ERROR("Failed to create HTML case report '%s': %s", filename, strerror(errno));
-        return BOOTLE_ERR_IO;
-    }
+    FILE *fp = open_report_file(filename, 0644, "HTML case report");
+    if (!fp) return BOOTLE_ERR_IO;
 
     // No script, no external URL: one file that opens offline and prints cleanly.
     fputs("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
@@ -630,11 +591,5 @@ bootle_error_t case_report_generate_html(const forensic_case_summary_t *summary,
     }
     fputs("</main></body></html>\n", fp);
 
-    bootle_error_t err = finish_report(fp, filename);
-    if (err != BOOTLE_OK) return err;
-
-    snprintf(saved_path, max_path, "%s", filename);
-
-    char seal[65];
-    return case_report_sign_and_seal(filename, seal);
+    return close_and_seal_report(fp, filename, saved_path, max_path);
 }

@@ -10,6 +10,7 @@
 #endif
 
 #include "bootle.h"
+#include "crypto_utils.h"
 #include "logger.h"
 #include "version.h"
 #include "persistence_mgr.h"
@@ -32,6 +33,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 
@@ -40,11 +42,6 @@
 #define EXIT_INCOMPLETE 2
 #define EXIT_SUSPICIOUS 3
 
-void bootle_context_init(bootle_context_t *ctx) {
-    if (!ctx) return;
-    memset(ctx, 0, sizeof(*ctx));
-    ctx->mode = BOOTLE_MODE_TUI;
-}
 static void print_banner(void) {
     static const char *const logo[] = {
         "######    #####    #####   ########   ##### ",
@@ -289,16 +286,20 @@ static void write_reports(const bootle_context_t *ctx, const forensic_scan_repor
         else if (vol < 0 && strcmp(sum.verdict, "CLEAN") == 0) snprintf(sum.verdict, sizeof(sum.verdict), "INCOMPLETE");
     }
 
-    char path[512];
-    bootle_error_t e = case_report_generate_json(&sum, dir, path, sizeof(path));
-    if (e == BOOTLE_OK) printf("JSON report:     %s\n", path);
-    else fprintf(stderr, "Failed to write JSON report to %s (error %d)\n", dir, e);
-    e = case_report_generate_markdown(&sum, dir, path, sizeof(path));
-    if (e == BOOTLE_OK) printf("Markdown report: %s\n", path);
-    else fprintf(stderr, "Failed to write Markdown report to %s (error %d)\n", dir, e);
-    e = case_report_generate_html(&sum, dir, path, sizeof(path));
-    if (e == BOOTLE_OK) printf("HTML report:     %s\n", path);
-    else fprintf(stderr, "Failed to write HTML report to %s (error %d)\n", dir, e);
+    static const struct {
+        bootle_error_t (*gen)(const forensic_case_summary_t *, const char *, char *, size_t);
+        const char *label, *name;
+    } REPORTS[] = {
+        {case_report_generate_json, "JSON report:     ", "JSON"},
+        {case_report_generate_markdown, "Markdown report: ", "Markdown"},
+        {case_report_generate_html, "HTML report:     ", "HTML"},
+    };
+    for (size_t i = 0; i < sizeof(REPORTS) / sizeof(REPORTS[0]); i++) {
+        char path[512];
+        bootle_error_t e = REPORTS[i].gen(&sum, dir, path, sizeof(path));
+        if (e == BOOTLE_OK) printf("%s%s\n", REPORTS[i].label, path);
+        else fprintf(stderr, "Failed to write %s report to %s (error %d)\n", REPORTS[i].name, dir, e);
+    }
 }
 
 #define VOL_MAX_BYTES (64u * 1024u * 1024u)
@@ -307,7 +308,7 @@ static void write_reports(const bootle_context_t *ctx, const forensic_scan_repor
 /* Volatility 3 JSON from a memory image of the suspect host: flagged rows count as threats.
  * Returns rows flagged, or -1 if the file is unreadable or not Volatility JSON. */
 static int ingest_volatility(const char *path) {
-    FILE *fp = fopen(path, "rb");
+    FILE *fp = fopen_regular(path);
     char *buf = fp ? malloc(VOL_MAX_BYTES + 1) : NULL;
     size_t len = buf ? fread(buf, 1, VOL_MAX_BYTES + 1, fp) : 0;
     bool bad = !buf || ferror(fp) || len > VOL_MAX_BYTES;
@@ -362,8 +363,15 @@ static void run_expert_firmware(const char *dir) {
     free(nv);
 
     char image[600], hex[65];
-    snprintf(image, sizeof(image), "%s/spi_flash.bin", dir[0] ? dir : "/tmp");
+    snprintf(image, sizeof(image), "%s/spi_flash.bin", dir[0] ? dir : "/tmp/bootle_spi");
     bool bios_only = false;
+    struct stat st;
+    // No -p: a root-owned 0700 dir, so no other user can pre-plant a symlink at the dump path.
+    if (!dir[0] && (disk_ensure_private_dir("/tmp/bootle_spi") != BOOTLE_OK ||
+                    (unlink(image) != 0 && errno != ENOENT) || lstat(image, &st) == 0 || errno != ENOENT)) {
+        printf("SPI flash: refusing unsafe dump path %s\n", image);
+        return;
+    }
     bootle_error_t e = firmware_spi_dump(image, hex, &bios_only);
     if (e == BOOTLE_OK)
         printf("SPI flash: saved %s%s\n  SHA-256 %s\n  Compare it with the vendor's firmware image for this model.\n", image,
@@ -561,8 +569,7 @@ static void print_dry_run(const bootle_context_t *ctx) {
 }
 
 int main(int argc, char *argv[]) {
-    bootle_context_t ctx;
-    bootle_context_init(&ctx);
+    bootle_context_t ctx = {.mode = BOOTLE_MODE_TUI};
     const char *no_mouse = getenv("BOOTLE_NO_MOUSE");
     ctx.no_mouse = no_mouse && strcmp(no_mouse, "1") == 0;
     bool list_drives = false;
@@ -613,9 +620,33 @@ int main(int argc, char *argv[]) {
         {0, 0, 0, 0}
     };
 
+    /* Options that only copy their argument into a ctx field. */
+    const struct { int opt; char *dst; size_t len; } str_opts[] = {
+        {'t', ctx.target_dev, sizeof(ctx.target_dev)},
+        {'s', ctx.target_rootfs, sizeof(ctx.target_rootfs)},
+        {'p', ctx.persistence_dir, sizeof(ctx.persistence_dir)},
+        {'B', ctx.baseline_out, sizeof(ctx.baseline_out)},
+        {'C', ctx.baseline_in, sizeof(ctx.baseline_in)},
+        {'F', ctx.bodyfile_out, sizeof(ctx.bodyfile_out)},
+        {'H', ctx.hashlist_out, sizeof(ctx.hashlist_out)},
+        {'L', ctx.volatility_in, sizeof(ctx.volatility_in)},
+        {'A', ctx.acquire_out, sizeof(ctx.acquire_out)},
+        {'D', ctx.undelete_out, sizeof(ctx.undelete_out)},
+        {'I', ctx.case_id, sizeof(ctx.case_id)},
+        {'E', ctx.examiner, sizeof(ctx.examiner)},
+        {'N', ctx.evidence_number, sizeof(ctx.evidence_number)},
+        {'O', ctx.notes, sizeof(ctx.notes)},
+    };
+
     int opt;
     int option_index = 0;
     while ((opt = getopt_long(argc, argv, "hvcdmt:s:p:uVxq", long_options, &option_index)) != -1) {
+        size_t k = 0;
+        while (k < sizeof(str_opts) / sizeof(str_opts[0]) && str_opts[k].opt != opt) k++;
+        if (k < sizeof(str_opts) / sizeof(str_opts[0])) {
+            snprintf(str_opts[k].dst, str_opts[k].len, "%s", optarg);
+            continue;
+        }
         switch (opt) {
             case 'h':
                 print_help(argv[0]);
@@ -647,15 +678,6 @@ int main(int argc, char *argv[]) {
             case 'm':
                 ctx.mock_drives = true;
                 break;
-            case 't':
-                snprintf(ctx.target_dev, sizeof(ctx.target_dev), "%s", optarg);
-                break;
-            case 's':
-                snprintf(ctx.target_rootfs, sizeof(ctx.target_rootfs), "%s", optarg);
-                break;
-            case 'p':
-                snprintf(ctx.persistence_dir, sizeof(ctx.persistence_dir), "%s", optarg);
-                break;
             case 'V':
                 ctx.verbose = true;
                 break;
@@ -664,39 +686,6 @@ int main(int argc, char *argv[]) {
                 break;
             case 'q':
                 ctx.quarantine = true;
-                break;
-            case 'B':
-                snprintf(ctx.baseline_out, sizeof(ctx.baseline_out), "%s", optarg);
-                break;
-            case 'C':
-                snprintf(ctx.baseline_in, sizeof(ctx.baseline_in), "%s", optarg);
-                break;
-            case 'F':
-                snprintf(ctx.bodyfile_out, sizeof(ctx.bodyfile_out), "%s", optarg);
-                break;
-            case 'H':
-                snprintf(ctx.hashlist_out, sizeof(ctx.hashlist_out), "%s", optarg);
-                break;
-            case 'L':
-                snprintf(ctx.volatility_in, sizeof(ctx.volatility_in), "%s", optarg);
-                break;
-            case 'A':
-                snprintf(ctx.acquire_out, sizeof(ctx.acquire_out), "%s", optarg);
-                break;
-            case 'D':
-                snprintf(ctx.undelete_out, sizeof(ctx.undelete_out), "%s", optarg);
-                break;
-            case 'I':
-                snprintf(ctx.case_id, sizeof(ctx.case_id), "%s", optarg);
-                break;
-            case 'E':
-                snprintf(ctx.examiner, sizeof(ctx.examiner), "%s", optarg);
-                break;
-            case 'N':
-                snprintf(ctx.evidence_number, sizeof(ctx.evidence_number), "%s", optarg);
-                break;
-            case 'O':
-                snprintf(ctx.notes, sizeof(ctx.notes), "%s", optarg);
                 break;
             case 'M':
                 ctx.no_mouse = true;

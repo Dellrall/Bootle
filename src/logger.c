@@ -114,6 +114,7 @@ void log_message(log_level_t level, const char *fmt, ...) {
     va_start(args, fmt);
     vsnprintf(msg_buf, sizeof(msg_buf), fmt, args);
     va_end(args);
+    str_scrub_controls(msg_buf); // logged disk text must not reach a terminal as escape codes
 
     // 1. Console only when no UI callback owns the screen (raw stderr would paint over the TUI)
     if (!g_callback) {

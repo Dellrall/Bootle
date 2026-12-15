@@ -60,66 +60,6 @@ static void sigpipe_restore(const sigset_t *old) {
     pthread_sigmask(SIG_SETMASK, old, NULL);
 }
 
-bootle_error_t disk_exec_argv(const char *const argv[], const char *stdin_data, size_t stdin_len, int *exit_status) {
-    if (exit_status) *exit_status = -1;
-    if (!argv || !argv[0]) return BOOTLE_ERR_INVALID_ARG;
-
-    int pfd[2] = {-1, -1};
-    if (stdin_data && pipe2(pfd, O_CLOEXEC) != 0) return BOOTLE_ERR_IO;
-
-    pid_t pid = fork();
-    if (pid < 0) {
-        if (stdin_data) { close(pfd[0]); close(pfd[1]); }
-        return BOOTLE_ERR_GENERIC;
-    }
-    if (pid == 0) {
-        if (stdin_data) {
-            close(pfd[1]);
-            if (dup2(pfd[0], STDIN_FILENO) < 0) _exit(126);
-            close(pfd[0]);
-        }
-        int devnull = open("/dev/null", O_RDWR);
-        if (devnull >= 0) {
-            dup2(devnull, STDOUT_FILENO);
-            dup2(devnull, STDERR_FILENO);
-            if (devnull > STDERR_FILENO) close(devnull);
-        }
-        execvp(argv[0], (char *const *)argv);
-        _exit(127);
-    }
-
-    if (stdin_data) {
-        close(pfd[0]);
-        sigset_t old;
-        sigpipe_block(&old);
-        size_t off = 0;
-        while (off < stdin_len) {
-            ssize_t w = write(pfd[1], stdin_data + off, stdin_len - off);
-            if (w < 0) {
-                if (errno == EINTR) continue;
-                break;
-            }
-            off += (size_t)w;
-        }
-        close(pfd[1]);
-        sigpipe_restore(&old);
-    }
-
-    int status = 0;
-    pid_t r;
-    do {
-        r = waitpid(pid, &status, 0);
-    } while (r < 0 && errno == EINTR);
-    if (r < 0) return BOOTLE_ERR_GENERIC;
-
-    if (!WIFEXITED(status)) return BOOTLE_ERR_GENERIC;
-    int code = WEXITSTATUS(status);
-    if (exit_status) *exit_status = code;
-    if (code == 0) return BOOTLE_OK;
-    if (code == 127) return BOOTLE_ERR_NOT_FOUND;
-    return BOOTLE_ERR_GENERIC;
-}
-
 /* Limits for a child that parses suspect data: CPU time, address space, no files written, no core,
    no privilege gain, no network, and not root. Returns false if any step fails; the child must then not exec. */
 #define EXEC_SANDBOX_CPU_SECONDS 60
@@ -138,11 +78,14 @@ static bool exec_sandbox_child(void) {
     return prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0;
 }
 
-static bootle_error_t exec_capture(const char *const argv[], const uint8_t *stdin_data, size_t stdin_len,
-                                  uint8_t **out, size_t *out_len, size_t max_out, bool sandbox) {
+/* Run argv with stdin_data on its stdin. out NULL: stdout is drained and dropped, a failing exit is
+   BOOTLE_ERR_GENERIC; otherwise stdout (at most max_out bytes) is returned and a failing exit is CORRUPT_DATA. */
+static bootle_error_t exec_run(const char *const argv[], const uint8_t *stdin_data, size_t stdin_len, uint8_t **out,
+                               size_t *out_len, size_t max_out, bool sandbox, int *exit_status) {
     if (out) *out = NULL;
     if (out_len) *out_len = 0;
-    if (!argv || !argv[0] || !out || !out_len || (!stdin_data && stdin_len > 0)) return BOOTLE_ERR_INVALID_ARG;
+    if (exit_status) *exit_status = -1;
+    if (!argv || !argv[0] || !out != !out_len || (!stdin_data && stdin_len > 0)) return BOOTLE_ERR_INVALID_ARG;
 
     int in_pfd[2], out_pfd[2];
     if (pipe2(in_pfd, O_CLOEXEC) != 0) return BOOTLE_ERR_IO;
@@ -187,7 +130,7 @@ static bootle_error_t exec_capture(const char *const argv[], const uint8_t *stdi
     }
 
     size_t limit = max_out < SIZE_MAX ? max_out + 1 : SIZE_MAX;
-    uint8_t *buf = NULL;
+    uint8_t *buf = NULL, sink[4096];
     size_t cap = 0, used = 0, woff = 0;
     bootle_error_t err = BOOTLE_OK;
 
@@ -214,7 +157,7 @@ static bootle_error_t exec_capture(const char *const argv[], const uint8_t *stdi
         }
 
         if (pfds[0].revents) {
-            if (used == cap) {
+            if (out && used == cap) {
                 size_t ncap = cap == 0 ? 65536 : (cap > limit / 2 ? limit : cap * 2);
                 if (ncap > limit) ncap = limit;
                 uint8_t *nb = (uint8_t *)realloc(buf, ncap);
@@ -225,8 +168,8 @@ static bootle_error_t exec_capture(const char *const argv[], const uint8_t *stdi
                 buf = nb;
                 cap = ncap;
             }
-            ssize_t r = read(rfd, buf + used, cap - used);
-            if (r > 0) {
+            ssize_t r = out ? read(rfd, buf + used, cap - used) : read(rfd, sink, sizeof(sink));
+            if (r > 0 && out) {
                 used += (size_t)r;
                 if (used > max_out) {
                     LOG_ERROR("'%s' output exceeds %zu byte limit; aborting (decompression bomb guard)", argv[0], max_out);
@@ -236,7 +179,7 @@ static bootle_error_t exec_capture(const char *const argv[], const uint8_t *stdi
             } else if (r == 0) {
                 close(rfd);
                 rfd = -1;
-            } else if (errno != EINTR && errno != EAGAIN) {
+            } else if (r < 0 && errno != EINTR && errno != EAGAIN) {
                 err = BOOTLE_ERR_IO;
                 break;
             }
@@ -255,22 +198,30 @@ static bootle_error_t exec_capture(const char *const argv[], const uint8_t *stdi
     sigpipe_restore(&old);
 
     if (err == BOOTLE_OK) {
+        if (wr >= 0 && WIFEXITED(status) && exit_status) *exit_status = WEXITSTATUS(status);
         if (wr < 0) err = BOOTLE_ERR_GENERIC;
         else if (WIFEXITED(status) && WEXITSTATUS(status) == 127) err = BOOTLE_ERR_NOT_FOUND;
-        else if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) err = BOOTLE_ERR_CORRUPT_DATA;
+        else if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) err = out ? BOOTLE_ERR_CORRUPT_DATA : BOOTLE_ERR_GENERIC;
     }
     if (err != BOOTLE_OK) {
         free(buf);
         return err;
     }
-    *out = buf;
-    *out_len = used;
+    if (out) {
+        *out = buf;
+        *out_len = used;
+    }
     return BOOTLE_OK;
+}
+
+bootle_error_t disk_exec_argv(const char *const argv[], const char *stdin_data, size_t stdin_len, int *exit_status) {
+    return exec_run(argv, (const uint8_t *)stdin_data, stdin_data ? stdin_len : 0, NULL, NULL, 0, false, exit_status);
 }
 
 bootle_error_t disk_exec_capture(const char *const argv[], const uint8_t *stdin_data, size_t stdin_len,
                                 uint8_t **out, size_t *out_len, size_t max_out) {
-    return exec_capture(argv, stdin_data, stdin_len, out, out_len, max_out, true);
+    if (!out || !out_len) return BOOTLE_ERR_INVALID_ARG;
+    return exec_run(argv, stdin_data, stdin_len, out, out_len, max_out, true, NULL);
 }
 
 bootle_error_t disk_ensure_private_dir(const char *path) {
@@ -364,203 +315,110 @@ static void trim_trailing_spaces(char *str) {
     }
 }
 
+static void build_dev_path(const char *dev_path, char *out, size_t out_size) {
+    if (dev_path[0] == '/') {
+        snprintf(out, out_size, "%.255s", dev_path);
+    } else {
+        snprintf(out, out_size, "/dev/%.250s", dev_path);
+    }
+}
+
+/* One superblock signature: magic (and an optional second magic) inside the block read at off. The label is
+   fixed text, or label_len raw bytes at label_at (0: none). Rows are tried in order; the first hit wins. */
+typedef struct {
+    off_t off;
+    uint16_t at;
+    const char *magic;
+    size_t mlen;
+    uint16_t at2;
+    const char *magic2;
+    size_t mlen2;
+    const char *fs;
+    const char *label;
+    uint16_t label_at, label_len;
+} fs_probe_t;
+
+#define MAG(s) s, sizeof(s) - 1
+static const fs_probe_t FS_PROBES[] = {
+    // LVM physical volume: "LABELONE" label in sector 1, type "LVM2 001" at byte 24 of it
+    {512, 0, MAG("LABELONE"), 24, MAG("LVM2 001"), "LVM2_member", "LVM Physical Volume", 0, 0},
+    // Linux md RAID member, superblock v1.1 (offset 0) or v1.2 (offset 4 KiB): magic 0xa92b4efc, set_name at 32.
+    // shortcut: v0.90 and v1.0 keep the superblock at the end of the device and are not probed; add them if seen.
+    {0, 0, MAG("\xfc\x4e\x2b\xa9"), 0, MAG(""), "linux_raid_member", NULL, 32, 32},
+    {4096, 0, MAG("\xfc\x4e\x2b\xa9"), 0, MAG(""), "linux_raid_member", NULL, 32, 32},
+    {0, 0, MAG("LUKS\xba\xbe\x00\x02"), 0, MAG(""), "crypto_LUKS", "Encrypted Volume (LUKS2)", 0, 0},
+    {0, 0, MAG("LUKS\xba\xbe"), 0, MAG(""), "crypto_LUKS", "Encrypted Volume (LUKS1)", 0, 0},
+    {0, 0, MAG("XFSB"), 0, MAG(""), "xfs", NULL, 108, 12},
+    // BitLocker replaces the NTFS OEM ID with "-FVE-FS-"; the volume cannot be read without its key.
+    {0, 3, MAG("-FVE-FS-"), 0, MAG(""), "BitLocker", "Encrypted Volume (BitLocker)", 0, 0},
+    {0, 3, MAG("NTFS    "), 0, MAG(""), "ntfs", NULL, 0, 0},
+    {0, 54, MAG("FAT12   "), 510, MAG("\x55\xaa"), "vfat", NULL, 43, 11},
+    {0, 54, MAG("FAT16   "), 510, MAG("\x55\xaa"), "vfat", NULL, 43, 11},
+    {0, 82, MAG("FAT32   "), 510, MAG("\x55\xaa"), "vfat", NULL, 71, 11},
+    {1024, 56, MAG("\x53\xef"), 0, MAG(""), "ext4", NULL, 120, 16},   // ext2/3/4: 0xEF53 little-endian
+    {32768, 1, MAG("CD001"), 0, MAG(""), "iso9660", NULL, 40, 32},
+    {65536, 64, MAG("_BHRfS_M"), 0, MAG(""), "btrfs", NULL, 299, 255},
+};
+#undef MAG
+
+static bool probe_match(int fd, const fs_probe_t *p, uint8_t *buf, size_t size) {
+    size_t need = p->label_at + p->label_len;
+    if (p->at + p->mlen > need) need = p->at + p->mlen;
+    if (p->at2 + p->mlen2 > need) need = p->at2 + p->mlen2;
+    return need <= size && pread(fd, buf, need, p->off) == (ssize_t)need && memcmp(buf + p->at, p->magic, p->mlen) == 0 &&
+           memcmp(buf + p->at2, p->magic2, p->mlen2) == 0;
+}
+
 bootle_error_t disk_probe_fs_magic(const char *dev_path, char *fs_buf, size_t fs_buf_size, char *label_buf, size_t label_buf_size) {
     if (!dev_path || !fs_buf || fs_buf_size == 0) return BOOTLE_ERR_INVALID_ARG;
     fs_buf[0] = '\0';
     if (label_buf && label_buf_size > 0) label_buf[0] = '\0';
 
     char full_dev[256];
-    if (dev_path[0] == '/') {
-        snprintf(full_dev, sizeof(full_dev), "%s", dev_path);
-    } else {
-        snprintf(full_dev, sizeof(full_dev), "/dev/%s", dev_path);
-    }
-
+    build_dev_path(dev_path, full_dev, sizeof(full_dev));
     int fd = open(full_dev, O_RDONLY);
-    if (fd < 0) {
-        return BOOTLE_ERR_IO;
-    }
+    if (fd < 0) return BOOTLE_ERR_IO;
 
-    // LVM physical volume: "LABELONE" label in sector 1, type "LVM2 001" at byte 24 of it
-    uint8_t sec1[32];
-    if (pread(fd, sec1, sizeof(sec1), 512) == (ssize_t)sizeof(sec1) &&
-        memcmp(sec1, "LABELONE", 8) == 0 && memcmp(&sec1[24], "LVM2 001", 8) == 0) {
-        snprintf(fs_buf, fs_buf_size, "LVM2_member");
-        if (label_buf && label_buf_size > 0) snprintf(label_buf, label_buf_size, "LVM Physical Volume");
+    uint8_t buf[1024];
+    for (size_t i = 0; i < sizeof(FS_PROBES) / sizeof(FS_PROBES[0]); i++) {
+        const fs_probe_t *p = &FS_PROBES[i];
+        if (!probe_match(fd, p, buf, sizeof(buf))) continue;
+        snprintf(fs_buf, fs_buf_size, "%s", p->fs);
+        if (label_buf && label_buf_size > 0) {
+            if (p->label) snprintf(label_buf, label_buf_size, "%s", p->label);
+            else snprintf(label_buf, label_buf_size, "%.*s", (int)p->label_len, (const char *)buf + p->label_at);
+            trim_trailing_spaces(label_buf);
+            str_scrub_controls(label_buf);  // a hostile label must not reach a terminal as escape codes
+        }
         close(fd);
         return BOOTLE_OK;
     }
-
-    // Linux md RAID member, superblock v1.1 (offset 0) or v1.2 (offset 4 KiB): magic 0xa92b4efc, set_name at 32.
-    // shortcut: v0.90 and v1.0 keep the superblock at the end of the device and are not probed; add them if seen.
-    for (off_t md_off = 0; md_off <= 4096; md_off += 4096) {
-        uint8_t md[64];
-        if (pread(fd, md, sizeof(md), md_off) == (ssize_t)sizeof(md) && memcmp(md, "\xfc\x4e\x2b\xa9", 4) == 0) {
-            snprintf(fs_buf, fs_buf_size, "linux_raid_member");
-            if (label_buf && label_buf_size > 0) snprintf(label_buf, label_buf_size, "%.32s", (const char *)&md[32]);
-            close(fd);
-            return BOOTLE_OK;
-        }
-    }
-
-    // 1. Probe Sector 0 (512 bytes): LUKS, XFS, NTFS, FAT
-    uint8_t sec0[512];
-    ssize_t n0 = pread(fd, sec0, sizeof(sec0), 0);
-    if (n0 == (ssize_t)sizeof(sec0)) {
-        // Check LUKS / LUKS2 container magic at offset 0 ("LUKS\xba\xbe")
-        if (memcmp(sec0, "LUKS\xba\xbe", 6) == 0) {
-            uint16_t luks_ver = (uint16_t)(((uint16_t)sec0[6] << 8) | (uint16_t)sec0[7]);
-            snprintf(fs_buf, fs_buf_size, "crypto_LUKS");
-            if (label_buf && label_buf_size > 0) {
-                snprintf(label_buf, label_buf_size, (luks_ver == 2) ? "Encrypted Volume (LUKS2)" : "Encrypted Volume (LUKS1)");
-            }
-            close(fd);
-            return BOOTLE_OK;
-        }
-
-        // Check XFS at offset 0 ("XFSB")
-        if (memcmp(sec0, "XFSB", 4) == 0) {
-            snprintf(fs_buf, fs_buf_size, "xfs");
-            if (label_buf && label_buf_size > 0) {
-                snprintf(label_buf, label_buf_size, "%.12s", (const char *)&sec0[108]);
-                trim_trailing_spaces(label_buf);
-            }
-            close(fd);
-            return BOOTLE_OK;
-        }
-
-        // BitLocker replaces the NTFS OEM ID with "-FVE-FS-"; the volume cannot be read without its key.
-        if (memcmp(&sec0[3], "-FVE-FS-", 8) == 0) {
-            snprintf(fs_buf, fs_buf_size, "BitLocker");
-            if (label_buf && label_buf_size > 0) snprintf(label_buf, label_buf_size, "Encrypted Volume (BitLocker)");
-            close(fd);
-            return BOOTLE_OK;
-        }
-
-        // Check NTFS at offset 3 ("NTFS    ")
-        if (memcmp(&sec0[3], "NTFS    ", 8) == 0) {
-            snprintf(fs_buf, fs_buf_size, "ntfs");
-            close(fd);
-            return BOOTLE_OK;
-        }
-
-        // Check FAT / VFAT
-        if (sec0[510] == 0x55 && sec0[511] == 0xAA) {
-            if (memcmp(&sec0[54], "FAT12   ", 8) == 0 || memcmp(&sec0[54], "FAT16   ", 8) == 0) {
-                snprintf(fs_buf, fs_buf_size, "vfat");
-                if (label_buf && label_buf_size > 0) {
-                    snprintf(label_buf, label_buf_size, "%.11s", (const char *)&sec0[43]);
-                    trim_trailing_spaces(label_buf);
-                }
-                close(fd);
-                return BOOTLE_OK;
-            }
-            if (memcmp(&sec0[82], "FAT32   ", 8) == 0) {
-                snprintf(fs_buf, fs_buf_size, "vfat");
-                if (label_buf && label_buf_size > 0) {
-                    snprintf(label_buf, label_buf_size, "%.11s", (const char *)&sec0[71]);
-                    trim_trailing_spaces(label_buf);
-                }
-                close(fd);
-                return BOOTLE_OK;
-            }
-        }
-    }
-
-    // 2. Probe Ext2 / Ext3 / Ext4 at offset 1024 (magic 0xEF53 at byte 56 inside superblock)
-    uint8_t ext_sb[1024];
-    ssize_t n_ext = pread(fd, ext_sb, sizeof(ext_sb), 1024);
-    if (n_ext == (ssize_t)sizeof(ext_sb)) {
-        uint16_t magic = (uint16_t)((uint16_t)ext_sb[56] | (uint16_t)((uint16_t)ext_sb[57] << 8));
-        if (magic == 0xEF53) {
-            snprintf(fs_buf, fs_buf_size, "ext4");
-            if (label_buf && label_buf_size > 0) {
-                snprintf(label_buf, label_buf_size, "%.16s", (const char *)&ext_sb[120]);
-                trim_trailing_spaces(label_buf);
-            }
-            close(fd);
-            return BOOTLE_OK;
-        }
-    }
-
-    // 3. Probe ISO9660 at offset 32768 (32 KB, Volume Descriptor "CD001" at byte 1)
-    uint8_t iso_buf[2048];
-    ssize_t n_iso = pread(fd, iso_buf, sizeof(iso_buf), 32768);
-    if (n_iso == (ssize_t)sizeof(iso_buf)) {
-        if (memcmp(&iso_buf[1], "CD001", 5) == 0) {
-            snprintf(fs_buf, fs_buf_size, "iso9660");
-            if (label_buf && label_buf_size > 0) {
-                snprintf(label_buf, label_buf_size, "%.32s", (const char *)&iso_buf[40]);
-                trim_trailing_spaces(label_buf);
-            }
-            close(fd);
-            return BOOTLE_OK;
-        }
-    }
-
-    // 4. Probe Btrfs at offset 65536 (64 KB, magic "_BHRfS_M" at byte 64)
-    uint8_t btrfs_sb[1024];
-    ssize_t n_btrfs = pread(fd, btrfs_sb, sizeof(btrfs_sb), 65536);
-    if (n_btrfs == (ssize_t)sizeof(btrfs_sb)) {
-        if (memcmp(&btrfs_sb[64], "_BHRfS_M", 8) == 0) {
-            snprintf(fs_buf, fs_buf_size, "btrfs");
-            if (label_buf && label_buf_size > 0) {
-                snprintf(label_buf, label_buf_size, "%.255s", (const char *)&btrfs_sb[299]);
-                trim_trailing_spaces(label_buf);
-            }
-            close(fd);
-            return BOOTLE_OK;
-        }
-    }
-
     close(fd);
     snprintf(fs_buf, fs_buf_size, "unknown");
     return BOOTLE_OK;
 }
 
 static void add_mock_partitions(disk_discovery_result_t *result) {
-    if (!result) return;
-
-    if (result->count < MAX_DISCOVERED_PARTITIONS) {
+    static const struct {
+        const char *name, *fs, *label, *uuid;
+        uint64_t kib;
+        bool target;
+    } MOCK[] = {
+        {"nvme0n1p2", "ext4", "Ubuntu 22.04 LTS (Target)", "e4a2c1f9-90b1-4f8a-a92c-8123ef459a01", 482575360ULL, true},
+        {"nvme0n1p1", "vfat", "EFI System Partition", "B849-1A2E", 999424ULL, false},
+        {"sda1", "ntfs", "Data Archive", "7A4C89E14C899723", 976760832ULL, false},
+    };
+    for (size_t i = 0; i < sizeof(MOCK) / sizeof(MOCK[0]) && result->count < MAX_DISCOVERED_PARTITIONS; i++) {
         disk_partition_t *p = &result->partitions[result->count++];
-        snprintf(p->dev_path, sizeof(p->dev_path), "/dev/nvme0n1p2");
-        snprintf(p->name, sizeof(p->name), "nvme0n1p2");
-        p->size_bytes = 482575360ULL * 1024ULL;
+        memset(p, 0, sizeof(*p));
+        snprintf(p->dev_path, sizeof(p->dev_path), "/dev/%s", MOCK[i].name);
+        snprintf(p->name, sizeof(p->name), "%s", MOCK[i].name);
+        p->size_bytes = MOCK[i].kib * 1024ULL;
         disk_format_size(p->size_bytes, p->size_str, sizeof(p->size_str));
-        snprintf(p->fs_type, sizeof(p->fs_type), "ext4");
-        snprintf(p->label, sizeof(p->label), "Ubuntu 22.04 LTS (Target)");
-        snprintf(p->uuid, sizeof(p->uuid), "e4a2c1f9-90b1-4f8a-a92c-8123ef459a01");
-        p->is_target = true;
-        p->is_mounted_ro = false;
-        p->is_removable = false;
-    }
-
-    if (result->count < MAX_DISCOVERED_PARTITIONS) {
-        disk_partition_t *p = &result->partitions[result->count++];
-        snprintf(p->dev_path, sizeof(p->dev_path), "/dev/nvme0n1p1");
-        snprintf(p->name, sizeof(p->name), "nvme0n1p1");
-        p->size_bytes = 999424ULL * 1024ULL;
-        disk_format_size(p->size_bytes, p->size_str, sizeof(p->size_str));
-        snprintf(p->fs_type, sizeof(p->fs_type), "vfat");
-        snprintf(p->label, sizeof(p->label), "EFI System Partition");
-        snprintf(p->uuid, sizeof(p->uuid), "B849-1A2E");
-        p->is_target = false;
-        p->is_mounted_ro = false;
-        p->is_removable = false;
-    }
-
-    if (result->count < MAX_DISCOVERED_PARTITIONS) {
-        disk_partition_t *p = &result->partitions[result->count++];
-        snprintf(p->dev_path, sizeof(p->dev_path), "/dev/sda1");
-        snprintf(p->name, sizeof(p->name), "sda1");
-        p->size_bytes = 976760832ULL * 1024ULL;
-        disk_format_size(p->size_bytes, p->size_str, sizeof(p->size_str));
-        snprintf(p->fs_type, sizeof(p->fs_type), "ntfs");
-        snprintf(p->label, sizeof(p->label), "Data Archive");
-        snprintf(p->uuid, sizeof(p->uuid), "7A4C89E14C899723");
-        p->is_target = false;
-        p->is_mounted_ro = false;
-        p->is_removable = false;
+        snprintf(p->fs_type, sizeof(p->fs_type), "%s", MOCK[i].fs);
+        snprintf(p->label, sizeof(p->label), "%s", MOCK[i].label);
+        snprintf(p->uuid, sizeof(p->uuid), "%s", MOCK[i].uuid);
+        p->is_target = MOCK[i].target;
     }
 }
 
@@ -605,27 +463,15 @@ bootle_error_t disk_discover_partitions(disk_discovery_result_t *result, bool in
             bootle_error_t probe_err = disk_probe_fs_magic(p->dev_path, probed_fs, sizeof(probed_fs), probed_label, sizeof(probed_label));
             if (probe_err == BOOTLE_OK) {
                 snprintf(p->fs_type, sizeof(p->fs_type), "%s", probed_fs);
-                if (probed_label[0] != '\0') {
-                    snprintf(p->label, sizeof(p->label), "%s", probed_label);
-                } else {
-                    if (strcmp(probed_fs, "vfat") == 0) {
-                        snprintf(p->label, sizeof(p->label), "EFI / System Volume");
-                    } else if (strcmp(probed_fs, "ext4") == 0) {
-                        snprintf(p->label, sizeof(p->label), "Linux Rootfs");
-                    } else if (strcmp(probed_fs, "crypto_LUKS") == 0) {
-                        snprintf(p->label, sizeof(p->label), "Encrypted Volume (LUKS)");
-                    } else if (strcmp(probed_fs, "ntfs") == 0) {
-                        snprintf(p->label, sizeof(p->label), "Windows (NTFS)");
-                    } else if (strcmp(probed_fs, "xfs") == 0 || strcmp(probed_fs, "btrfs") == 0) {
-                        snprintf(p->label, sizeof(p->label), "Linux Filesystem");
-                    } else if (strcmp(probed_fs, "linux_raid_member") == 0) {
-                        snprintf(p->label, sizeof(p->label), "Linux RAID member");
-                    } else if (strcmp(probed_fs, "unknown") == 0) {
-                        p->label[0] = '\0';
-                    } else {
-                        snprintf(p->label, sizeof(p->label), "Storage Volume");
-                    }
-                }
+                static const char *const DEFAULT_LABELS[][2] = {
+                    {"vfat", "EFI / System Volume"}, {"ext4", "Linux Rootfs"}, {"crypto_LUKS", "Encrypted Volume (LUKS)"},
+                    {"ntfs", "Windows (NTFS)"}, {"xfs", "Linux Filesystem"}, {"btrfs", "Linux Filesystem"},
+                    {"linux_raid_member", "Linux RAID member"}, {"unknown", ""},
+                };
+                const char *def = "Storage Volume";
+                for (size_t k = 0; k < sizeof(DEFAULT_LABELS) / sizeof(DEFAULT_LABELS[0]); k++)
+                    if (strcmp(probed_fs, DEFAULT_LABELS[k][0]) == 0) def = DEFAULT_LABELS[k][1];
+                snprintf(p->label, sizeof(p->label), "%s", probed_label[0] ? probed_label : def);
 
                 if (strcmp(probed_fs, "ext4") == 0 || strcmp(probed_fs, "xfs") == 0 || strcmp(probed_fs, "btrfs") == 0 ||
                     strcmp(probed_fs, "crypto_LUKS") == 0 || strcmp(probed_fs, "ntfs") == 0 ||
@@ -704,14 +550,6 @@ static const char *fs_noreplay_opts(const char *fs) {
     if (strcmp(fs, "xfs") == 0) return "norecovery";
     if (strcmp(fs, "btrfs") == 0) return "nologreplay";
     return NULL;
-}
-
-static void build_dev_path(const char *dev_path, char *out, size_t out_size) {
-    if (dev_path[0] == '/') {
-        snprintf(out, out_size, "%.255s", dev_path);
-    } else {
-        snprintf(out, out_size, "/dev/%.250s", dev_path);
-    }
 }
 
 bootle_error_t disk_set_block_ro(const char *dev) {
@@ -877,7 +715,7 @@ bootle_error_t disk_luks_close(const char *mapper_name) {
 static char *lvm_report(const char *const argv[]) {
     uint8_t *raw = NULL;
     size_t len = 0;
-    if (exec_capture(argv, NULL, 0, &raw, &len, 64 * 1024, false) != BOOTLE_OK) return NULL;
+    if (exec_run(argv, NULL, 0, &raw, &len, 64 * 1024, false, NULL) != BOOTLE_OK) return NULL;
     char *txt = (char *)realloc(raw, len + 1);
     if (!txt) { free(raw); return NULL; }
     txt[len] = '\0';
@@ -909,20 +747,22 @@ int disk_lvm_activate_ro(const char *pv_dev, char lv_paths[][128], int max) {
         return -1;
     }
 
-    const char *const pvs[] = {"pvs", "--noheadings", "-o", "vg_name", pv_dev, NULL};
+    const char *const pvs[] = {"pvs", "--noheadings", "-o", "vg_name", "--", pv_dev, NULL};
     char *out = lvm_report(pvs);
     char vg[128] = "";
     if (out) sscanf(out, " %127s", vg);
     free(out);
     /* LVM's own VG name charset; anything else would break the --config string below. */
-    if (!vg[0] || strspn(vg, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+_.-") != strlen(vg)) {
+    /* A leading '-' would be read as an option by vgs/vgchange/lvs; "." and ".." are no VG names. */
+    if (!vg[0] || vg[0] == '-' || strcmp(vg, ".") == 0 || strcmp(vg, "..") == 0 ||
+        strspn(vg, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+_.-") != strlen(vg)) {
         LOG_ERROR("No volume group found on %s", pv_dev);
         return -1;
     }
 
     /* Lock every PV of the VG at the block level before activation: vgchange can otherwise write
      * metadata (e.g. a repair or commit) to an evidence device. */
-    const char *const vgs[] = {"vgs", "--noheadings", "-o", "pv_name", vg, NULL};
+    const char *const vgs[] = {"vgs", "--noheadings", "-o", "pv_name", "--", vg, NULL};
     out = lvm_report(vgs);
     char pv_paths[64][128];
     int npv = out ? disk_lvm_parse_paths(out, pv_paths, 64) : -1;
@@ -941,13 +781,13 @@ int disk_lvm_activate_ro(const char *pv_dev, char lv_paths[][128], int max) {
     /* read_only_volume_list makes every LV of the VG a read-only device-mapper table. */
     char cfg[192];
     snprintf(cfg, sizeof(cfg), "activation { read_only_volume_list = [ \"%s\" ] }", vg);
-    const char *const act[] = {"vgchange", "-ay", "--config", cfg, vg, NULL};
+    const char *const act[] = {"vgchange", "-ay", "--config", cfg, "--", vg, NULL};
     if (disk_exec_argv(act, NULL, 0, NULL) != BOOTLE_OK) {
         LOG_ERROR("Failed to activate volume group %s read-only", vg);
         return -1;
     }
 
-    const char *const lvs[] = {"lvs", "--noheadings", "-o", "lv_path", vg, NULL};
+    const char *const lvs[] = {"lvs", "--noheadings", "-o", "lv_path", "--", vg, NULL};
     out = lvm_report(lvs);
     int found = out ? disk_lvm_parse_paths(out, lv_paths, max) : 0;
     free(out);

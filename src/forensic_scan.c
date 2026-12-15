@@ -129,6 +129,15 @@ int forensic_scan_finding_count(const forensic_scan_report_t *r) {
            kept(r->winboot.threats_detected, MAX_WINBOOT_THREATS);
 }
 
+static void fill_finding(scan_finding_t *f, scan_module_id_t engine, bootle_severity_t sev, const char *name,
+                         const char *hash, const char *detail) {
+    f->engine = engine;
+    f->severity = sev;
+    snprintf(f->name, sizeof(f->name), "%s", name);
+    snprintf(f->hash, sizeof(f->hash), "%s", hash);
+    snprintf(f->detail, sizeof(f->detail), "%s", detail);
+}
+
 bool forensic_scan_finding(const forensic_scan_report_t *r, int i, scan_finding_t *f) {
     if (!r || !f || i < 0) return false;
     memset(f, 0, sizeof(*f));
@@ -136,73 +145,52 @@ bool forensic_scan_finding(const forensic_scan_report_t *r, int i, scan_finding_
     int n = kept(r->mbr.threats_detected, MAX_MBR_THREATS);
     if (i < n) {
         const mbr_threat_finding_t *s = &r->mbr.findings[i];
-        f->engine = SCAN_MOD_MBR;
-        f->severity = s->severity;
-        snprintf(f->name, sizeof(f->name), "%s", s->threat_name);
+        fill_finding(f, SCAN_MOD_MBR, s->severity, s->threat_name, s->sha256, s->description);
         snprintf(f->where, sizeof(f->where), "%.255s (LBA %llu)", s->target_device, (unsigned long long)s->sector_lba);
         snprintf(f->rule, sizeof(f->rule), "%s", s->rule_id);
-        snprintf(f->hash, sizeof(f->hash), "%s", s->sha256);
-        snprintf(f->detail, sizeof(f->detail), "%s", s->description);
         return true;
     }
     i -= n;
     n = kept(r->uefi.bootkits_detected, MAX_UEFI_THREATS);
     if (i < n) {
         const uefi_threat_finding_t *s = &r->uefi.findings[i];
-        f->engine = SCAN_MOD_UEFI;
-        f->severity = s->severity;
-        snprintf(f->name, sizeof(f->name), "%s", s->threat_name);
+        fill_finding(f, SCAN_MOD_UEFI, s->severity, s->threat_name, s->sha256, s->description);
         snprintf(f->where, sizeof(f->where), "%s", s->file_path);
         snprintf(f->rule, sizeof(f->rule), "%s", s->rule_id);
-        snprintf(f->hash, sizeof(f->hash), "%s", s->sha256);
-        snprintf(f->detail, sizeof(f->detail), "%s", s->description);
         return true;
     }
     i -= n;
     n = kept(r->kernel.threats_detected, MAX_KERNEL_THREATS);
     if (i < n) {
         const kernel_threat_finding_t *s = &r->kernel.findings[i];
-        f->engine = SCAN_MOD_KERNEL;
-        f->severity = s->severity;
-        snprintf(f->name, sizeof(f->name), "%s", s->threat_name);
+        fill_finding(f, SCAN_MOD_KERNEL, s->severity, s->threat_name, s->sha256, s->description);
         snprintf(f->where, sizeof(f->where), "%s", s->file_path);
         snprintf(f->rule, sizeof(f->rule), "%s%s%s", s->detection_rule, s->matched_symbol[0] ? ": " : "", s->matched_symbol);
-        snprintf(f->hash, sizeof(f->hash), "%s", s->sha256);
-        snprintf(f->detail, sizeof(f->detail), "%s", s->description);
         return true;
     }
     i -= n;
     n = kept(r->initramfs.threats_detected, MAX_INITRAMFS_THREATS);
     if (i < n) {
         const initramfs_finding_t *s = &r->initramfs.findings[i];
-        f->engine = SCAN_MOD_INITRAMFS;
-        f->severity = s->severity;
-        snprintf(f->name, sizeof(f->name), "%s", s->threat_name);
+        fill_finding(f, SCAN_MOD_INITRAMFS, s->severity, s->threat_name, "", s->description);
         snprintf(f->where, sizeof(f->where), "%.255s line %u", s->file_path, (unsigned)s->line_number);
         snprintf(f->rule, sizeof(f->rule), "Pattern: %s", s->matched_pattern);
-        snprintf(f->detail, sizeof(f->detail), "%s", s->description);
         return true;
     }
     i -= n;
     n = kept(r->preload.threats_detected, MAX_PRELOAD_THREATS);
     if (i < n) {
         const preload_finding_t *s = &r->preload.findings[i];
-        f->engine = SCAN_MOD_PRELOAD;
-        f->severity = s->severity;
-        snprintf(f->name, sizeof(f->name), "%s", s->threat_name);
+        fill_finding(f, SCAN_MOD_PRELOAD, s->severity, s->threat_name, s->sha256, s->description);
         snprintf(f->where, sizeof(f->where), "%s", s->file_path);
         snprintf(f->rule, sizeof(f->rule), "%.60s -> %.95s", s->rule_id, s->target_library);
-        snprintf(f->hash, sizeof(f->hash), "%s", s->sha256);
-        snprintf(f->detail, sizeof(f->detail), "%s", s->description);
         return true;
     }
     i -= n;
     n = kept(r->pkg.threats_detected, MAX_PKG_THREATS);
     if (i < n) {
         const pkg_finding_t *s = &r->pkg.findings[i];
-        f->engine = SCAN_MOD_PKG;
-        f->severity = s->severity;
-        snprintf(f->name, sizeof(f->name), "Modified package file");
+        fill_finding(f, SCAN_MOD_PKG, s->severity, "Modified package file", "", "");
         snprintf(f->where, sizeof(f->where), "%s", s->file_path);
         snprintf(f->rule, sizeof(f->rule), "%.47s (%.95s)", s->reason, s->package);
         if (s->actual_hash[0])
@@ -214,20 +202,14 @@ bool forensic_scan_finding(const forensic_scan_report_t *r, int i, scan_finding_
     n = kept(r->winboot.threats_detected, MAX_WINBOOT_THREATS);
     if (i < n) {
         const winboot_finding_t *s = &r->winboot.findings[i];
-        f->engine = SCAN_MOD_WINBOOT;
-        f->severity = s->severity;
-        snprintf(f->name, sizeof(f->name), "%s", !s->rule_id[0] ? "Windows boot file"
-                                                 : strstr(s->rule_id, "_RANSOM_") ? "Ransomware sign"
-                                                 : strstr(s->rule_id, "_EVTX_")   ? "Event log tampering"
-                                                                                               : "Windows persistence");
+        fill_finding(f, SCAN_MOD_WINBOOT, s->severity,
+                     !s->rule_id[0]                   ? "Windows boot file"
+                     : strstr(s->rule_id, "_RANSOM_") ? "Ransomware sign"
+                     : strstr(s->rule_id, "_EVTX_")   ? "Event log tampering"
+                                                      : "Windows persistence",
+                     s->sha256, s->rule_id[0] ? s->reason : "");
         snprintf(f->where, sizeof(f->where), "%.299s", s->file_path);
-        if (s->rule_id[0]) {
-            snprintf(f->rule, sizeof(f->rule), "%s", s->rule_id);
-            snprintf(f->detail, sizeof(f->detail), "%s", s->reason);
-        } else {
-            snprintf(f->rule, sizeof(f->rule), "%s", s->reason);
-        }
-        snprintf(f->hash, sizeof(f->hash), "%s", s->sha256);
+        snprintf(f->rule, sizeof(f->rule), "%s", s->rule_id[0] ? s->rule_id : s->reason);
         return true;
     }
     return false;
@@ -261,6 +243,15 @@ static bool begin(forensic_scan_report_t *r, scan_module_id_t id, const bool *en
 
 /* The first flagged file is captured for the Inspect view; the export is a no-op when quarantine is off.
  * Failures are logged and the scan goes on. */
+/* begin() for a Linux rootfs engine: records why it cannot run (no root, or a Windows install) and returns false. */
+static bool begin_linux_rootfs(forensic_scan_report_t *r, scan_module_id_t id, const bool *enabled,
+                               forensic_scan_progress_cb cb, void *user, bool have_root, bool windows, const char *note) {
+    if (!begin(r, id, enabled, cb, user)) return false;
+    if (!have_root) set_status(r, id, SCAN_STATUS_ERROR, r->mount_err, note);
+    else if (windows) set_status(r, id, SCAN_STATUS_NA, BOOTLE_OK, "Windows install: Linux engine does not apply");
+    return have_root && !windows;
+}
+
 static void export_file(forensic_scan_report_t *out, quarantine_t *q, const char *prefix, const char *root,
                         const char *path, uint64_t max) {
     if (!path[0]) return;
@@ -643,7 +634,6 @@ bootle_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir,
             snprintf(out->scan_root, sizeof(out->scan_root), "%s", subroot);
     }
     bool windows = have_root && winboot_is_windows_root(out->scan_root);
-    static const char WIN_NOTE[] = "Windows install: Linux engine does not apply";
     const char *root = out->scan_root;
     char path[512];
     quarantine_t *q = quarantine_dir ? quarantine_open(quarantine_dir) : NULL;
@@ -662,44 +652,30 @@ bootle_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir,
 
     if (begin(out, SCAN_MOD_UEFI, enabled, cb, user)) run_uefi(out, target_dev, have_root, q);
 
-    if (begin(out, SCAN_MOD_KERNEL, enabled, cb, user)) {
-        if (!have_root) {
-            set_status(out, SCAN_MOD_KERNEL, SCAN_STATUS_ERROR, out->mount_err, rootfs_note);
-        } else if (windows) {
-            set_status(out, SCAN_MOD_KERNEL, SCAN_STATUS_NA, BOOTLE_OK, WIN_NOTE);
+    if (begin_linux_rootfs(out, SCAN_MOD_KERNEL, enabled, cb, user, have_root, windows, rootfs_note)) {
+        /* An absolute /lib -> /usr/lib symlink must not walk the live system's modules; absent -> empty walk. */
+        disk_resolve_in_root(root, "/lib/modules", S_IFDIR, path, sizeof(path));
+        set_result(out, SCAN_MOD_KERNEL, kernel_inspect_directory(root, path, &out->kernel));
+        for (int i = 0; i < out->kernel.threats_detected && i < MAX_KERNEL_THREATS; i++)
+            export_file(out, q, "kernel", root, out->kernel.findings[i].file_path, QUARANTINE_MAX_ITEM);
+    }
+
+    if (begin_linux_rootfs(out, SCAN_MOD_INITRAMFS, enabled, cb, user, have_root, windows, rootfs_note)) {
+        initrd_list_t *l = calloc(1, sizeof(*l));
+        if (!l) {
+            set_result(out, SCAN_MOD_INITRAMFS, BOOTLE_ERR_OUT_OF_MEMORY);
         } else {
-            /* An absolute /lib -> /usr/lib symlink must not walk the live system's modules; absent -> empty walk. */
-            disk_resolve_in_root(root, "/lib/modules", S_IFDIR, path, sizeof(path));
-            set_result(out, SCAN_MOD_KERNEL, kernel_inspect_directory(root, path, &out->kernel));
-            for (int i = 0; i < out->kernel.threats_detected && i < MAX_KERNEL_THREATS; i++)
-                export_file(out, q, "kernel", root, out->kernel.findings[i].file_path, QUARANTINE_MAX_ITEM);
+            list_initramfs(root, "/boot", l);
+            list_initramfs(root, "/", l);
+            if (l->total > 0) audit_initramfs_list(out, q, root, l, "");
+            else if (target_dev) run_boot_partition(out, target_dev, q, l);
+            else set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_NA, BOOTLE_OK, "no initramfs found");
+            free(l);
         }
     }
 
-    if (begin(out, SCAN_MOD_INITRAMFS, enabled, cb, user)) {
-        if (!have_root) {
-            set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_ERROR, out->mount_err, rootfs_note);
-        } else if (windows) {
-            set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_NA, BOOTLE_OK, WIN_NOTE);
-        } else {
-            initrd_list_t *l = calloc(1, sizeof(*l));
-            if (!l) {
-                set_result(out, SCAN_MOD_INITRAMFS, BOOTLE_ERR_OUT_OF_MEMORY);
-            } else {
-                list_initramfs(root, "/boot", l);
-                list_initramfs(root, "/", l);
-                if (l->total > 0) audit_initramfs_list(out, q, root, l, "");
-                else if (target_dev) run_boot_partition(out, target_dev, q, l);
-                else set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_NA, BOOTLE_OK, "no initramfs found");
-                free(l);
-            }
-        }
-    }
-
-    if (begin(out, SCAN_MOD_PRELOAD, enabled, cb, user)) {
-        if (!have_root) set_status(out, SCAN_MOD_PRELOAD, SCAN_STATUS_ERROR, out->mount_err, rootfs_note);
-        else if (windows) set_status(out, SCAN_MOD_PRELOAD, SCAN_STATUS_NA, BOOTLE_OK, WIN_NOTE);
-        else set_result(out, SCAN_MOD_PRELOAD, preload_scan_rootfs(root, &out->preload));
+    if (begin_linux_rootfs(out, SCAN_MOD_PRELOAD, enabled, cb, user, have_root, windows, rootfs_note)) {
+        set_result(out, SCAN_MOD_PRELOAD, preload_scan_rootfs(root, &out->preload));
         for (int i = 0; i < out->preload.threats_detected && i < MAX_PRELOAD_THREATS; i++) {
             const char *lib = out->preload.findings[i].target_library;
             snprintf(path, sizeof(path), "%.256s%s%.250s", root, lib[0] == '/' ? "" : "/", lib);
@@ -707,27 +683,21 @@ bootle_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir,
         }
     }
 
-    if (begin(out, SCAN_MOD_PKG, enabled, cb, user)) {
-        if (!have_root) {
-            set_status(out, SCAN_MOD_PKG, SCAN_STATUS_ERROR, out->mount_err, rootfs_note);
-        } else if (windows) {
-            set_status(out, SCAN_MOD_PKG, SCAN_STATUS_NA, BOOTLE_OK, WIN_NOTE);
-        } else {
-            bootle_error_t e = pkg_integrity_scan_rootfs(root, &out->pkg);
-            if (e == BOOTLE_ERR_NOT_FOUND) {
-                set_status(out, SCAN_MOD_PKG, SCAN_STATUS_SKIPPED, BOOTLE_OK, "no dpkg, pacman or rpm database");
-            } else if (e == BOOTLE_OK) {
-                for (int i = 0; i < out->pkg.threats_detected && i < MAX_PKG_THREATS; i++) {
-                    snprintf(path, sizeof(path), "%.256s%.255s", root, out->pkg.findings[i].file_path);
-                    export_file(out, q, "pkg", root, path, QUARANTINE_MAX_ITEM);
-                }
-                char note[96];
-                snprintf(note, sizeof(note), "%d files verified, %d listed files missing", out->pkg.files_checked,
-                         out->pkg.files_missing);
-                set_status(out, SCAN_MOD_PKG, SCAN_STATUS_OK, e, note);
-            } else {
-                set_result(out, SCAN_MOD_PKG, e);
+    if (begin_linux_rootfs(out, SCAN_MOD_PKG, enabled, cb, user, have_root, windows, rootfs_note)) {
+        bootle_error_t e = pkg_integrity_scan_rootfs(root, &out->pkg);
+        if (e == BOOTLE_ERR_NOT_FOUND) {
+            set_status(out, SCAN_MOD_PKG, SCAN_STATUS_SKIPPED, BOOTLE_OK, "no dpkg, pacman or rpm database");
+        } else if (e == BOOTLE_OK) {
+            for (int i = 0; i < out->pkg.threats_detected && i < MAX_PKG_THREATS; i++) {
+                snprintf(path, sizeof(path), "%.256s%.255s", root, out->pkg.findings[i].file_path);
+                export_file(out, q, "pkg", root, path, QUARANTINE_MAX_ITEM);
             }
+            char note[96];
+            snprintf(note, sizeof(note), "%d files verified, %d listed files missing", out->pkg.files_checked,
+                     out->pkg.files_missing);
+            set_status(out, SCAN_MOD_PKG, SCAN_STATUS_OK, e, note);
+        } else {
+            set_result(out, SCAN_MOD_PKG, e);
         }
     }
 
@@ -793,20 +763,9 @@ bootle_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir,
 
 static bootle_severity_t highest_severity(const forensic_scan_report_t *r) {
     bootle_severity_t max = SEVERITY_INFO;
-    for (int i = 0; i < r->initramfs.threats_detected && i < MAX_INITRAMFS_THREATS; i++)
-        if (r->initramfs.findings[i].severity > max) max = r->initramfs.findings[i].severity;
-    for (int i = 0; i < r->pkg.threats_detected && i < MAX_PKG_THREATS; i++)
-        if (r->pkg.findings[i].severity > max) max = r->pkg.findings[i].severity;
-    for (int i = 0; i < r->preload.threats_detected && i < MAX_PRELOAD_THREATS; i++)
-        if (r->preload.findings[i].severity > max) max = r->preload.findings[i].severity;
-    for (int i = 0; i < r->mbr.threats_detected && i < MAX_MBR_THREATS; i++)
-        if (r->mbr.findings[i].severity > max) max = r->mbr.findings[i].severity;
-    for (int i = 0; i < r->uefi.bootkits_detected && i < MAX_UEFI_THREATS; i++)
-        if (r->uefi.findings[i].severity > max) max = r->uefi.findings[i].severity;
-    for (int i = 0; i < r->kernel.threats_detected && i < MAX_KERNEL_THREATS; i++)
-        if (r->kernel.findings[i].severity > max) max = r->kernel.findings[i].severity;
-    for (int i = 0; i < r->winboot.threats_detected && i < MAX_WINBOOT_THREATS; i++)
-        if (r->winboot.findings[i].severity > max) max = r->winboot.findings[i].severity;
+    scan_finding_t f;
+    for (int i = 0; forensic_scan_finding(r, i, &f); i++)
+        if (f.severity > max) max = f.severity;
     return max;
 }
 
@@ -851,6 +810,12 @@ static void disk_attr(const char *dev, const char *attr, size_t skip, char *out,
     out[o] = '\0';
 }
 
+static void read_disk_identity(const char *dev, forensic_case_summary_t *sum) {
+    disk_attr(dev, "model", 0, sum->target_model, sizeof(sum->target_model));
+    disk_attr(dev, "serial", 0, sum->target_serial, sizeof(sum->target_serial));  // NVMe
+    if (!sum->target_serial[0]) disk_attr(dev, "vpd_pg80", 4, sum->target_serial, sizeof(sum->target_serial));
+}
+
 void forensic_scan_fill_case_summary(const forensic_scan_report_t *r, const char *case_id, const char *examiner,
                                      forensic_case_summary_t *sum) {
     if (!r || !sum) return;
@@ -867,17 +832,11 @@ void forensic_scan_fill_case_summary(const forensic_scan_report_t *r, const char
     snprintf(sum->target_fs, sizeof(sum->target_fs), "%s", r->target_fs[0] ? r->target_fs : "unknown");
     sum->scan = r;
     if (r->target_dev[0]) {
-        const char *phys = r->target_dev;
         char parent[128];
-        disk_attr(phys, "model", 0, sum->target_model, sizeof(sum->target_model));
-        disk_attr(phys, "serial", 0, sum->target_serial, sizeof(sum->target_serial));  // NVMe
-        if (!sum->target_serial[0]) disk_attr(phys, "vpd_pg80", 4, sum->target_serial, sizeof(sum->target_serial));
+        read_disk_identity(r->target_dev, sum);
         if (!sum->target_model[0] && !sum->target_serial[0] &&
-            disk_partition_parent(r->target_dev, parent, sizeof(parent)) == BOOTLE_OK) {
-            disk_attr(parent, "model", 0, sum->target_model, sizeof(sum->target_model));
-            disk_attr(parent, "serial", 0, sum->target_serial, sizeof(sum->target_serial));
-            if (!sum->target_serial[0]) disk_attr(parent, "vpd_pg80", 4, sum->target_serial, sizeof(sum->target_serial));
-        }
+            disk_partition_parent(r->target_dev, parent, sizeof(parent)) == BOOTLE_OK)
+            read_disk_identity(parent, sum);
     }
 
     if (have_time) strftime(sum->timestamp, sizeof(sum->timestamp), "%Y-%m-%d %H:%M:%S UTC", &tm_utc);

@@ -151,7 +151,8 @@ static void whole_disk_of(const char *dev, char *out, size_t out_len) {
     out[n] = '\0';
 }
 
-live_medium_mode_t usb_monitor_detect_live_medium(char *live_disk_out, size_t live_disk_len) {
+/* Reads /proc/cmdline and /proc/mounts: the live mode, and the medium's whole disk into live_disk_out ("" if unknown). */
+static live_medium_mode_t usb_monitor_detect_live_medium(char *live_disk_out, size_t live_disk_len) {
     if (!live_disk_out || live_disk_len == 0) return LIVE_MEDIUM_NONE;
     live_disk_out[0] = '\0';
     static char text[65536]; /* /proc/mounts: a live system has a few dozen lines */
