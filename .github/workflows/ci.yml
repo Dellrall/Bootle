@@ -151,6 +151,23 @@ jobs:
       - name: Prove PE/Authenticode parser memory safety
         run: make cbmc
 
+  web-demo-check:
+    name: WebAssembly Build Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Emscripten SDK
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: latest
+
+      - name: Build WebAssembly demo
+        run: python3 scripts/build_web_demo.py --out build/web-dist
+
   memory-safety:
     name: Memory Leak Validation (Valgrind)
     runs-on: ubuntu-latest

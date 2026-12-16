@@ -284,9 +284,16 @@ class DesktopAssets(unittest.TestCase):
         self.assertIn(title, text)
         entry = text[text.index(title):].split("\n}", 1)[0]
         self.assertRegex(entry, r"linux\s+/live/vmlinuz boot=live .* toram\b")
-        # Right after the default graphical entry.
-        self.assertLess(text.index("Amnesic RAM Mode"), text.index(title))
-        self.assertLess(text.index(title), text.index("Console TUI Only"))
+        # The default (set default=0) is the first menuentry: toram.
+        self.assertIn("set default=0", text)
+        self.assertEqual(text.index("menuentry "), text.index(title))
+        # The low-RAM fallback runs from the USB (no toram) and comes right after it.
+        low = 'menuentry "Bootle - Graphical Desktop (Live USB - Low RAM < 2 GB)"'
+        self.assertIn(low, text)
+        low_entry = text[text.index(low):].split("\n}", 1)[0]
+        self.assertNotIn("toram", low_entry)
+        self.assertLess(text.index(title), text.index(low))
+        self.assertLess(text.index(low), text.index("Console TUI Only"))
 
     def test_write_blocker_trusts_iso_uuid_not_labels(self):
         with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:

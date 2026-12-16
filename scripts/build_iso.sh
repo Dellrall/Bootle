@@ -310,16 +310,17 @@ insmod gfxterm
 
 search --no-floppy --set=root --file ${BOOT_MARKER}
 
-menuentry "Bootle - Graphical Desktop (XFCE + GUI/TUI, Amnesic RAM Mode)" {
-    search --no-floppy --set=root --file ${BOOT_MARKER}
-    linux  /live/vmlinuz boot=live components live-media=removable ${LIVE_LINUX}
-    initrd /live/initrd.img
-}
-
-# toram: live-boot copies the squashfs into RAM, so the USB can be unplugged after boot.
+# Default, toram: live-boot copies the squashfs into RAM, so the USB can be unplugged after boot.
 menuentry "Bootle - Graphical Desktop (Copy to RAM - Safe to Unplug USB)" {
     search --no-floppy --set=root --file ${BOOT_MARKER}
     linux  /live/vmlinuz boot=live components live-media=removable ${LIVE_LINUX} toram
+    initrd /live/initrd.img
+}
+
+# Fallback for machines with too little RAM to hold the squashfs: runs from the USB, which must stay plugged in.
+menuentry "Bootle - Graphical Desktop (Live USB - Low RAM < 2 GB)" {
+    search --no-floppy --set=root --file ${BOOT_MARKER}
+    linux  /live/vmlinuz boot=live components live-media=removable ${LIVE_LINUX}
     initrd /live/initrd.img
 }
 
