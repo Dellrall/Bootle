@@ -12,6 +12,7 @@
 #include "usb_monitor.h"
 
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -236,6 +237,26 @@ static live_medium_mode_t usb_monitor_detect_live_medium(char *live_disk_out, si
     return mounted ? LIVE_MEDIUM_BACKED : LIVE_MEDIUM_NONE;
 }
 
+bool usb_monitor_find_disk_uuid(const char *uuid_dir, const char *live_disk, char *out, size_t out_len) {
+    if (!uuid_dir || !live_disk || !live_disk[0] || !out || out_len == 0) return false;
+    DIR *d = opendir(uuid_dir);
+    if (!d) return false;
+    char best[48] = "", path[PATH_MAX], real[PATH_MAX], name[sizeof(best)];
+    for (struct dirent *e; (e = readdir(d)) != NULL;) {
+        if (!copy_checked(name, sizeof(name), e->d_name, strlen(e->d_name), ALNUM "-")) continue;
+        snprintf(path, sizeof(path), "%s/%s", uuid_dir, name);
+        if (!realpath(path, real)) continue;
+        const char *base = strrchr(real, '/');
+        /* lowest name wins, so readdir order does not pick between partitions of one stick */
+        if (usb_monitor_dev_matches_disk(base ? base + 1 : real, live_disk) && (!best[0] || strcmp(name, best) < 0))
+            memcpy(best, name, sizeof(best));
+    }
+    closedir(d);
+    if (!best[0] || strlen(best) >= out_len) return false;
+    snprintf(out, out_len, "%s", best);
+    return true;
+}
+
 int usb_monitor_open(usb_monitor_t *mon) {
     if (!mon) return -1;
     memset(mon, 0, sizeof(*mon));
@@ -250,6 +271,11 @@ int usb_monitor_open(usb_monitor_t *mon) {
         meta[strcspn(meta, "\r\n")] = '\0';
         if (!copy_checked(mon->ram_uuid, sizeof(mon->ram_uuid), meta, strlen(meta), ALNUM "-")) mon->ram_uuid[0] = '\0';
     }
+    /* Rufus / setup_usb.sh FAT32 sticks have a volume serial, not the ISO UUID: match the stick by that instead */
+    char uuid_path[PATH_MAX];
+    snprintf(uuid_path, sizeof(uuid_path), "%s/%s", DISK_BY_UUID_DIR, mon->ram_uuid);
+    if (mon->live_mode == LIVE_MEDIUM_TORAM && mon->live_disk[0] && mon->ram_uuid[0] && access(uuid_path, F_OK) != 0)
+        usb_monitor_find_disk_uuid(DISK_BY_UUID_DIR, mon->live_disk, mon->ram_uuid, sizeof(mon->ram_uuid));
 
     int fd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
     if (fd < 0) return -1;
@@ -275,7 +301,9 @@ void usb_monitor_apply_event(usb_monitor_t *mon, const usb_uevent_t *ev, bool *d
                              bool *live_reinserted) {
     if (!mon || !ev) return;
     if (drives_changed) *drives_changed = true;
-    if (ev->action == USB_EVT_ADD && mon->live_mode == LIVE_MEDIUM_TORAM && !mon->live_present)
+    /* change: media re-inserted into the same device (VM optical drive, card reader) */
+    if ((ev->action == USB_EVT_ADD || ev->action == USB_EVT_CHANGE) && mon->live_mode == LIVE_MEDIUM_TORAM &&
+        !mon->live_present)
         mon->relabel_pending = true;
     /* A stick re-plugged under a new name (sdc) is found by its ISO label in usb_monitor_check_relabel. */
     if (!mon->live_disk[0] || !usb_monitor_dev_matches_disk(ev->devname, mon->live_disk)) return;

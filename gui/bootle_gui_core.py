@@ -2010,6 +2010,21 @@ def check_toram_usb_state(ram_uuid, uuid_dir="/dev/disk/by-uuid", label_link=LIV
     return "absent", None
 
 
+def find_disk_uuid(live_disk, uuid_dir="/dev/disk/by-uuid"):
+    """Lowest-named uuid_dir link that resolves to live_disk or one of its partitions, or "". FAT32 sticks (Rufus,
+    setup_usb.sh) have a volume serial there, not the ISO UUID, so this names the stick for check_toram_usb_state."""
+    disk = base_disk_name(live_disk)
+    try:
+        names = sorted(os.listdir(uuid_dir)) if disk else []
+    except OSError:
+        return ""
+    for name in names:
+        if _META_VALUE["iso_uuid"].fullmatch(name) and \
+                base_disk_name(os.path.realpath(os.path.join(uuid_dir, name))) == disk:
+            return name
+    return ""
+
+
 LINUX_REBOOT_CMD_RESTART = 0x01234567
 LINUX_REBOOT_CMD_POWER_OFF = 0x4321FEDC
 

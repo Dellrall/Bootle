@@ -1690,6 +1690,30 @@ class UsbHotplugTests(unittest.TestCase):
             os.symlink(sdc, os.path.join(d, uuid))
             self.assertEqual(core.check_toram_usb_state(uuid, d, link), ("exact", sdc))  # back under a new name
 
+    def test_find_disk_uuid_and_delayed_replug(self):
+        with tempfile.TemporaryDirectory() as d:
+            sdb, sdc, link = os.path.join(d, "sdb1"), os.path.join(d, "sdc1"), os.path.join(d, "BOOTLE_LIVE")
+            uuids = os.path.join(d, "by-uuid")
+            os.mkdir(uuids)
+            open(sdb, "w").close()
+            open(sdc, "w").close()
+            self.assertEqual(core.find_disk_uuid("/dev/sdb", uuids), "")
+            self.assertEqual(core.find_disk_uuid(None, uuids), "")
+            self.assertEqual(core.find_disk_uuid("sdb", os.path.join(d, "missing")), "")
+            os.symlink(sdc, os.path.join(uuids, "0000-1111"))  # another disk
+            os.symlink(sdb, os.path.join(uuids, "x..y"))  # not a UUID name
+            os.symlink(sdb, os.path.join(uuids, "B000-0000"))
+            os.symlink(sdb, os.path.join(uuids, "A1B2-C3D4"))  # FAT32 serial, no ISO UUID link
+            self.assertEqual(core.find_disk_uuid("/dev/sdb1", uuids), "A1B2-C3D4")
+            uuid = core.find_disk_uuid("/dev/sdb", uuids)
+            for name in os.listdir(uuids):
+                os.unlink(os.path.join(uuids, name))
+            os.symlink(sdc, link)
+            # replug: the label link comes first, the UUID link only once udev's blkid is done (often >450 ms)
+            self.assertEqual(core.check_toram_usb_state(uuid, uuids, link), ("different", sdc))
+            os.symlink(sdc, os.path.join(uuids, uuid))
+            self.assertEqual(core.check_toram_usb_state(uuid, uuids, link), ("exact", sdc))
+
     def test_bootle_meta(self):
         ram = core.parse_bootle_meta("version=1.4.2-beta\nschema=1\niso_uuid=2026-01-01-00-00-00-00\n")
         self.assertEqual(ram, {"version": "1.4.2-beta", "schema": 1, "iso_uuid": "2026-01-01-00-00-00-00"})

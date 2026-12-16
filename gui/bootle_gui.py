@@ -520,6 +520,10 @@ class BootleWindow(Gtk.ApplicationWindow):
         self._live = {"mode": "none", "live_disk": None} if self.mock else core.detect_live_medium()
         self._live_gone = False
         self._ram_uuid = "" if self.mock else core.read_ram_uuid()
+        if (self._ram_uuid and self._live["mode"] == "toram" and self._live["live_disk"]
+                and not os.path.exists(os.path.join("/dev/disk/by-uuid", self._ram_uuid))):
+            self._ram_uuid = core.find_disk_uuid(self._live["live_disk"]) or self._ram_uuid  # FAT32 stick
+        self._toram_poll_timer = None
         self._foreign_dev = None
         self._pending_drive_refresh = False
         self._keep_dev = None
@@ -558,6 +562,7 @@ class BootleWindow(Gtk.ApplicationWindow):
             self.connect(sig, self._note_activity)
         self.connect("destroy", self._stop_screensaver)
         self.connect("destroy", lambda *_: self._usb_stop.set())
+        self.connect("destroy", lambda *_: self._toram_poll_timer and GLib.source_remove(self._toram_poll_timer))
         GLib.timeout_add_seconds(5, self._check_screensaver_idle)
         if not opts.expert:
             self.expert_box.set_no_show_all(True)
@@ -802,6 +807,9 @@ class BootleWindow(Gtk.ApplicationWindow):
         return False
 
     def _toram_back(self, dev):
+        if self._toram_poll_timer:
+            GLib.source_remove(self._toram_poll_timer)
+            self._toram_poll_timer = None
         self._live["live_disk"] = dev
         self._live_gone = False
         self._foreign_dev = None
@@ -812,18 +820,35 @@ class BootleWindow(Gtk.ApplicationWindow):
     def _on_hotplug_settled(self):
         self._hotplug_timer = None
         if self._live_gone and self._live["mode"] == "toram":
-            state, dev = core.check_toram_usb_state(self._ram_uuid)  # udev has made the links by now
-            if state == "exact":
-                self._toram_back(dev)
-            elif state == "different" and dev != self._foreign_dev:
-                self._show_foreign_usb(dev)
-            elif state == "absent":
-                self._foreign_dev = None
+            self._check_toram_return()
+        self._refresh_after_hotplug()
+        return False
+
+    def _check_toram_return(self):
+        """True once the original stick is back; udev may still be making its links (often 0.7-2.5 s on real USB)."""
+        state, dev = core.check_toram_usb_state(self._ram_uuid)
+        if state == "exact":
+            self._toram_back(dev)
+        elif state == "different" and dev != self._foreign_dev:
+            self._show_foreign_usb(dev)
+        elif state == "absent":
+            self._foreign_dev = None
+        return state == "exact"
+
+    def _poll_toram_return(self):
+        if not (self._live_gone and self._live["mode"] == "toram"):
+            self._toram_poll_timer = None
+            return False
+        if not self._check_toram_return():
+            return True
+        self._refresh_after_hotplug()  # _toram_back removed this timer
+        return False
+
+    def _refresh_after_hotplug(self):
         if self.proc is not None:
             self._pending_drive_refresh = True
         else:
             self._hotplug_refresh()
-        return False
 
     def _run_pending_refresh(self):
         if self._pending_drive_refresh:
@@ -867,6 +892,8 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.live_banner.show()
         self.append_log("[bootle-gui] Bootle Live USB unplugged (%s)\n" % ("running in RAM" if toram else "backed"))
         if toram:
+            if not self._toram_poll_timer:
+                self._toram_poll_timer = GLib.timeout_add_seconds(1, self._poll_toram_return)
             return
         dlg = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.WARNING,
                                 buttons=Gtk.ButtonsType.NONE, text="Bootle Live USB unplugged")
