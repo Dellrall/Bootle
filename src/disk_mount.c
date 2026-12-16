@@ -78,7 +78,8 @@ static bool exec_sandbox_child(void) {
     return prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0;
 }
 
-/* Run argv with stdin_data on its stdin. out NULL: stdout is drained and dropped, a failing exit is
+/* Run argv with stdin_data on its stdin. out NULL: stdout goes to /dev/null (no pipe a daemonizing child such as
+   ntfs-3g could hold open), a failing exit is
    BOOTLE_ERR_GENERIC; otherwise stdout (at most max_out bytes) is returned and a failing exit is CORRUPT_DATA. */
 static bootle_error_t exec_run(const char *const argv[], const uint8_t *stdin_data, size_t stdin_len, uint8_t **out,
                                size_t *out_len, size_t max_out, bool sandbox, int *exit_status) {
@@ -87,22 +88,24 @@ static bootle_error_t exec_run(const char *const argv[], const uint8_t *stdin_da
     if (exit_status) *exit_status = -1;
     if (!argv || !argv[0] || !out != !out_len || (!stdin_data && stdin_len > 0)) return BOOTLE_ERR_INVALID_ARG;
 
-    int in_pfd[2], out_pfd[2];
+    int in_pfd[2], out_pfd[2] = { -1, -1 };
     if (pipe2(in_pfd, O_CLOEXEC) != 0) return BOOTLE_ERR_IO;
-    if (pipe2(out_pfd, O_CLOEXEC) != 0) {
+    if (out && pipe2(out_pfd, O_CLOEXEC) != 0) {
         close(in_pfd[0]); close(in_pfd[1]);
         return BOOTLE_ERR_IO;
     }
 
     pid_t pid = fork();
     if (pid < 0) {
-        close(in_pfd[0]); close(in_pfd[1]); close(out_pfd[0]); close(out_pfd[1]);
+        close(in_pfd[0]); close(in_pfd[1]);
+        if (out) { close(out_pfd[0]); close(out_pfd[1]); }
         return BOOTLE_ERR_GENERIC;
     }
     if (pid == 0) {
-        if (dup2(in_pfd[0], STDIN_FILENO) < 0 || dup2(out_pfd[1], STDOUT_FILENO) < 0) _exit(126);
-        close(in_pfd[0]); close(in_pfd[1]); close(out_pfd[0]); close(out_pfd[1]);
         int devnull = open("/dev/null", O_WRONLY);
+        if (dup2(in_pfd[0], STDIN_FILENO) < 0 || dup2(out ? out_pfd[1] : devnull, STDOUT_FILENO) < 0) _exit(126);
+        close(in_pfd[0]); close(in_pfd[1]);
+        if (out) { close(out_pfd[0]); close(out_pfd[1]); }
         if (devnull >= 0) {
             dup2(devnull, STDERR_FILENO);
             if (devnull > STDERR_FILENO) close(devnull);
@@ -113,7 +116,7 @@ static bootle_error_t exec_run(const char *const argv[], const uint8_t *stdin_da
     }
 
     close(in_pfd[0]);
-    close(out_pfd[1]);
+    if (out) close(out_pfd[1]);
     int wfd = in_pfd[1];
     int rfd = out_pfd[0];
 
@@ -130,15 +133,15 @@ static bootle_error_t exec_run(const char *const argv[], const uint8_t *stdin_da
     }
 
     size_t limit = max_out < SIZE_MAX ? max_out + 1 : SIZE_MAX;
-    uint8_t *buf = NULL, sink[4096];
+    uint8_t *buf = NULL;
     size_t cap = 0, used = 0, woff = 0;
     bootle_error_t err = BOOTLE_OK;
 
-    while (rfd >= 0) {
+    while (rfd >= 0 || wfd >= 0) {
         struct pollfd pfds[2];
-        nfds_t n = 0;
-        pfds[n].fd = rfd; pfds[n].events = POLLIN; pfds[n].revents = 0; n++;
-        if (wfd >= 0) { pfds[n].fd = wfd; pfds[n].events = POLLOUT; pfds[n].revents = 0; n++; }
+        nfds_t n = 0, wi = 0;
+        if (rfd >= 0) { pfds[n].fd = rfd; pfds[n].events = POLLIN; pfds[n].revents = 0; n++; }
+        if (wfd >= 0) { wi = n; pfds[n].fd = wfd; pfds[n].events = POLLOUT; pfds[n].revents = 0; n++; }
 
         if (poll(pfds, n, -1) < 0) {
             if (errno == EINTR) continue;
@@ -146,18 +149,18 @@ static bootle_error_t exec_run(const char *const argv[], const uint8_t *stdin_da
             break;
         }
 
-        if (wfd >= 0 && pfds[1].revents) {
-            ssize_t w = (pfds[1].revents & POLLOUT) ? write(wfd, stdin_data + woff, stdin_len - woff) : -1;
+        if (wfd >= 0 && pfds[wi].revents) {
+            ssize_t w = (pfds[wi].revents & POLLOUT) ? write(wfd, stdin_data + woff, stdin_len - woff) : -1;
             if (w > 0) woff += (size_t)w;
             /* Child stopped reading (EPIPE/POLLERR): stop feeding; its exit status decides the outcome. */
-            if (woff == stdin_len || (w < 0 && errno != EINTR && errno != EAGAIN) || !(pfds[1].revents & POLLOUT)) {
+            if (woff == stdin_len || (w < 0 && errno != EINTR && errno != EAGAIN) || !(pfds[wi].revents & POLLOUT)) {
                 close(wfd);
                 wfd = -1;
             }
         }
 
-        if (pfds[0].revents) {
-            if (out && used == cap) {
+        if (rfd >= 0 && pfds[0].revents) {
+            if (used == cap) {
                 size_t ncap = cap == 0 ? 65536 : (cap > limit / 2 ? limit : cap * 2);
                 if (ncap > limit) ncap = limit;
                 uint8_t *nb = (uint8_t *)realloc(buf, ncap);
@@ -168,8 +171,8 @@ static bootle_error_t exec_run(const char *const argv[], const uint8_t *stdin_da
                 buf = nb;
                 cap = ncap;
             }
-            ssize_t r = out ? read(rfd, buf + used, cap - used) : read(rfd, sink, sizeof(sink));
-            if (r > 0 && out) {
+            ssize_t r = read(rfd, buf + used, cap - used);
+            if (r > 0) {
                 used += (size_t)r;
                 if (used > max_out) {
                     LOG_ERROR("'%s' output exceeds %zu byte limit; aborting (decompression bomb guard)", argv[0], max_out);

@@ -636,7 +636,9 @@ bootle_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir,
             snprintf(out->scan_root, sizeof(out->scan_root), "%s", subroot);
     }
     bool windows = have_root && winboot_is_windows_root(out->scan_root);
-    if (have_root)
+    // A Windows scan reads the OS from the SOFTWARE hive winboot_scan_rootfs already loads (80-250 MB): no second read.
+    bool os_from_winboot = windows && (!enabled || enabled[SCAN_MOD_WINBOOT]);
+    if (have_root && !os_from_winboot)
         forensic_detect_target_os(out->scan_root, windows, out->target_os, sizeof(out->target_os), out->target_os_version,
                                   sizeof(out->target_os_version), out->target_os_build, sizeof(out->target_os_build));
     const char *root = out->scan_root;
@@ -713,6 +715,16 @@ bootle_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir,
             set_status(out, SCAN_MOD_WINBOOT, SCAN_STATUS_NA, BOOTLE_OK, "not a Windows install");
         } else {
             bootle_error_t e = winboot_scan_rootfs(root, &out->winboot);
+            if (e == BOOTLE_OK) {
+                snprintf(out->target_os, sizeof(out->target_os), "%s", out->winboot.os_name);
+                snprintf(out->target_os_version, sizeof(out->target_os_version), "%s", out->winboot.os_version);
+                snprintf(out->target_os_build, sizeof(out->target_os_build), "%s", out->winboot.os_build);
+            } else {
+                // stopped before the SOFTWARE hive (rules not loaded, no System32): read the OS on its own
+                forensic_detect_target_os(root, true, out->target_os, sizeof(out->target_os), out->target_os_version,
+                                          sizeof(out->target_os_version), out->target_os_build,
+                                          sizeof(out->target_os_build));
+            }
             for (int i = 0; i < out->winboot.threats_detected && i < MAX_WINBOOT_THREATS; i++)
                 export_file(out, q, "windows", root, out->winboot.findings[i].file_path, QUARANTINE_MAX_ITEM);
             if (e == BOOTLE_OK) check_bcd(out, q);

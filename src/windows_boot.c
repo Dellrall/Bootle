@@ -19,6 +19,7 @@
 #include "scan_io.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <dirent.h>
 #include <stdarg.h>
 #include <fcntl.h>
@@ -474,30 +475,38 @@ static void check_run_keys(winboot_scan_result_t *res, const char *hive, const r
     }
 }
 
-bool winboot_os_version(const char *root, char *os, size_t os_cap, char *ver, size_t ver_cap, char *build,
-                        size_t build_cap) {
-    char win[512], hive[512], name[128] = "", cur[32] = "", rel[32] = "";
-    os[0] = ver[0] = build[0] = '\0';
-    if (!root || !ci_child(root, "Windows", win, sizeof(win)) || !ci_path(win, "System32/config/SOFTWARE", hive, sizeof(hive)))
-        return false;
-    reg_hive_t h;
-    uint32_t top = 0, ubr = 0;
-    uint8_t *buf = open_hive(hive, &h, &top);
-    if (!buf) return false;
-    uint32_t cv = key_path(&h, top, "Microsoft\\Windows NT\\CurrentVersion");
-    reg_hive_string(&h, cv, "ProductName", name, sizeof(name));
-    if (!reg_hive_string(&h, cv, "DisplayVersion", rel, sizeof(rel)) || !rel[0])
-        reg_hive_string(&h, cv, "ReleaseId", rel, sizeof(rel));
-    if (!reg_hive_string(&h, cv, "CurrentBuild", cur, sizeof(cur)) || !cur[0])
-        reg_hive_string(&h, cv, "CurrentBuildNumber", cur, sizeof(cur));
-    bool have_ubr = reg_hive_dword(&h, cv, "UBR", &ubr);
-    free(buf);
+/* OS name, release and build from a parsed SOFTWARE hive (see winboot_os_version). */
+static void extract_os_from_hive(const reg_hive_t *h, uint32_t top, char *os, size_t os_cap, char *ver, size_t ver_cap,
+                                 char *build, size_t build_cap) {
+    char name[128] = "", cur[32] = "", rel[32] = "";
+    uint32_t ubr = 0;
+    uint32_t cv = key_path(h, top, "Microsoft\\Windows NT\\CurrentVersion");
+    reg_hive_string(h, cv, "ProductName", name, sizeof(name));
+    if (!reg_hive_string(h, cv, "DisplayVersion", rel, sizeof(rel)) || !rel[0])
+        reg_hive_string(h, cv, "ReleaseId", rel, sizeof(rel));
+    if (!reg_hive_string(h, cv, "CurrentBuild", cur, sizeof(cur)) || !cur[0])
+        reg_hive_string(h, cv, "CurrentBuildNumber", cur, sizeof(cur));
+    bool have_ubr = reg_hive_dword(h, cv, "UBR", &ubr);
     // Windows 11 still writes "Windows 10 ..." as ProductName; build 22000 is the first Windows 11 build.
     if (strtoul(cur, NULL, 10) >= 22000 && strncmp(name, "Windows 10", 10) == 0) name[9] = '1';
     snprintf(os, os_cap, "%s", name);
     snprintf(ver, ver_cap, "%s", rel);
     if (cur[0] && have_ubr) snprintf(build, build_cap, "%s.%u", cur, ubr);
     else snprintf(build, build_cap, "%s", cur);
+}
+
+bool winboot_os_version(const char *root, char *os, size_t os_cap, char *ver, size_t ver_cap, char *build,
+                        size_t build_cap) {
+    char win[512], hive[512];
+    os[0] = ver[0] = build[0] = '\0';
+    if (!root || !ci_child(root, "Windows", win, sizeof(win)) || !ci_path(win, "System32/config/SOFTWARE", hive, sizeof(hive)))
+        return false;
+    reg_hive_t h;
+    uint32_t top = 0;
+    uint8_t *buf = open_hive(hive, &h, &top);
+    if (!buf) return false;
+    extract_os_from_hive(&h, top, os, os_cap, ver, ver_cap, build, build_cap);
+    free(buf);
     return true;
 }
 
@@ -513,6 +522,8 @@ static void check_software(winboot_scan_result_t *res, const char *win) {
         free(buf);
         return;
     }
+    extract_os_from_hive(&h, top, res->os_name, sizeof(res->os_name), res->os_version, sizeof(res->os_version),
+                         res->os_build, sizeof(res->os_build));
     uint32_t nt = key_path(&h, top, "Microsoft\\Windows NT\\CurrentVersion");
     uint32_t wl = reg_hive_subkey(&h, nt, "Winlogon");
     if (reg_hive_string(&h, wl, "Shell", v, sizeof(v)) && !only_entries(v, "explorer.exe")) {
@@ -829,12 +840,9 @@ const char *winboot_inspect_task_xml(const uint8_t *buf, size_t len, char *cmdli
     // UTF-16LE: a BOM, or ASCII with every second byte NUL. Non-ASCII UTF-16 units become '?'.
     bool wide = (len >= 2 && buf[0] == 0xFF && buf[1] == 0xFE) || (len >= 4 && buf[1] == 0 && buf[3] == 0);
     size_t skip = wide && buf[0] == 0xFF ? 2 : (len >= 3 && memcmp(buf, "\xEF\xBB\xBF", 3) == 0) ? 3 : 0;
-    char *t = malloc(len + 1), *lc = malloc(len + 1);
-    if (!t || !lc) {
-        free(t);
-        free(lc);
-        return NULL;
-    }
+    char *t = malloc(2 * (len + 1));  // t and its lowercase copy lc in one block
+    if (!t) return NULL;
+    char *lc = t + len + 1;
     size_t m = 0;
     for (size_t i = skip; wide ? i + 1 < len : i < len; i += wide ? 2 : 1) {
         char c = wide && buf[i + 1] ? '?' : (char)buf[i];
@@ -862,7 +870,6 @@ const char *winboot_inspect_task_xml(const uint8_t *buf, size_t len, char *cmdli
         }
     }
     free(t);
-    free(lc);
     return why;
 }
 
@@ -880,18 +887,39 @@ static void check_tasks(winboot_scan_result_t *res, const char *dir, int depth, 
         char path[800];
         struct stat st;
         int w = snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
-        if (w < 0 || (size_t)w >= sizeof(path) || lstat(path, &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) {
+        if (w < 0 || (size_t)w >= sizeof(path)) continue;
+        unsigned char type = de->d_type;
+        if (type == DT_UNKNOWN) {
+            if (fstatat(dirfd(d), de->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) continue;
+            type = S_ISDIR(st.st_mode) ? DT_DIR : S_ISREG(st.st_mode) ? DT_REG : DT_UNKNOWN;
+        }
+        if (type == DT_DIR) {
             check_tasks(res, path, depth + 1, files);
             continue;
         }
-        if (!S_ISREG(st.st_mode)) continue;  // a symlink could lead off the target
+        if (type != DT_REG) continue;  // a symlink could lead off the target
+        // openat + fstat: one lookup per task file over ntfs-3g FUSE; O_NOFOLLOW still refuses a swapped-in symlink.
+        int fd = openat(dirfd(d), de->d_name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+        if (fd < 0) {
+            if (errno != ELOOP) res->not_checked++;  // ELOOP: a symlink swapped in since readdir
+            continue;
+        }
+        if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+            close(fd);
+            continue;
+        }
         if (++*files > TASK_MAX_FILES) {
+            close(fd);
             res->not_checked++;
             break;
         }
         size_t len = 0;
-        uint8_t *buf = st.st_size <= (off_t)TASK_FILE_CAP ? read_file(path, TASK_FILE_CAP, &len) : NULL;
+        uint8_t *buf = NULL;
+        if (st.st_size > (off_t)TASK_FILE_CAP || scan_read_fd_capped(fd, TASK_FILE_CAP, false, &buf, &len) != 0 || len == 0) {
+            free(buf);
+            buf = NULL;
+        }
+        close(fd);
         if (!buf) {
             if (st.st_size) res->not_checked++;
             continue;

@@ -602,6 +602,24 @@ static void test_target_os_windows(void) {
     ASSERT_STR_EQ(ver, "23H2", "DisplayVersion");
     ASSERT_STR_EQ(build, "22631.4602", "CurrentBuild.UBR");
 
+    // A full scan takes the OS from the SOFTWARE hive winboot already loads; with winboot off it reads it itself.
+    put("win/WINDOWS/system32/ntoskrnl.exe", "MZ", 2);
+    forensic_scan_report_t *r = calloc(1, sizeof(*r));
+    bool enabled[SCAN_MOD_COUNT];
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < SCAN_MOD_COUNT; i++) enabled[i] = pass == 0 || i != SCAN_MOD_WINBOOT;
+        memset(r, 0, sizeof(*r));
+        ASSERT_INT_EQ(forensic_scan_run(NULL, root, enabled, NULL, NULL, NULL, r), BOOTLE_OK, "Windows scan runs");
+        ASSERT_STR_EQ(r->target_os, "Windows 11 Pro", "Scan reports the target OS");
+        ASSERT_STR_EQ(r->target_os_build, "22631.4602", "Scan reports the build");
+        if (pass == 0) ASSERT_STR_EQ(r->winboot.os_name, "Windows 11 Pro", "winboot read the OS from its SOFTWARE hive");
+    }
+    ASSERT_STR_EQ(r->winboot.os_name, "", "winboot off: no hive read by it");
+    free(r);
+    char gone[600];
+    snprintf(gone, sizeof(gone), "%s/win/WINDOWS/system32/ntoskrnl.exe", g_root);
+    remove(gone);
+
     put("win/WINDOWS/system32/config/SOFTWARE", g_hive, version_hive("Windows 10 Pro", NULL, "2009", "19045", false));
     forensic_detect_target_os(root, true, os, sizeof(os), ver, sizeof(ver), build, sizeof(build));
     ASSERT_STR_EQ(os, "Windows 10 Pro", "Windows 10 stays Windows 10");
