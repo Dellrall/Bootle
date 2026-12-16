@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define UEV(s) (s), sizeof(s) - 1
@@ -197,6 +198,54 @@ static void test_toram_foreign_bootle_usb(void) {
     TEST_PASS("test_toram_foreign_bootle_usb");
 }
 
+/* FAT32 stick (Rufus, setup_usb.sh): no ISO UUID link, so the stick's own volume serial stands in; media change re-arms. */
+static void test_toram_fat32_uuid_and_change(void) {
+    TEST_START("test_toram_fat32_uuid_and_change");
+    char dir[] = "/tmp/bootle_fat32_XXXXXX";
+    ASSERT_TRUE(mkdtemp(dir) != NULL, "Temp dir");
+    char sdb1[128], sdc1[128], uuids[128], fat[160], other[160], bad[160], uuid[48] = "keep";
+    snprintf(sdb1, sizeof(sdb1), "%s/sdb1", dir);
+    snprintf(sdc1, sizeof(sdc1), "%s/sdc1", dir);
+    snprintf(uuids, sizeof(uuids), "%s/by-uuid", dir);
+    ASSERT_INT_EQ(mkdir(uuids, 0700), 0, "UUID dir");
+    snprintf(fat, sizeof(fat), "%s/A1B2-C3D4", uuids);
+    snprintf(other, sizeof(other), "%s/0000-1111", uuids);
+    snprintf(bad, sizeof(bad), "%s/x..y", uuids);
+    FILE *f = fopen(sdb1, "w");
+    if (f) fclose(f);
+    f = fopen(sdc1, "w");
+    if (f) fclose(f);
+    ASSERT_TRUE(!usb_monitor_find_disk_uuid(uuids, "sdb", uuid, sizeof(uuid)) && strcmp(uuid, "keep") == 0, "None: untouched");
+    ASSERT_INT_EQ(symlink(sdc1, other), 0, "Another disk's UUID");
+    ASSERT_INT_EQ(symlink(sdb1, bad), 0, "Unsafe name");
+    ASSERT_TRUE(!usb_monitor_find_disk_uuid(uuids, "sdb", uuid, sizeof(uuid)), "Other disk and unsafe names skipped");
+    ASSERT_INT_EQ(symlink(sdb1, fat), 0, "FAT32 serial of the live stick");
+    ASSERT_TRUE(usb_monitor_find_disk_uuid(uuids, "sdb", uuid, sizeof(uuid)), "Found");
+    ASSERT_STR_EQ(uuid, "A1B2-C3D4", "Volume serial taken");
+
+    usb_monitor_t mon = {.fd = -1, .live_mode = LIVE_MEDIUM_TORAM, .live_disk = "sdb", .live_present = true};
+    memcpy(mon.ram_uuid, uuid, sizeof(mon.ram_uuid));
+    usb_uevent_t rm_ev = {USB_EVT_REMOVE, "block", "disk", "sdb"}, chg = {USB_EVT_CHANGE, "block", "disk", "sr0"};
+    bool ch = false, rm = false, re = false;
+    usb_monitor_apply_event(&mon, &rm_ev, &ch, &rm, &re);
+    ASSERT_TRUE(rm && !mon.live_present && !mon.relabel_pending, "Removed; not armed by the remove");
+    usb_monitor_apply_event(&mon, &chg, &ch, &rm, &re);
+    ASSERT_TRUE(mon.relabel_pending && !re, "Media change arms the check");
+    unlink(fat);
+    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, uuids, "/nonexistent", &re) && mon.relabel_pending, "udev not done: stays armed");
+    ASSERT_INT_EQ(symlink(sdc1, fat), 0, "Same stick back as sdc");
+    ASSERT_TRUE(usb_monitor_check_relabel(&mon, uuids, "/nonexistent", &re) && re && mon.live_present, "Found by serial");
+    ASSERT_STR_EQ(mon.live_disk, "sdc", "New name taken");
+    unlink(fat);
+    unlink(bad);
+    unlink(other);
+    unlink(sdc1);
+    unlink(sdb1);
+    rmdir(uuids);
+    rmdir(dir);
+    TEST_PASS("test_toram_fat32_uuid_and_change");
+}
+
 static void test_meta_parse_compare(void) {
     TEST_START("test_meta_parse_compare");
     bootle_meta_t ram, usb;
@@ -267,6 +316,7 @@ int main(void) {
     test_live_remove_reinsert();
     test_toram_relabel();
     test_toram_foreign_bootle_usb();
+    test_toram_fat32_uuid_and_change();
     test_meta_parse_compare();
     test_refresh_keeps_target();
     TEST_SUMMARY();

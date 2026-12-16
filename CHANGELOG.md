@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`toram` Live USB re-plug detection**: the GUI now re-checks every second after an unplug instead of once at 450 ms, so a stick whose udev links take longer (common on real USB) clears the "unplugged" banner and restores `BOOTLE_DATA`; Rufus / `setup_usb.sh` FAT32 sticks are matched by their volume serial when the ISO UUID link is absent (GUI and TUI), and the TUI also re-checks on a media `change` event (VM optical drives, card readers).
+
 ## [1.17.0] - 2026-12-16
 
 ### Added

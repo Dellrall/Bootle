@@ -39,7 +39,7 @@ typedef struct {
     live_medium_mode_t live_mode;
     char live_disk[64];         /* whole disk the live medium is on, e.g. "sdb"; "" if unknown */
     bool live_present;
-    bool relabel_pending;       /* toram, live USB gone, a block add seen: look for the label link */
+    bool relabel_pending;       /* toram, live USB gone, a block add/change seen: look for the label link */
     char ram_uuid[48];          /* this build's ISO UUID (/etc/bootle-meta or /etc/bootle-live.uuid); "" if unknown */
     bool foreign_bootle_usb;    /* toram: a BOOTLE_LIVE stick with another ISO UUID appeared; the caller clears it */
     char foreign_disk[64];      /* that stick's whole disk, e.g. "sdc"; "" once its label is gone */
@@ -65,6 +65,10 @@ bool usb_monitor_parse_live_mount(const char *mounts_content, char *dev_out, siz
 
 /** True when devname (with or without /dev/) is live_disk itself or one of its partitions. */
 bool usb_monitor_dev_matches_disk(const char *devname, const char *live_disk);
+
+/** Lowest-named uuid_dir entry ([A-Za-z0-9-] only) that resolves to live_disk or one of its partitions, copied to out.
+ *  False (out untouched) when none. */
+bool usb_monitor_find_disk_uuid(const char *uuid_dir, const char *live_disk, char *out, size_t out_len);
 
 /** Detects the live medium and opens the uevent socket. Returns 0, or -1 with mon->fd = -1 (no netlink, no rights). */
 int usb_monitor_open(usb_monitor_t *mon);
