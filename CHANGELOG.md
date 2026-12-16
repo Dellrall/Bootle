@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.2] - 2026-12-16
+
 ### Fixed
 - **Scan performance regressions since 1.15.5**: mounting NTFS with `ntfs-3g` no longer hangs on the FUSE daemon holding the helper's stdout pipe open (stdout now goes to `/dev/null`); the live kernel drops `init_on_free=1` (memory is still zeroed on allocation, `init_on_alloc=1`), which slowed YARA, decompression and FUSE I/O; Windows scans read the 80-250 MB `SOFTWARE` hive once instead of twice for the target OS name; and scheduled-task scanning makes fewer syscalls and allocations per file.
 
