@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Windows Scheduled Tasks XML persistence (`WIN_SCHED_TASK_SUSPICIOUS`)**: recursively scans `Windows/System32/Tasks` (UTF-8 and UTF-16LE XML, `O_NOFOLLOW`, bounded depth/file caps) for encoded/hidden PowerShell, LOLBin droppers, and temp/AppData/Public/ProgramData task payloads while keeping stock Windows tasks clean.
+- **Offline eBPF rootkit detection (`PERSIST_BPF_LOADER`)**: `elf_analyzer` detects `EM_BPF` ELF objects with kernel-hooking sections (`kprobe`/`kretprobe`/`fentry`/`fexit`/`tracepoint`/`raw_tp`/`lsm`), and `preload_scanner` flags systemd/cron/`rc.local`/`init.d` BPF loaders and suspicious `.bpf.o` targets.
+- **RAID assembly, target LUKS close, & offline Ed25519-verified rule import (CLI, TUI, GUI)**:
+  - Added `--assemble-raid <dev>`, `--close-luks <mapper>`, and `--import-rules <dir>` (all-or-nothing Ed25519 signature verification before atomic `O_NOFOLLOW` install) to `bootle`, wired into both the TUI (`F3`/Enter) and GTK3 GUI (`Assemble RAID (RO)`, `Lock Target`, and `Import Signed Rules...`).
+- **Live Air-Gap / Network Isolation indicator**: displays `AIR-GAPPED` (green) or `NET UP` (amber) in both the GTK3 GUI HeaderBar and the TUI top bar by reading `/sys/class/net/*/operstate`.
+- **CI & Live ISO hardening**: made **`Copy to RAM (toram)`** the default GRUB boot entry (keeping the low-RAM `< 2 GB` entry right underneath), added a PR `web-demo-check` Emscripten CI job, generated `src/{lkm,mbr,ioc}_builtin.inc` from `rules/*.json` via `scripts/gen_builtin_rules.py`, and added optional Ed25519 `.sha256.sig` release signing in `iso-builder.yml`.
+
 ## [1.16.0] - 2026-12-15
 
 ### Added
