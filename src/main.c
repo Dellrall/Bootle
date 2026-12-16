@@ -92,6 +92,11 @@ static void print_help(const char *prog_name) {
     printf("      --ram-map <MiB>        Pattern-test MiB (4-2048, at most half of MemAvailable) of free RAM\n");
     printf("                             in userspace, print one JSON object and exit\n");
     printf("      --map-cells <n>        Grid cells for --disk-map / --ram-map (16-1024, default 256)\n");
+    printf("      --assemble-raid <dev>  As root: assemble the RAID array that member <dev> belongs to, read-only,\n");
+    printf("                             and print its md device as JSON\n");
+    printf("      --close-luks <name>    As root: close the LUKS mapping /dev/mapper/<name>, print JSON\n");
+    printf("      --import-rules <dir>   Copy the signed rule files in <dir> to <-p dir>/rules, /persistence/rules\n");
+    printf("                             or /tmp/bootle_rules; refuses the lot if any signature fails\n");
     printf("  -t, --target <dev>         Raw block device to scan (mounted read-only)\n");
     printf("  -s, --scan-dir <path>      Specify local rootfs path to inspect\n");
     printf("  -p, --persistence-dir <dir>Write JSON+Markdown case reports to <dir>\n");
@@ -182,6 +187,55 @@ static int run_storage(int action) {
 }
 
 /* --inspect-file: the Binary Inspector view of one file for bootle-gui; read-only, JSON on stdout. */
+/* {"ok":false,"error":msg} on stdout; exit status 1. */
+static int json_fail(const char *msg) {
+    fputs("{\"ok\":false,\"error\":", stdout);
+    json_write_string(stdout, msg);
+    fputs("}\n", stdout);
+    return 1;
+}
+
+static int run_assemble_raid(const char *dev) {
+    if (strncmp(dev, "/dev/", 5) != 0 || strstr(dev, "..")) return json_fail("device must be a /dev path");
+    char md[128];
+    bootle_error_t e = disk_mdadm_assemble_ro(dev, md, sizeof(md));
+    if (e == BOOTLE_ERR_PERMISSION_DENIED) return json_fail("must run as root");
+    if (e == BOOTLE_ERR_NOT_FOUND) return json_fail("no RAID superblock found");
+    if (e != BOOTLE_OK) return json_fail("read-only RAID assembly failed (see log)");
+    fputs("{\"ok\":true,\"device\":", stdout);
+    json_write_string(stdout, md);
+    fputs("}\n", stdout);
+    return 0;
+}
+
+static int run_close_luks(const char *name) {
+    // A leading '-' would reach cryptsetup as an option.
+    if (!name[0] || name[0] == '-' || strchr(name, '/') || strstr(name, "..")) return json_fail("invalid mapper name");
+    bootle_error_t e = disk_luks_close(name);
+    if (e == BOOTLE_ERR_INVALID_ARG) return json_fail("invalid mapper name");
+    if (e == BOOTLE_ERR_PERMISSION_DENIED) return json_fail("must run as root");
+    if (e != BOOTLE_OK) return json_fail("cryptsetup close failed (unmount it first; see log)");
+    puts("{\"ok\":true}");
+    return 0;
+}
+
+/* Into <-p dir>/rules, else the mounted report storage's rules/ (on the search path), else /tmp/bootle_rules. */
+static int run_import_rules(const char *src, const char *persist_dir) {
+    char dst[PATH_MAX];
+    persistence_mgr_t p;
+    if (persist_dir[0]) snprintf(dst, sizeof(dst), "%s/rules", persist_dir);
+    else if (persistence_init(&p, NULL) == BOOTLE_OK && persistence_is_unlocked(&p))
+        snprintf(dst, sizeof(dst), "%s/rules", p.mount_path);
+    else snprintf(dst, sizeof(dst), "/tmp/bootle_rules");
+    int n = 0;
+    char why[256];
+    if (rules_import_verified_dir(src, dst, &n, why, sizeof(why)) != BOOTLE_OK) return json_fail(why);
+    printf("{\"ok\":true,\"imported\":%d,\"dest\":", n);
+    json_write_string(stdout, dst);
+    fputs("}\n", stdout);
+    return 0;
+}
+
 static int run_inspect_file(const char *path, uint64_t offset) {
     inspect_sample_t *s = malloc(sizeof(*s));
     // Hash as far as a scan does, so sha256 matches the finding's hash; only the first 256 KiB are kept.
@@ -580,6 +634,9 @@ int main(int argc, char *argv[]) {
     const char *ram_map = NULL;
     const char *map_cells = NULL;
     bool map_full = false;
+    const char *assemble_raid = NULL;
+    const char *close_luks = NULL;
+    const char *import_rules = NULL;
 
     static struct option long_options[] = {
         {"help",            no_argument,       0, 'h'},
@@ -617,6 +674,9 @@ int main(int argc, char *argv[]) {
         {"ram-map",         required_argument, 0, 259},
         {"map-cells",       required_argument, 0, 260},
         {"map-full",        no_argument,       0, 261},
+        {"assemble-raid",   required_argument, 0, 262},
+        {"close-luks",      required_argument, 0, 263},
+        {"import-rules",    required_argument, 0, 264},
         {0, 0, 0, 0}
     };
 
@@ -719,6 +779,15 @@ int main(int argc, char *argv[]) {
             case 261:
                 map_full = true;
                 break;
+            case 262:
+                assemble_raid = optarg;
+                break;
+            case 263:
+                close_luks = optarg;
+                break;
+            case 264:
+                import_rules = optarg;
+                break;
             default:
                 print_help(argv[0]);
                 return 1;
@@ -733,6 +802,11 @@ int main(int argc, char *argv[]) {
         free(res);
         return fflush(stdout) == 0 ? 0 : 2;
     }
+
+    /* After the loop, so -p counts wherever it appears. stdout carries only the JSON. */
+    if (assemble_raid) return run_assemble_raid(assemble_raid);
+    if (close_luks) return run_close_luks(close_luks);
+    if (import_rules) return run_import_rules(import_rules, ctx.persistence_dir);
 
     if (disk_map || ram_map) return run_health_map(disk_map, ram_map, map_cells, map_full);
     if (map_full || map_cells) {

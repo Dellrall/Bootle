@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 static const char *const RULE_FILES[] = {
     "uefi_dbx_revocations.json", "lkm_rootkit_signatures.json", "mbr_bootkit_signatures.json"
@@ -306,6 +307,102 @@ static void test_volatility(void) {
     TEST_PASS("test_volatility");
 }
 
+/* Read dir/name into buf (NUL-terminated); -1 when absent. */
+static long slurp(const char *dir, const char *name, char *buf, size_t cap) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    size_t n = fread(buf, 1, cap - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    return (long)n;
+}
+
+static void rm_tree(const char *dir) {
+    char cmd[600];
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
+    if (system(cmd) != 0) fprintf(stderr, "cleanup of %s failed\n", dir);
+}
+
+/* Import src into a fresh <tmp>/out; *dst receives that path. */
+static bootle_error_t import_into(const char *src, char *tmp, char *dst, size_t dst_cap, int *n, char *why, size_t why_cap) {
+    if (!mkdtemp(tmp)) return BOOTLE_ERR_IO;
+    snprintf(dst, dst_cap, "%s/out", tmp);
+    return rules_import_verified_dir(src, dst, n, why, why_cap);
+}
+
+static void test_import_verified(void) {
+    TEST_START("test_import_verified");
+    char src[] = "/tmp/bootle_import_src_XXXXXX", tmp[] = "/tmp/bootle_import_dst_XXXXXX", dst[256], why[160];
+    if (!mkdtemp(src)) return;
+    write_rules(src, "lkm_rootkit_signatures.json", VALID_LKM, true);
+    write_rules(src, "mbr_bootkit_signatures.json", VALID_MBR, true);
+    write_file(src, "README", "not a rules file", 16);
+    int n = -1;
+    bootle_error_t err = import_into(src, tmp, dst, sizeof(dst), &n, why, sizeof(why));
+    static char got[4096];
+    long lkm_len = slurp(dst, "lkm_rootkit_signatures.json", got, sizeof(got));
+    bool lkm_same = lkm_len >= 0 && strcmp(got, VALID_LKM) == 0;
+    long sig_len = slurp(dst, "mbr_bootkit_signatures.json.sig", got, sizeof(got));
+    bool readme = slurp(dst, "README", got, sizeof(got)) >= 0;
+    struct stat st;
+    bool private_dir = stat(dst, &st) == 0 && (st.st_mode & 0777) == 0700;
+    char lkm_path[300];
+    snprintf(lkm_path, sizeof(lkm_path), "%s/lkm_rootkit_signatures.json", dst);
+    bool file_0644 = stat(lkm_path, &st) == 0 && (st.st_mode & 0777) == 0644;
+    /* The imported pack loads from its new home. */
+    setenv("BOOTLE_RULES_DIR", dst, 1);
+    setenv("BOOTLE_RULES_DIR_ONLY", "1", 1);
+    rules_reset_cache();
+    const rules_lkm_set_t *lkm = NULL;
+    bootle_error_t lerr = rules_get_lkm(&lkm);
+    rm_tree(src);
+    rm_tree(tmp);
+    rules_fixture_done();
+    ASSERT_INT_EQ(err, BOOTLE_OK, "signed pack imports");
+    ASSERT_INT_EQ(n, 2, "two rule files imported");
+    ASSERT_TRUE(lkm_same, "file written byte for byte");
+    ASSERT_INT_EQ((int)sig_len, 64, "signature copied alongside");
+    ASSERT_TRUE(!readme, "unknown files are not copied");
+    ASSERT_TRUE(private_dir, "destination created 0700");
+    ASSERT_TRUE(file_0644, "rule files are 0644");
+    ASSERT_INT_EQ(lerr, BOOTLE_OK, "imported rules load");
+    TEST_PASS("test_import_verified");
+}
+
+/* Each bad pack is refused and the destination is never created. */
+static void test_import_rejects(void) {
+    TEST_START("test_import_rejects");
+    static const char *OLD_LKM =
+        "{\"version\": 1, \"signatures\": [{\"name\": \"a\", \"rule_id\": \"LKM_A\", \"severity\": \"HIGH\","
+        " \"description\": \"d\", \"symbols\": [\"s\"]}]}";
+    for (int c = 0; c < 4; c++) {
+        char src[] = "/tmp/bootle_import_src_XXXXXX", tmp[] = "/tmp/bootle_import_dst_XXXXXX", dst[256], why[160];
+        if (!mkdtemp(src)) return;
+        if (c == 0) { /* one valid file, one tampered after signing */
+            write_rules(src, "lkm_rootkit_signatures.json", VALID_LKM, true);
+            write_rules(src, "mbr_bootkit_signatures.json", VALID_MBR, true);
+            write_file(src, "mbr_bootkit_signatures.json", VALID_MBR, strlen(VALID_MBR) - 1);
+        } else if (c == 1) { /* unsigned */
+            write_rules(src, "lkm_rootkit_signatures.json", VALID_LKM, false);
+        } else if (c == 2) { /* signed but rolled back below RULES_MIN_VERSION */
+            write_rules(src, "lkm_rootkit_signatures.json", OLD_LKM, true);
+        } /* c == 3: empty */
+        int n = -1;
+        bootle_error_t err = import_into(src, tmp, dst, sizeof(dst), &n, why, sizeof(why));
+        bool created = access(dst, F_OK) == 0;
+        rm_tree(src);
+        rm_tree(tmp);
+        rules_fixture_done();
+        ASSERT_INT_EQ(err, c == 3 ? BOOTLE_ERR_NOT_FOUND : BOOTLE_ERR_CORRUPT_DATA, "bad pack refused");
+        ASSERT_INT_EQ(n, 0, "nothing imported");
+        ASSERT_TRUE(!created, "nothing written");
+        ASSERT_TRUE(why[0] != '\0', "reason given");
+    }
+    TEST_PASS("test_import_rejects");
+}
+
 int main(void) {
     printf("\n--- Running Rules Loader Tests ---\n");
     test_repo_rules_match_builtin(); /* first: the other tests swap in a throwaway key */
@@ -316,6 +413,8 @@ int main(void) {
     test_signature_mismatch();
     test_malformed_json();
     test_absent_uses_builtin();
+    test_import_verified();
+    test_import_rejects();
     unsetenv("BOOTLE_RULES_DIR");
     unsetenv("BOOTLE_RULES_DIR_ONLY");
     TEST_SUMMARY();

@@ -167,6 +167,56 @@ close its LUKS mapping (also one left open without a mount) and print the state 
 .B \-\-storage\-status
 does. Exits 1 with the reason on standard error when the storage is busy and cannot be unmounted.
 .TP
+.BR \-\-assemble\-raid " \fIdev\fR"
+As root: assemble the Linux software RAID array that member
+.I dev
+(a
+.I /dev
+path) belongs to, read-only. Every member is locked read-only in the kernel first and a
+degraded array is not started. Prints
+.B {"ok":true,"device":"/dev/md/..."}
+and exits 0, or
+.B {"ok":false,"error":"..."}
+and exits 1.
+.TP
+.BR \-\-close\-luks " \fIname\fR"
+As root: close the LUKS mapping
+.IR /dev/mapper/name .
+The name may hold only letters, digits,
+.B _
+and
+.B \-
+and must not start with
+.BR \- .
+Prints
+.B {"ok":true}
+or the error object above and exits 1. Unmount anything on the mapping first.
+.TP
+.BR \-\-import\-rules " \fIdir\fR"
+Offline rule update: copy the rule files found in
+.I dir
+(any of
+.BR uefi_dbx_revocations.json ", " lkm_rootkit_signatures.json ", " mbr_bootkit_signatures.json ,
+.BR rootkit_file_iocs.json ", " bootkits.yar )
+with their
+.B .sig
+files. Every file present must carry a valid Ed25519 release signature, parse, and meet the minimum
+rules version; if any fails, nothing is copied. The destination is
+.IR dir /rules
+with
+.BR \-p ,
+else
+.I /persistence/rules
+when the report storage is mounted, else
+.IR /tmp/bootle_rules .
+Only
+.I /persistence/rules
+is searched by default; point
+.B BOOTLE_RULES_DIR
+at another destination to use it. Prints
+.B {"ok":true,"imported":N,"dest":"..."}
+or the error object and exits 1.
+.TP
 .BR \-\-inspect\-file " \fIpath\fR"
 Print the Binary Inspector view of one regular file or block device as one JSON object on
 standard output and exit 0, or 1 with the reason on standard error. The file is only read; a

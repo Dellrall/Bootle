@@ -15,7 +15,10 @@
 #include "logger.h"
 #include "firmware_auditor.h"
 
+#include <dirent.h>
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -69,9 +72,10 @@ void pane_refresh_drives(tui_app_state_t *app, const bootle_context_t *ctx) {
         if (j >= 0) {
             app->drives[j].is_target = old[i].is_target;
             app->drives[j].is_ro_mounted = old[i].is_ro_mounted;
-        } else if (strncmp(old[i].name, "/dev/mapper/", 12) == 0 && app->drive_count < MAX_DRIVES) {
+        } else if ((strncmp(old[i].name, "/dev/mapper/", 12) == 0 || disk_is_md_device(old[i].name)) &&
+                   app->drive_count < MAX_DRIVES) {
             j = app->drive_count++;
-            app->drives[j] = old[i]; /* unlocked volumes (F3) are not in discovery */
+            app->drives[j] = old[i]; /* unlocked volumes and assembled arrays (F3) may not be in discovery */
         }
         if (i == old_cursor && j >= 0) app->drive_cursor = j;
     }
@@ -80,6 +84,92 @@ void pane_refresh_drives(tui_app_state_t *app, const bootle_context_t *ctx) {
     snprintf(app->status_msg, sizeof(app->status_msg), "Drive list refreshed: %d drive%s.%s", app->drive_count,
              app->drive_count == 1 ? "" : "s", had_target && !has_target ? " The scan target is gone; pick another." : "");
     tui_app_append_log(app, had_target && !has_target ? LOG_LEVEL_WARN : LOG_LEVEL_INFO, NULL, app->status_msg);
+}
+
+void pane_assemble_raid(tui_app_state_t *app, const drive_item_t *sel) {
+    char md[128] = "", real[PATH_MAX], member[128];
+    snprintf(member, sizeof(member), "%s", sel->name); /* refresh below rewrites app->drives */
+    bootle_error_t err = disk_mdadm_assemble_ro(member, md, sizeof(md));
+    if (err != BOOTLE_OK) {
+        snprintf(app->status_msg, sizeof(app->status_msg), "Could not assemble the RAID array of %.120s: %s", member,
+                 err == BOOTLE_ERR_PERMISSION_DENIED ? "Bootle must run as root."
+                 : err == BOOTLE_ERR_NOT_FOUND       ? "no RAID superblock."
+                                                     : "a member is missing or could not be locked (see Logs).");
+        tui_app_append_log(app, LOG_LEVEL_ERROR, NULL, app->status_msg);
+        return;
+    }
+    if (realpath(md, real)) snprintf(md, sizeof(md), "%.127s", real); /* /dev/md/bootle_x -> /dev/mdN, as discovery names it */
+    pane_refresh_drives(app, app->ctx);
+    if (nth_named(app->drives, app->drive_count, md, 0) < 0 && app->drive_count < MAX_DRIVES) {
+        drive_item_t *d = &app->drives[app->drive_count++];
+        memset(d, 0, sizeof(*d));
+        char label[64] = "";
+        snprintf(d->name, sizeof(d->name), "%s", md);
+        snprintf(d->size, sizeof(d->size), "RAID");
+        if (disk_probe_fs_magic(md, d->fs_type, sizeof(d->fs_type), label, sizeof(label)) != BOOTLE_OK)
+            snprintf(d->fs_type, sizeof(d->fs_type), "unknown");
+        snprintf(d->label, sizeof(d->label), "%s", label[0] ? label : "Assembled RAID");
+    }
+    snprintf(app->status_msg, sizeof(app->status_msg), "Assembled the RAID array of %.100s read-only as %.100s", member, md);
+    tui_app_append_log(app, LOG_LEVEL_INFO, NULL, app->status_msg);
+}
+
+void pane_close_luks(tui_app_state_t *app) {
+    for (int i = 0; i < app->drive_count; i++) {
+        if (!app->drives[i].is_ro_mounted || strcmp(app->drives[i].size, "Decrypted") != 0) continue;
+        if (disk_unmount(DEFAULT_RO_MOUNT_POINT) != BOOTLE_OK) {
+            snprintf(app->status_msg, sizeof(app->status_msg), "Could not unmount %.120s: volume stays unlocked (see Logs).",
+                     app->drives[i].name);
+            tui_app_append_log(app, LOG_LEVEL_ERROR, NULL, app->status_msg);
+            return;
+        }
+        app->drives[i].is_ro_mounted = false;
+    }
+    if (disk_luks_close("bootle_target_luks") != BOOTLE_OK) {
+        snprintf(app->status_msg, sizeof(app->status_msg),
+                 "Could not close /dev/mapper/bootle_target_luks: still in use, or not root (see Logs).");
+        tui_app_append_log(app, LOG_LEVEL_ERROR, NULL, app->status_msg);
+        return;
+    }
+    app->luks_unlocked = false;
+    int n = 0; /* drop the decrypted volumes so refresh does not carry them forward */
+    for (int i = 0; i < app->drive_count; i++)
+        if (strcmp(app->drives[i].size, "Decrypted") != 0) app->drives[n++] = app->drives[i];
+    app->drive_count = n;
+    if (app->drive_cursor >= n) app->drive_cursor = n > 0 ? n - 1 : 0;
+    pane_refresh_drives(app, app->ctx);
+    snprintf(app->status_msg, sizeof(app->status_msg), "Closed the unlocked volume /dev/mapper/bootle_target_luks.");
+    tui_app_append_log(app, LOG_LEVEL_INFO, NULL, app->status_msg);
+}
+
+/* Reads the first line of /sys/class/net/<ifc>/<attr> into buf; false when missing. */
+static bool read_net_attr(const char *ifc, const char *attr, char *buf, size_t cap) {
+    char path[300];
+    snprintf(path, sizeof(path), "/sys/class/net/%s/%s", ifc, attr);
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+    bool ok = fgets(buf, (int)cap, f) != NULL;
+    fclose(f);
+    if (ok) buf[strcspn(buf, "\n")] = '\0';
+    return ok;
+}
+
+bool pane_net_any_up(void) {
+    DIR *dir = opendir("/sys/class/net");
+    if (!dir) return false;
+    bool up = false;
+    struct dirent *e;
+    while (!up && (e = readdir(dir)) != NULL) {
+        if (e->d_name[0] == '.' || strcmp(e->d_name, "lo") == 0) continue;
+        char state[32], flags[32];
+        if (!read_net_attr(e->d_name, "operstate", state, sizeof(state))) continue;
+        /* Some drivers (tun, ppp) never report "up": fall back to the IFF_UP bit. */
+        up = strcmp(state, "up") == 0 ||
+             (strcmp(state, "unknown") == 0 && read_net_attr(e->d_name, "flags", flags, sizeof(flags)) &&
+              (strtoul(flags, NULL, 16) & 0x1UL));
+    }
+    closedir(dir);
+    return up;
 }
 
 void tui_app_state_init(tui_app_state_t *app, bootle_context_t *ctx) {
@@ -840,6 +930,13 @@ bool pane_handle_input(wm_node_t *node, const input_event_t *event, tui_app_stat
                      sel->name);
             return true;
         }
+        if (sel && strcmp(sel->fs_type, "linux_raid_member") == 0 && event->type == KEY_ENTER) {
+            if (atomic_load(&app->scan_active))
+                snprintf(app->status_msg, sizeof(app->status_msg), "RAID assembly is disabled while a scan runs.");
+            else
+                pane_assemble_raid(app, sel);
+            return true;
+        }
         if (sel && pane_drive_is_blank(sel) && event->type == KEY_ENTER) {
             snprintf(app->status_msg, sizeof(app->status_msg),
                      "%.120s has no filesystem Bootle knows: nothing to open. Space then F5 still checks its boot sectors.", sel->name);
@@ -862,7 +959,7 @@ bool pane_handle_input(wm_node_t *node, const input_event_t *event, tui_app_stat
                 /* Same path as F3: one mapper device, so a second unlock is refused. */
                 if (app->luks_unlocked)
                     snprintf(app->status_msg, sizeof(app->status_msg),
-                             "A volume is already unlocked at /dev/mapper/bootle_target_luks.");
+                             "A volume is already unlocked at /dev/mapper/bootle_target_luks. Press F3 to close it.");
                 else
                     pane_open_luks_modal(app, sel);
                 return true;

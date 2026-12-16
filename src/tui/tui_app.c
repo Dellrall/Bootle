@@ -68,23 +68,31 @@ static void render_top_bar(tui_app_state_t *app, int cols) {
     for (int i = 0; i < app->drive_count && !luks[0]; i++)
         if (strcmp(app->drives[i].fs_type, "crypto_LUKS") == 0 && strcmp(app->drives[i].name, app->persist.dev_path) != 0)
             luks = "LUKS locked"; /* the boot USB's report partition is not a target */
+    if (pane_mono_ms() - app->net_checked_ms >= 3000) { /* sysfs read every 3 s; mock mode stays AIR-GAP */
+        app->net_up = !(app->ctx && app->ctx->mock_drives) && pane_net_any_up();
+        app->net_checked_ms = pane_mono_ms();
+    }
+    const char *net = app->net_up ? "NET UP" : "AIR-GAP";
     const char *ram = app->live_usb_removed ? "Live USB removed"
                       : persistence_is_unlocked(&app->persist) ? "Reports on USB" : "RAM only";
 
-    /* Right side: scan status, "RAM only", LUKS state, two spaces apart. Drop items until "Bootle" still fits. */
+    /* Right side: scan status, "RAM only", LUKS state, AIR-GAP / NET UP, two spaces apart. Drop items until "Bootle" still fits. */
     int min_left = 1 + 6 + 2;
     int scan_w = scan[0] ? (int)strlen(scan) + 2 : 0;
     int ram_w = (int)strlen(ram) + 2;
-    int luks_w = (int)strlen(luks);
-    if (min_left + scan_w + ram_w + luks_w > cols - 1) ram_w = 0;
-    if (min_left + scan_w + ram_w + luks_w > cols - 1) scan_w = 0;
-    if (min_left + scan_w + ram_w + luks_w > cols - 1) luks_w = 0;
-    int rw = scan_w + ram_w + luks_w;
+    int luks_w = luks[0] ? (int)strlen(luks) + 2 : 0;
+    int net_w = (int)strlen(net);
+    if (min_left + scan_w + ram_w + luks_w + net_w > cols - 1) ram_w = 0;
+    if (min_left + scan_w + ram_w + luks_w + net_w > cols - 1) scan_w = 0;
+    if (min_left + scan_w + ram_w + luks_w + net_w > cols - 1) luks_w = 0;
+    if (min_left + scan_w + ram_w + luks_w + net_w > cols - 1) net_w = 0;
+    int rw = scan_w + ram_w + luks_w + net_w;
 
     int x = cols - 1 - rw;
     if (scan_w) x += term_puts(x, 0, scan, A_WARN) + 2;
     if (ram_w) x += term_puts(x, 0, ram, app->live_usb_removed ? A_BAD : A_MUTED) + 2;
-    if (luks_w) term_puts(x, 0, luks, app->luks_unlocked ? A_OK : A_STRONG); /* locked is the normal start state, not a failure */
+    if (luks_w) x += term_puts(x, 0, luks, app->luks_unlocked ? A_OK : A_STRONG) + 2; /* locked is the normal start state, not a failure */
+    if (net_w) term_puts(x, 0, net, app->net_up ? A_WARN : A_OK);
 
     int end = cols - 1 - rw - (rw ? 2 : 0);
     x = 1;
@@ -484,7 +492,7 @@ static void render_help_modal(int rows, int cols) {
     static const char *const keys[][2] = {
         {"Arrows, j k", "Move in a list"},           {"Space", "Select the drive to scan"},
         {"Enter", "Mount a drive read-only; inspect a finding"}, {"F5", "Scan the selected drive"},
-        {"F3", "Unlock an encrypted drive (read-only)"}, {"F6", "Save the report"},
+        {"F3", "Unlock/close encrypted drive; assemble RAID (read-only)"}, {"F6", "Save the report"},
         {"F4", "Bootle storage: where reports are kept"}, {"1 2 3 4", "Panes, Findings, Firmware, Evidence pages"},
         {"f  /", "Findings: show only MEDIUM or HIGH; search by word"}, {"E", "Expert view: engines, log, pane layout"},
         {"Mouse", "Click to select, double-click to open, wheel to scroll"}, {"F10", "Power off, reboot, shell, desktop or quit"},
@@ -1353,10 +1361,12 @@ int tui_app_run(bootle_context_t *ctx) {
                 app.exit_confirm = 0;
             } else if (event.type == KEY_F3 && atomic_load(&app.scan_active)) {
                 snprintf(app.status_msg, sizeof(app.status_msg), "Unlocking is disabled while a scan runs.");
-            } else if (event.type == KEY_F3 && app.luks_unlocked) {
-                snprintf(app.status_msg, sizeof(app.status_msg), "A volume is already unlocked at /dev/mapper/bootle_target_luks.");
             } else if (event.type == KEY_F3 && app.drive_count == 0) {
                 snprintf(app.status_msg, sizeof(app.status_msg), "No drives found to unlock.");
+            } else if (event.type == KEY_F3 && strcmp(app.drives[app.drive_cursor].fs_type, "linux_raid_member") == 0) {
+                pane_assemble_raid(&app, &app.drives[app.drive_cursor]);
+            } else if (event.type == KEY_F3 && app.luks_unlocked) {
+                pane_close_luks(&app);
             } else if (event.type == KEY_F3 && !pane_drive_is_locked(&app.drives[app.drive_cursor])) {
                 snprintf(app.status_msg, sizeof(app.status_msg), "%.200s is not an encrypted (LUKS or BitLocker) volume.", app.drives[app.drive_cursor].name);
             } else if (event.type == KEY_F3) {
@@ -1398,6 +1408,7 @@ int tui_app_run(bootle_context_t *ctx) {
             } else if (event.type == KEY_F2) {
                 if (atomic_load(&app.scan_active)) snprintf(app.status_msg, sizeof(app.status_msg), "Refresh is disabled while a scan runs.");
                 else pane_refresh_drives(&app, ctx);
+                app.net_checked_ms = 0; /* recheck the network badge now */
             } else if (event.type == KEY_F8) {
                 app.show_screenshot_modal = true;
             } else if (event.type == KEY_F9) {
