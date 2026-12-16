@@ -64,6 +64,9 @@ typedef struct forensic_scan_report {
     inspect_sample_t inspect;   /* first flagged file, read before unmount; path "" when none */
     char head_before[65];       /* SHA-256 of the target's first SCAN_HEAD_BYTES before mounting; "" when unreadable */
     char head_after[65];        /* the same after unmounting: equal proves the scan wrote nothing there */
+    char target_os[128];        /* installed OS from os-release or the SOFTWARE hive; "" when unknown */
+    char target_os_version[64]; /* VERSION_ID, or Windows DisplayVersion/ReleaseId */
+    char target_os_build[64];   /* "kernel <ver>" from /lib/modules, or Windows CurrentBuild.UBR */
 } forensic_scan_report_t;
 
 /* step is 1..SCAN_MOD_COUNT, called before each module runs. */
@@ -111,6 +114,14 @@ int forensic_scan_finding_count(const forensic_scan_report_t *r);
 bool forensic_scan_finding(const forensic_scan_report_t *r, int i, scan_finding_t *out);
 /* Fill a case summary from a finished report (timestamp = now UTC).
  * case_id NULL: CASE-<UTC time>; examiner NULL: $USER, else "unknown". */
+/* Installed OS of a target root: Linux os-release + newest /lib/modules entry, or the Windows SOFTWARE hive.
+ * Every file is resolved inside root and read bounded, O_NOFOLLOW; outputs are printable ASCII, "" when unknown. */
+void forensic_detect_target_os(const char *root, bool is_windows, char *os, size_t os_cap, char *ver, size_t ver_cap,
+                               char *build, size_t build_cap);
+/* This machine's DMI system/board, CPU, RAM and BIOS fields into sum (other fields untouched).
+ * NULL paths: /sys/class/dmi/id, /proc/cpuinfo, /proc/meminfo. Missing files leave fields "" / 0. */
+void forensic_collect_host_profile(const char *dmi_dir, const char *cpuinfo_path, const char *meminfo_path,
+                                   forensic_case_summary_t *sum);
 void forensic_scan_fill_case_summary(const forensic_scan_report_t *r, const char *case_id, const char *examiner,
                                      forensic_case_summary_t *sum);
 

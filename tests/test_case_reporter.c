@@ -436,6 +436,53 @@ static void test_mountpoint_required_for_signing_key(void) {
     TEST_PASS("test_mountpoint_required_for_signing_key");
 }
 
+static void test_system_fields(void) {
+    TEST_START("test_system_fields");
+    forensic_case_summary_t sum;
+    fill_summary(&sum, "SYS-1");
+    snprintf(sum.target_os, sizeof(sum.target_os), "Windows 11 Pro");
+    snprintf(sum.target_os_version, sizeof(sum.target_os_version), "23H2");
+    snprintf(sum.target_os_build, sizeof(sum.target_os_build), "22631.4602");
+    snprintf(sum.host_system, sizeof(sum.host_system), "LENOVO <21CB>");
+    snprintf(sum.host_cpu, sizeof(sum.host_cpu), "Intel i7 (8 threads)");
+    sum.host_ram_mib = 15921;
+    snprintf(sum.host_bios_vendor, sizeof(sum.host_bios_vendor), "LENOVO");
+    snprintf(sum.host_bios_version, sizeof(sum.host_bios_version), "N3AET75W");
+    snprintf(sum.host_bios_date, sizeof(sum.host_bios_date), "08/21/2023");
+    char path[512];
+    char *buf = malloc(65536);
+    ASSERT_TRUE(buf != NULL, "alloc");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "JSON");
+    slurp(path, buf, 65536);
+    ASSERT_TRUE(strstr(buf, "\"target_os\":\"Windows 11 Pro\",\"target_os_version\":\"23H2\",\"target_os_build\":\"22631.4602\"")
+                && strstr(buf, "\"host_system\":\"LENOVO <21CB>\",\"host_cpu\":\"Intel i7 (8 threads)\",\"host_ram_mib\":15921")
+                && strstr(buf, "\"host_bios_vendor\":\"LENOVO\",\"host_bios_version\":\"N3AET75W\",\"host_bios_date\":\"08/21/2023\""),
+                "JSON carries target OS, host hardware and BIOS");
+    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "Markdown");
+    slurp(path, buf, 65536);
+    ASSERT_TRUE(strstr(buf, "**Target OS:** `Windows 11 Pro`, version `23H2`, build `22631.4602`")
+                && strstr(buf, "**Host hardware:** `LENOVO <21CB>`, CPU `Intel i7 (8 threads)`, RAM `15921 MiB`")
+                && strstr(buf, "**Host BIOS/UEFI firmware:** `LENOVO`, version `N3AET75W`, date `08/21/2023`"),
+                "Markdown carries target OS, host hardware and BIOS");
+    ASSERT_INT_EQ(case_report_generate_html(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "HTML");
+    slurp(path, buf, 65536);
+    ASSERT_TRUE(strstr(buf, "<tr><th>Target OS</th><td>Windows 11 Pro</td></tr>")
+                && strstr(buf, "<tr><th>Host system</th><td>LENOVO &lt;21CB&gt;</td></tr>")
+                && strstr(buf, "<tr><th>Host RAM</th><td>15921 MiB</td></tr>")
+                && strstr(buf, "<tr><th>BIOS/UEFI date</th><td>08/21/2023</td></tr>") && !strstr(buf, "<21CB>"),
+                "HTML carries escaped target OS, host hardware and BIOS rows");
+
+    fill_summary(&sum, "SYS-2");
+    ASSERT_INT_EQ(case_report_generate_markdown(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "Markdown, no system data");
+    slurp(path, buf, 65536);
+    ASSERT_TRUE(!strstr(buf, "**Target OS:**") && !strstr(buf, "**Host hardware:**"), "Empty fields leave no rows");
+    ASSERT_INT_EQ(case_report_generate_json(&sum, g_dir, path, sizeof(path)), BOOTLE_OK, "JSON, no system data");
+    slurp(path, buf, 65536);
+    ASSERT_TRUE(strstr(buf, "\"target_os\":\"\"") && strstr(buf, "\"host_ram_mib\":0"), "JSON always carries the keys");
+    free(buf);
+    TEST_PASS("test_system_fields");
+}
+
 int main(void) {
     printf("\n--- Running Forensic Case Reporter Tests ---\n");
     if (!mkdtemp(g_dir)) {
@@ -451,6 +498,7 @@ int main(void) {
     test_json_and_markdown_escaping();
     test_evidence_and_inspect_file();
     test_html_report();
+    test_system_fields();
     test_host_firmware_section();
     test_unsafe_case_id_rejected();
     test_unwritable_dir_fails();

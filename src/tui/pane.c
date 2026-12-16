@@ -802,6 +802,28 @@ static void render_evidence_page(wm_node_t *n, bool focused, tui_app_state_t *ap
     snprintf(v, sizeof(v), "%.255s%s", r->scan_root[0] ? r->scan_root : "-", r->mounted ? " (mounted read-only by Bootle)" : "");
     put_kv(x0, &y, bottom, iw, 18, "Scanned at", v, A_TEXT);
     put_kv(x0, &y, bottom, iw, 18, "EFI partition", r->esp_dev[0] ? r->esp_dev : "none found", r->esp_dev[0] ? A_TEXT : A_MUTED);
+    if (r->target_os[0] || r->target_os_build[0]) {
+        snprintf(v, sizeof(v), "%.127s%s%.63s%s%.63s", r->target_os[0] ? r->target_os : "unknown",
+                 r->target_os_version[0] ? " " : "", r->target_os_version, r->target_os_build[0] ? ", " : "",
+                 r->target_os_build);
+        put_kv(x0, &y, bottom, iw, 18, "Target OS", v, A_TEXT);
+    }
+    static forensic_case_summary_t host;  // this machine: read once, not on every redraw
+    static bool host_read;
+    if (!host_read) {
+        forensic_collect_host_profile(NULL, NULL, NULL, &host);
+        host_read = true;
+    }
+    if (host.host_system[0] || host.host_cpu[0] || host.host_ram_mib) {
+        snprintf(v, sizeof(v), "%.127s%s%.127s, %llu MiB RAM", host.host_system[0] ? host.host_system : "unknown",
+                 host.host_cpu[0] ? "; " : "", host.host_cpu, (unsigned long long)host.host_ram_mib);
+        put_kv(x0, &y, bottom, iw, 18, "Host", v, A_TEXT);
+    }
+    if (host.host_bios_vendor[0] || host.host_bios_version[0]) {
+        snprintf(v, sizeof(v), "%.63s %.63s%s%.31s%s", host.host_bios_vendor, host.host_bios_version,
+                 host.host_bios_date[0] ? " (" : "", host.host_bios_date, host.host_bios_date[0] ? ")" : "");
+        put_kv(x0, &y, bottom, iw, 18, "Host BIOS/UEFI", v, A_TEXT);
+    }
     y++;
     bool hashed = r->head_before[0] && r->head_after[0];
     bool same = hashed && strcmp(r->head_before, r->head_after) == 0;

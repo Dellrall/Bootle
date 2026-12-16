@@ -101,6 +101,20 @@ class ReportTests(unittest.TestCase):
         doc = {"verdict": "THREATS", "findings": [{"severity": "LOW"}] * (core.MAX_FINDINGS + 5)}
         self.assertEqual(len(core.parse_report(json.dumps(doc))["findings"]), core.MAX_FINDINGS)
 
+    def test_system_fields(self):
+        meta = {"target_os": "Windows 11 Pro", "target_os_version": "23H2", "target_os_build": "22631.4602",
+                "host_system": "LENOVO 21CB", "host_cpu": "Intel i7 (8 threads)", "host_ram_mib": 15921,
+                "host_bios_vendor": "LENOVO", "host_bios_version": "N3AET75W", "host_bios_date": "05/10/2024"}
+        sy = core.parse_report(json.dumps({"verdict": "CLEAN", "case_metadata": meta}))["system"]
+        self.assertEqual(sy, meta)
+        self.assertEqual(core.system_rows({"system": sy}), [
+            ("Target OS", "Windows 11 Pro 23H2, build 22631.4602", "text"),
+            ("Host Hardware", "LENOVO 21CB / Intel i7 (8 threads) / 15921 MiB RAM", "text"),
+            ("BIOS / Firmware", "LENOVO N3AET75W (05/10/2024)", "text")])
+        old = core.parse_report(REAL_REPORT)["system"]
+        self.assertEqual(old, dict({k: "" for k in core.SYSTEM_FIELDS}, host_ram_mib=0))
+        self.assertEqual(core.system_rows({"system": old}), [])
+
     def test_load_report_file(self):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "case_T1.json"), "w") as f:

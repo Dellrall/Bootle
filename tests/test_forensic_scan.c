@@ -4,6 +4,7 @@
  */
 #include "test_framework.h"
 #include "forensic_scan.h"
+#include "hive_fixture.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +54,7 @@ static void test_rootfs_dir_scan(void) {
     ASSERT_STR_EQ(sum.verdict, "INCOMPLETE", "Summary verdict");
     ASSERT_STR_EQ(sum.module_status[SCAN_MOD_MBR], "SKIPPED", "Summary module status");
     ASSERT_TRUE(!sum.firmware_ran, "Summary firmware_ran copied");
+    ASSERT_STR_EQ(sum.target_os, r->target_os, "Summary target OS copied");
     free(r);
     TEST_PASS("test_rootfs_dir_scan");
 }
@@ -536,6 +538,121 @@ static void test_btrfs_subvol_root_descent(void) {
     TEST_PASS("test_btrfs_subvol_root_descent");
 }
 
+static void put(const char *rel, const void *data, size_t len) {
+    char p[512];
+    snprintf(p, sizeof(p), "%s/%s", g_root, rel);
+    FILE *fp = fopen(p, "wb");
+    if (!fp) return;
+    fwrite(data, 1, len, fp);
+    fclose(fp);
+}
+
+static void puts_file(const char *rel, const char *text) { put(rel, text, strlen(text)); }
+
+static void test_target_os_linux(void) {
+    TEST_START("test_target_os_linux");
+    static const char *const dirs[] = { "lx", "lx/etc", "lx/usr", "lx/usr/lib", "lx/lib", "lx/lib/modules",
+                                        "lx/lib/modules/6.8.0-49-generic", "lx/lib/modules/6.10.0-1",
+                                        "lx/lib/modules/6.9.0", "lx/lib/modules/.cache" };
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) mk(dirs[i]);
+    // Absolute symlink: must resolve inside the target, never to the live system's /etc/os-release.
+    char link[512], root[512];
+    snprintf(link, sizeof(link), "%s/lx/etc/os-release", g_root);
+    ASSERT_TRUE(symlink("/etc/os-release", link) == 0, "symlink");
+    puts_file("lx/usr/lib/os-release", "NAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\nPRETTY_NAME=\"Ubuntu 24.04.1 LTS\x1b[2J\"\n");
+    snprintf(root, sizeof(root), "%s/lx", g_root);
+    char os[128], ver[64], build[64];
+    forensic_detect_target_os(root, false, os, sizeof(os), ver, sizeof(ver), build, sizeof(build));
+    ASSERT_STR_EQ(os, "Ubuntu 24.04.1 LTS?[2J", "PRETTY_NAME from /usr/lib/os-release, escape byte neutralised");
+    ASSERT_STR_EQ(ver, "24.04", "VERSION_ID without quotes");
+    ASSERT_STR_EQ(build, "kernel 6.10.0-1", "Newest kernel in natural version order");
+
+    puts_file("lx/usr/lib/os-release", "NAME='Debian GNU/Linux'\n");
+    forensic_detect_target_os(root, false, os, sizeof(os), ver, sizeof(ver), build, sizeof(build));
+    ASSERT_STR_EQ(os, "Debian GNU/Linux", "NAME when PRETTY_NAME is absent");
+    ASSERT_STR_EQ(ver, "", "No VERSION_ID");
+    TEST_PASS("test_target_os_linux");
+}
+
+static uint8_t g_hive[0x3000];
+
+static size_t version_hive(const char *product, const char *display, const char *release, const char *build, bool ubr) {
+    hv_t h;
+    hv_init(&h, g_hive, sizeof(g_hive));
+    uint32_t v[5], n = 0;
+    v[n++] = hv_string(&h, "ProductName", product);
+    v[n++] = hv_string(&h, display ? "DisplayVersion" : "ReleaseId", display ? display : release);
+    v[n++] = hv_string(&h, "CurrentBuild", build);
+    if (ubr) v[n++] = hv_dword(&h, "UBR", 4602);
+    uint32_t cv = hv_key(&h, "CurrentVersion", NULL, 0, v, n);
+    uint32_t nt = hv_key(&h, "Windows NT", &cv, 1, NULL, 0);
+    uint32_t ms = hv_key(&h, "Microsoft", &nt, 1, NULL, 0);
+    return hv_root(&h, hv_key(&h, "ROOT", &ms, 1, NULL, 0));
+}
+
+static void test_target_os_windows(void) {
+    TEST_START("test_target_os_windows");
+    static const char *const dirs[] = { "win", "win/WINDOWS", "win/WINDOWS/system32", "win/WINDOWS/system32/config" };
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) mk(dirs[i]);
+    char root[512], os[128], ver[64], build[64];
+    snprintf(root, sizeof(root), "%s/win", g_root);
+    put("win/WINDOWS/system32/config/SOFTWARE", g_hive, version_hive("Windows 10 Pro", "23H2", NULL, "22631", true));
+    forensic_detect_target_os(root, true, os, sizeof(os), ver, sizeof(ver), build, sizeof(build));
+    ASSERT_STR_EQ(os, "Windows 11 Pro", "Build 22000 and later is Windows 11 whatever ProductName says");
+    ASSERT_STR_EQ(ver, "23H2", "DisplayVersion");
+    ASSERT_STR_EQ(build, "22631.4602", "CurrentBuild.UBR");
+
+    put("win/WINDOWS/system32/config/SOFTWARE", g_hive, version_hive("Windows 10 Pro", NULL, "2009", "19045", false));
+    forensic_detect_target_os(root, true, os, sizeof(os), ver, sizeof(ver), build, sizeof(build));
+    ASSERT_STR_EQ(os, "Windows 10 Pro", "Windows 10 stays Windows 10");
+    ASSERT_STR_EQ(ver, "2009", "ReleaseId fallback");
+    ASSERT_STR_EQ(build, "19045", "No UBR");
+
+    put("win/WINDOWS/system32/config/SOFTWARE", "junk", 4);
+    forensic_detect_target_os(root, true, os, sizeof(os), ver, sizeof(ver), build, sizeof(build));
+    ASSERT_TRUE(!os[0] && !ver[0] && !build[0], "Corrupt hive: all empty");
+    TEST_PASS("test_target_os_windows");
+}
+
+static void test_host_profile(void) {
+    TEST_START("test_host_profile");
+    mk("dmi");
+    puts_file("dmi/sys_vendor", "LENOVO\n");
+    puts_file("dmi/product_name", "  21CB\x07  ThinkPad \n");
+    puts_file("dmi/board_vendor", "IGNORED\n");
+    puts_file("dmi/bios_vendor", "LENOVO\n");
+    puts_file("dmi/bios_version", "N3AET75W (1.40 )\n");
+    puts_file("dmi/bios_date", "08/21/2023\n");
+    puts_file("cpuinfo", "processor\t: 0\nmodel name\t: Intel(R) Core(TM) i7-1265U\n\nprocessor\t: 1\n"
+                         "model name\t: Intel(R) Core(TM) i7-1265U\n");
+    puts_file("meminfo", "MemTotal:       16303468 kB\nMemFree:  1 kB\n");
+    char dmi[512], cpu[512], mem[512];
+    snprintf(dmi, sizeof(dmi), "%s/dmi", g_root);
+    snprintf(cpu, sizeof(cpu), "%s/cpuinfo", g_root);
+    snprintf(mem, sizeof(mem), "%s/meminfo", g_root);
+    forensic_case_summary_t sum;
+    memset(&sum, 0, sizeof(sum));
+    snprintf(sum.case_id, sizeof(sum.case_id), "KEEP");
+    forensic_collect_host_profile(dmi, cpu, mem, &sum);
+    ASSERT_STR_EQ(sum.host_system, "LENOVO 21CB? ThinkPad", "sys_vendor + product_name, trimmed, control byte neutralised");
+    ASSERT_STR_EQ(sum.host_cpu, "Intel(R) Core(TM) i7-1265U (2 threads)", "CPU model and threads");
+    ASSERT_TRUE(sum.host_ram_mib == 15921, "MemTotal in MiB");
+    ASSERT_STR_EQ(sum.host_bios_vendor, "LENOVO", "BIOS vendor");
+    ASSERT_STR_EQ(sum.host_bios_version, "N3AET75W (1.40 )", "BIOS version");
+    ASSERT_STR_EQ(sum.host_bios_date, "08/21/2023", "BIOS date");
+    ASSERT_STR_EQ(sum.case_id, "KEEP", "Other summary fields untouched");
+
+    mk("dmi2");
+    puts_file("dmi2/board_vendor", "ASUSTeK COMPUTER INC.\n");
+    puts_file("dmi2/board_name", "PRIME B550M-A\n");
+    snprintf(dmi, sizeof(dmi), "%s/dmi2", g_root);
+    snprintf(cpu, sizeof(cpu), "%s/absent", g_root);
+    forensic_collect_host_profile(dmi, cpu, cpu, &sum);
+    ASSERT_STR_EQ(sum.host_system, "ASUSTeK COMPUTER INC. PRIME B550M-A", "Board fallback");
+    ASSERT_TRUE(!sum.host_cpu[0] && sum.host_ram_mib == 0 && !sum.host_bios_vendor[0], "Absent files: empty / 0");
+    TEST_PASS("test_host_profile");
+}
+
 int main(void) {
     printf("\n--- Running Forensic Scan Orchestrator Tests ---\n");
     if (!mkdtemp(g_root)) {
@@ -561,6 +678,9 @@ int main(void) {
     test_initramfs_discovery();
     test_initramfs_symlink_escape();
     test_btrfs_subvol_root_descent();
+    test_target_os_linux();
+    test_target_os_windows();
+    test_host_profile();
     char cmd[128];
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", g_root);
     if (system(cmd) != 0) fprintf(stderr, "warning: cleanup of %s failed\n", g_root);

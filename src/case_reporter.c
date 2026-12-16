@@ -18,6 +18,7 @@
 #include "persistence_mgr.h"
 
 #include <fcntl.h>
+#include <inttypes.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
 #include <sys/stat.h>
@@ -56,6 +57,22 @@ static void md_put_cell(FILE *fp, const char *s) {
 }
 
 /* Close fp and report any buffered write error so truncated reports are never reported as OK. */
+/* "**title:** `a`, k2 `b`, k3 `c`" paragraph of the non-empty values; nothing when all are empty. */
+static void md_fields(FILE *fp, const char *title, const char *a, const char *k2, const char *b, const char *k3,
+                      const char *c) {
+    if (!a[0] && !b[0] && !c[0]) return;
+    fprintf(fp, "\n\n**%s:** ", title);
+    const char *keys[] = { NULL, k2, k3 }, *vals[] = { a, b, c };
+    bool first = true;
+    for (int i = 0; i < 3; i++) {
+        if (!vals[i][0]) continue;
+        if (!first) fputs(", ", fp);
+        if (keys[i]) fprintf(fp, "%s ", keys[i]);
+        md_put_cell(fp, vals[i]);
+        first = false;
+    }
+}
+
 static bootle_error_t finish_report(FILE *fp, const char *filename) {
     bool write_err = ferror(fp) != 0;
     if (fclose(fp) != 0 || write_err) {
@@ -271,6 +288,15 @@ bootle_error_t case_report_generate_json(const forensic_case_summary_t *summary,
     fputs(",\"target_model\":", fp); json_write_string(fp, summary->target_model);
     fputs(",\"target_serial\":", fp); json_write_string(fp, summary->target_serial);
     fputs(",\"target_fs\":", fp); json_write_string(fp, summary->target_fs);
+    fputs(",\"target_os\":", fp); json_write_string(fp, summary->target_os);
+    fputs(",\"target_os_version\":", fp); json_write_string(fp, summary->target_os_version);
+    fputs(",\"target_os_build\":", fp); json_write_string(fp, summary->target_os_build);
+    fputs(",\"host_system\":", fp); json_write_string(fp, summary->host_system);
+    fputs(",\"host_cpu\":", fp); json_write_string(fp, summary->host_cpu);
+    fprintf(fp, ",\"host_ram_mib\":%" PRIu64, summary->host_ram_mib);
+    fputs(",\"host_bios_vendor\":", fp); json_write_string(fp, summary->host_bios_vendor);
+    fputs(",\"host_bios_version\":", fp); json_write_string(fp, summary->host_bios_version);
+    fputs(",\"host_bios_date\":", fp); json_write_string(fp, summary->host_bios_date);
     fputs(",\"target_first_mib_sha256_before\":", fp); json_write_string(fp, summary->head_before);
     fputs(",\"target_first_mib_sha256_after\":", fp); json_write_string(fp, summary->head_after);
     fputs(",\"volatility_file\":", fp); json_write_string(fp, summary->volatility_file);
@@ -380,6 +406,12 @@ bootle_error_t case_report_generate_markdown(const forensic_case_summary_t *summ
         fputs(", serial ", fp); md_put_cell(fp, summary->target_serial[0] ? summary->target_serial : "unknown");
         fputc(')', fp);
     }
+    md_fields(fp, "Target OS", summary->target_os, "version", summary->target_os_version, "build", summary->target_os_build);
+    char ram[32] = "";
+    if (summary->host_ram_mib) snprintf(ram, sizeof(ram), "%" PRIu64 " MiB", summary->host_ram_mib);
+    md_fields(fp, "Host hardware", summary->host_system, "CPU", summary->host_cpu, "RAM", ram);
+    md_fields(fp, "Host BIOS/UEFI firmware", summary->host_bios_vendor, "version", summary->host_bios_version, "date",
+              summary->host_bios_date);
     if (summary->evidence_number[0]) { fputs("\n\n**Evidence number:** ", fp); md_put_cell(fp, summary->evidence_number); }
     if (summary->notes[0]) { fputs("\n\n**Notes:** ", fp); md_put_cell(fp, summary->notes); }
     if (summary->head_before[0])
@@ -527,6 +559,17 @@ bootle_error_t case_report_generate_html(const forensic_case_summary_t *summary,
     html_row(fp, "Model", summary->target_model);
     html_row(fp, "Serial", summary->target_serial);
     html_row(fp, "Filesystem", summary->target_fs);
+    html_row(fp, "Target OS", summary->target_os);
+    html_row(fp, "OS version", summary->target_os_version);
+    html_row(fp, "OS build", summary->target_os_build);
+    html_row(fp, "Host system", summary->host_system);
+    html_row(fp, "Host CPU", summary->host_cpu);
+    char ram[32] = "";
+    if (summary->host_ram_mib) snprintf(ram, sizeof(ram), "%" PRIu64 " MiB", summary->host_ram_mib);
+    html_row(fp, "Host RAM", ram);
+    html_row(fp, "BIOS/UEFI vendor", summary->host_bios_vendor);
+    html_row(fp, "BIOS/UEFI version", summary->host_bios_version);
+    html_row(fp, "BIOS/UEFI date", summary->host_bios_date);
     html_row(fp, "Evidence number", summary->evidence_number);
     html_row(fp, "Notes", summary->notes);
     if (summary->head_before[0]) {

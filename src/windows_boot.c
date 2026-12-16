@@ -474,6 +474,33 @@ static void check_run_keys(winboot_scan_result_t *res, const char *hive, const r
     }
 }
 
+bool winboot_os_version(const char *root, char *os, size_t os_cap, char *ver, size_t ver_cap, char *build,
+                        size_t build_cap) {
+    char win[512], hive[512], name[128] = "", cur[32] = "", rel[32] = "";
+    os[0] = ver[0] = build[0] = '\0';
+    if (!root || !ci_child(root, "Windows", win, sizeof(win)) || !ci_path(win, "System32/config/SOFTWARE", hive, sizeof(hive)))
+        return false;
+    reg_hive_t h;
+    uint32_t top = 0, ubr = 0;
+    uint8_t *buf = open_hive(hive, &h, &top);
+    if (!buf) return false;
+    uint32_t cv = key_path(&h, top, "Microsoft\\Windows NT\\CurrentVersion");
+    reg_hive_string(&h, cv, "ProductName", name, sizeof(name));
+    if (!reg_hive_string(&h, cv, "DisplayVersion", rel, sizeof(rel)) || !rel[0])
+        reg_hive_string(&h, cv, "ReleaseId", rel, sizeof(rel));
+    if (!reg_hive_string(&h, cv, "CurrentBuild", cur, sizeof(cur)) || !cur[0])
+        reg_hive_string(&h, cv, "CurrentBuildNumber", cur, sizeof(cur));
+    bool have_ubr = reg_hive_dword(&h, cv, "UBR", &ubr);
+    free(buf);
+    // Windows 11 still writes "Windows 10 ..." as ProductName; build 22000 is the first Windows 11 build.
+    if (strtoul(cur, NULL, 10) >= 22000 && strncmp(name, "Windows 10", 10) == 0) name[9] = '1';
+    snprintf(os, os_cap, "%s", name);
+    snprintf(ver, ver_cap, "%s", rel);
+    if (cur[0] && have_ubr) snprintf(build, build_cap, "%s.%u", cur, ubr);
+    else snprintf(build, build_cap, "%s", cur);
+    return true;
+}
+
 /* SOFTWARE hive: Winlogon Shell and Userinit, IFEO debuggers, AppInit_DLLs and the machine Run keys. */
 static void check_software(winboot_scan_result_t *res, const char *win) {
     char hive[512], v[512], name[256];

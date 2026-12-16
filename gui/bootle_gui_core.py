@@ -201,6 +201,11 @@ def progress_text(step, total, engine):
 
 # ---------- case report ----------
 
+# Target OS and the machine that ran the scan; absent from older reports.
+SYSTEM_FIELDS = ("target_os", "target_os_version", "target_os_build", "host_system", "host_cpu", "host_bios_vendor",
+                 "host_bios_version", "host_bios_date")
+
+
 def parse_report(text):
     """case_<id>.json (src/case_reporter.c) -> normalized dict. Unknown verdict -> INCOMPLETE."""
     doc = load_json_text(text)
@@ -220,7 +225,9 @@ def parse_report(text):
         "firmware": None,
         "evidence": parse_evidence(doc.get("evidence")),
         "inspect_file": "",
+        "system": {k: _str(meta.get(k), 128) for k in SYSTEM_FIELDS},
     }
+    rep["system"]["host_ram_mib"] = _int(meta.get("host_ram_mib"))
     inspect_file = _str(doc.get("inspect_file"), 128)
     if is_safe_inspect_file(inspect_file):
         rep["inspect_file"] = inspect_file
@@ -267,7 +274,7 @@ def incomplete_report(reason):
     """What the GUI shows when no report could be read: never CLEAN."""
     return {"version": "", "verdict": "INCOMPLETE", "metadata": {}, "total_threats": 0,
             "highest_severity": "NONE", "modules": [], "findings": [], "firmware": None, "evidence": None,
-            "inspect_file": "", "error": reason}
+            "inspect_file": "", "system": {}, "error": reason}
 
 
 # ---------- verdict banner ----------
@@ -1153,7 +1160,29 @@ def evidence_rows(report):
         ("SHA-256 after", after or "-", "muted"),
         ("Quarantine", quar[0], quar[1]),
         ("Measured boot", ev["measured_note"] or "not checked", "text"),
-    ]
+    ] + system_rows(report)
+
+
+def system_rows(report):
+    """Target OS, Host Hardware and BIOS / Firmware rows, only those the report carries."""
+    sy = (report or {}).get("system") or {}
+    g = lambda k: sy.get(k) or ""  # noqa: E731
+    rows = []
+    os_text = " ".join(x for x in (g("target_os"), g("target_os_version")) if x)
+    if g("target_os_build"):
+        os_text = (os_text or "unknown") + ", build " + g("target_os_build")
+    if os_text:
+        rows.append(("Target OS", os_text, "text"))
+    ram = sy.get("host_ram_mib") or 0
+    hw = " / ".join(x for x in (g("host_system"), g("host_cpu"), "%d MiB RAM" % ram if ram else "") if x)
+    if hw:
+        rows.append(("Host Hardware", hw, "text"))
+    bios = " ".join(x for x in (g("host_bios_vendor"), g("host_bios_version")) if x)
+    if g("host_bios_date"):
+        bios = (bios or "unknown") + " (" + g("host_bios_date") + ")"
+    if bios:
+        rows.append(("BIOS / Firmware", bios, "text"))
+    return rows
 
 
 def evidence_engine_rows(report):

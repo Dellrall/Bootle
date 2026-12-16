@@ -16,7 +16,9 @@
 #include "inspect.h"
 #include "baseline.h"
 #include "crypto_utils.h"
+#include "scan_io.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -634,6 +636,9 @@ bootle_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir,
             snprintf(out->scan_root, sizeof(out->scan_root), "%s", subroot);
     }
     bool windows = have_root && winboot_is_windows_root(out->scan_root);
+    if (have_root)
+        forensic_detect_target_os(out->scan_root, windows, out->target_os, sizeof(out->target_os), out->target_os_version,
+                                  sizeof(out->target_os_version), out->target_os_build, sizeof(out->target_os_build));
     const char *root = out->scan_root;
     char path[512];
     quarantine_t *q = quarantine_dir ? quarantine_open(quarantine_dir) : NULL;
@@ -787,6 +792,172 @@ scan_verdict_t forensic_scan_verdict(const forensic_scan_report_t *out) {
     return any_gap || !any_ok ? SCAN_VERDICT_INCOMPLETE : SCAN_VERDICT_CLEAN;
 }
 
+/* In place: printable ASCII only (other bytes '?', tab/CR/LF ' '), runs of spaces collapsed, ends trimmed.
+ * Target and firmware strings are hostile: no escape sequence may reach the TUI. */
+static void clean_text(char *s) {
+    size_t o = 0;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        char c = (*p == '\t' || *p == '\n' || *p == '\r') ? ' ' : (*p < 0x20 || *p > 0x7e) ? '?' : (char)*p;
+        if (c == ' ' && (o == 0 || s[o - 1] == ' ')) continue;
+        s[o++] = c;
+    }
+    while (o > 0 && s[o - 1] == ' ') o--;
+    s[o] = '\0';
+}
+
+/* Whole small file into a NUL-terminated malloc'd buffer, or NULL. */
+static char *read_text(const char *path, size_t cap) {
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    return scan_read_regular_file(path, cap, true, true, &buf, &len) == 0 ? (char *)buf : NULL;
+}
+
+/* Value of KEY=VALUE in an os-release or cpuinfo style text (sep '=' or ':'), quotes stripped, into out. */
+static bool text_field(const char *text, const char *key, char sep, char *out, size_t n) {
+    size_t klen = strlen(key);
+    for (const char *line = text; line && *line; line = strchr(line, '\n'), line = line ? line + 1 : NULL) {
+        if (strncmp(line, key, klen) != 0) continue;
+        const char *p = line + klen;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p++ != sep) continue;
+        while (*p == ' ' || *p == '\t') p++;
+        size_t len = strcspn(p, "\n");
+        if (len >= 2 && (p[0] == '"' || p[0] == '\'') && p[len - 1] == p[0]) { p++; len -= 2; }
+        snprintf(out, n, "%.*s", (int)(len < n ? len : n - 1), p);
+        clean_text(out);
+        return true;
+    }
+    return false;
+}
+
+/* Natural order: digit runs compare as numbers, so 6.10 sorts after 6.9. */
+static int version_cmp(const char *a, const char *b) {
+    while (*a && *b) {
+        if (isdigit((unsigned char)*a) && isdigit((unsigned char)*b)) {
+            while (*a == '0') a++;
+            while (*b == '0') b++;
+            size_t la = strspn(a, "0123456789"), lb = strspn(b, "0123456789");
+            if (la != lb) return la < lb ? -1 : 1;
+            int c = strncmp(a, b, la);
+            if (c) return c;
+            a += la;
+            b += lb;
+        } else if (*a != *b) {
+            return (unsigned char)*a < (unsigned char)*b ? -1 : 1;
+        } else {
+            a++;
+            b++;
+        }
+    }
+    return *a ? 1 : *b ? -1 : 0;
+}
+
+#define OS_RELEASE_CAP (64u << 10)
+
+void forensic_detect_target_os(const char *root, bool is_windows, char *os, size_t os_cap, char *ver, size_t ver_cap,
+                               char *build, size_t build_cap) {
+    if (!os || !ver || !build || !os_cap || !ver_cap || !build_cap) return;
+    os[0] = ver[0] = build[0] = '\0';
+    if (!root) return;
+    if (is_windows) {
+        winboot_os_version(root, os, os_cap, ver, ver_cap, build, build_cap);
+    } else {
+        static const char *const releases[] = { "/etc/os-release", "/usr/lib/os-release" };
+        char path[PATH_MAX];
+        char *text = NULL;
+        // Resolved inside root: /etc/os-release is usually a symlink to ../usr/lib/os-release.
+        for (size_t i = 0; i < 2 && !text; i++)
+            if (disk_resolve_in_root(root, releases[i], S_IFREG, path, sizeof(path)) == BOOTLE_OK)
+                text = read_text(path, OS_RELEASE_CAP);
+        if (text) {
+            if (!text_field(text, "PRETTY_NAME", '=', os, os_cap) || !os[0]) text_field(text, "NAME", '=', os, os_cap);
+            text_field(text, "VERSION_ID", '=', ver, ver_cap);
+            free(text);
+        }
+        static const char *const mods[] = { "/lib/modules", "/usr/lib/modules" };
+        char best[256] = "";
+        for (size_t i = 0; i < 2 && !best[0]; i++) {
+            if (disk_resolve_in_root(root, mods[i], S_IFDIR, path, sizeof(path)) != BOOTLE_OK) continue;
+            DIR *d = opendir(path);
+            struct dirent *de;
+            while (d && (de = readdir(d)) != NULL) {
+                if (de->d_name[0] == '.' || !isdigit((unsigned char)de->d_name[0]) || strlen(de->d_name) >= sizeof(best))
+                    continue;
+                if (version_cmp(de->d_name, best) > 0) snprintf(best, sizeof(best), "%s", de->d_name);
+            }
+            if (d) closedir(d);
+        }
+        if (best[0]) snprintf(build, build_cap, "kernel %s", best);
+    }
+    clean_text(os);
+    clean_text(ver);
+    clean_text(build);
+}
+
+/* One sysfs attribute of dir, cleaned; "" when absent. */
+static void dmi_attr(const char *dir, const char *name, char *out, size_t n) {
+    char path[PATH_MAX];
+    out[0] = '\0';
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    char *text = read_text(path, 4096);
+    if (!text) return;
+    snprintf(out, n, "%s", text);
+    free(text);
+    clean_text(out);
+}
+
+/* "a b" from two parts, either may be "". */
+static void join2(char *out, size_t n, const char *a, const char *b) {
+    snprintf(out, n, "%s%s%s", a, a[0] && b[0] ? " " : "", b);
+}
+
+#define CPUINFO_CAP (4u << 20) /* about 2 KiB per thread: hundreds of threads fit */
+
+void forensic_collect_host_profile(const char *dmi_dir, const char *cpuinfo_path, const char *meminfo_path,
+                                   forensic_case_summary_t *sum) {
+    if (!sum) return;
+    if (!dmi_dir) dmi_dir = "/sys/class/dmi/id";
+    if (!cpuinfo_path) cpuinfo_path = "/proc/cpuinfo";
+    if (!meminfo_path) meminfo_path = "/proc/meminfo";
+    char a[64], b[64];
+    dmi_attr(dmi_dir, "sys_vendor", a, sizeof(a));
+    dmi_attr(dmi_dir, "product_name", b, sizeof(b));
+    if (!a[0] && !b[0]) {
+        dmi_attr(dmi_dir, "board_vendor", a, sizeof(a));
+        dmi_attr(dmi_dir, "board_name", b, sizeof(b));
+    }
+    join2(sum->host_system, sizeof(sum->host_system), a, b);
+    dmi_attr(dmi_dir, "bios_vendor", sum->host_bios_vendor, sizeof(sum->host_bios_vendor));
+    dmi_attr(dmi_dir, "bios_version", sum->host_bios_version, sizeof(sum->host_bios_version));
+    dmi_attr(dmi_dir, "bios_date", sum->host_bios_date, sizeof(sum->host_bios_date));
+
+    sum->host_cpu[0] = '\0';
+    char *text = read_text(cpuinfo_path, CPUINFO_CAP);
+    if (text) {
+        char model[96] = "";
+        int threads = 0;
+        text_field(text, "model name", ':', model, sizeof(model));
+        for (const char *line = text; line; line = strchr(line, '\n'), line = line ? line + 1 : NULL) {
+            const char *p = line + 9;
+            if (strncmp(line, "processor", 9) != 0) continue;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p == ':') threads++;
+        }
+        free(text);
+        if (model[0] && threads > 0) snprintf(sum->host_cpu, sizeof(sum->host_cpu), "%s (%d threads)", model, threads);
+        else if (model[0]) snprintf(sum->host_cpu, sizeof(sum->host_cpu), "%s", model);
+        else if (threads > 0) snprintf(sum->host_cpu, sizeof(sum->host_cpu), "%d threads", threads);
+    }
+
+    sum->host_ram_mib = 0;
+    text = read_text(meminfo_path, 64u << 10);
+    if (text) {
+        char kb[32];
+        if (text_field(text, "MemTotal", ':', kb, sizeof(kb))) sum->host_ram_mib = strtoull(kb, NULL, 10) / 1024u;
+        free(text);
+    }
+}
+
 /* Read a sysfs attribute of the disk behind /dev/<name>: a partition's own dir has no device/, its parent's has.
  * skip drops the 4-byte header of a SCSI VPD page 0x80. Keeps printable ASCII only, trimmed. */
 static void disk_attr(const char *dev, const char *attr, size_t skip, char *out, size_t size) {
@@ -860,4 +1031,8 @@ void forensic_scan_fill_case_summary(const forensic_scan_report_t *r, const char
     sum->firmware = r->firmware;
     snprintf(sum->head_before, sizeof(sum->head_before), "%s", r->head_before);
     snprintf(sum->head_after, sizeof(sum->head_after), "%s", r->head_after);
+    snprintf(sum->target_os, sizeof(sum->target_os), "%s", r->target_os);
+    snprintf(sum->target_os_version, sizeof(sum->target_os_version), "%s", r->target_os_version);
+    snprintf(sum->target_os_build, sizeof(sum->target_os_build), "%s", r->target_os_build);
+    forensic_collect_host_profile(NULL, NULL, NULL, sum);
 }

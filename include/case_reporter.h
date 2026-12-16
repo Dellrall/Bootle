@@ -45,6 +45,15 @@ typedef struct {
     char volatility_file[128];        /**< --volatility input; "" if none */
     int volatility_rows;              /**< Suspicious rows in it; -1 if unreadable */
     char module_note[7][96];          /**< Per-module reason (mount error, skip cause); "" if none */
+    char target_os[128];              /**< Installed OS on the target; "" if unknown */
+    char target_os_version[64];
+    char target_os_build[64];
+    char host_system[128];            /**< Machine running Bootle: DMI vendor + product (or board); "" if unknown */
+    char host_cpu[128];               /**< CPU model and thread count */
+    uint64_t host_ram_mib;            /**< MemTotal in MiB; 0 if unknown */
+    char host_bios_vendor[64];
+    char host_bios_version[64];
+    char host_bios_date[32];
     const struct forensic_scan_report *scan; /**< Source of the per-finding list; NULL lists none */
 } forensic_case_summary_t;
 
