@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.0] - 2026-12-16
+
 ### Added
 - **Bootle USB version/UUID check in `toram` mode**: builds now write `/etc/bootle-meta` and `/live/bootle-meta` (`version`, `schema`, `iso_uuid`); after an unplug, the TUI and GUI recognise the original stick by its ISO UUID and report a different Bootle USB (older, newer or newer storage schema) as kept read-only with a reboot-to-switch hint, instead of treating it as the original re-inserted. In `toram`, `bootle-ro` now exempts the stick by ISO UUID only, so another stick taking the pulled one's `/dev` name stays read-only.
 - **`toram` RAM-amnesia & runtime immutability hardening**: added `init_on_free=1 nohibernate` to `KERNEL_HARDEN`, installed `/etc/sysctl.d/99-bootle-harden.conf` (`kexec_load_disabled`, `unprivileged_bpf_disabled`, `kptr_restrict`, `yama.ptrace_scope`, `fs.protected_*`, IPv6/forwarding off), and added `bootle-ram-lock.service` to pre-load forensic/storage/crypto/FS drivers, freeze `kernel.modules_disabled=1` (with a `bootle.allow_modules=1` escape hatch), remount `/run/live/medium` read-only and `/tmp`+`/dev/shm` `noexec,nosuid,nodev`, and verify the in-RAM `filesystem.squashfs` SHA-256 against an initrd-embedded hash.
