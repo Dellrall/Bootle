@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static const char *const MOCK_UUIDS[] = {"e4a2c1f9-90b1-4f8a-a92c-8123ef459a01", "B849-1A2E", "7A4C89E14C899723"};
@@ -391,6 +392,20 @@ static void test_exec_argv_not_found(void) {
     TEST_PASS("test_exec_argv_not_found");
 }
 
+/* A child that leaves a daemon behind (ntfs-3g forks its FUSE server) must not keep disk_exec_argv waiting. */
+static void test_exec_argv_background_child(void) {
+    TEST_START("test_exec_argv_background_child");
+    const char *const argv[] = {"sh", "-c", "sleep 5 &", NULL};
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    bootle_error_t err = disk_exec_argv(argv, NULL, 0, NULL);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    double secs = (double)(t1.tv_sec - t0.tv_sec) + (double)(t1.tv_nsec - t0.tv_nsec) / 1e9;
+    ASSERT_INT_EQ(err, BOOTLE_OK, "sh exits 0");
+    ASSERT_TRUE(secs < 1.0, "Backgrounded child does not stall disk_exec_argv");
+    TEST_PASS("test_exec_argv_background_child");
+}
+
 static void test_ensure_private_dir(void) {
     TEST_START("test_ensure_private_dir");
     char parent[] = "/tmp/bootle_privdir_XXXXXX";
@@ -592,6 +607,7 @@ int main(void) {
     test_exec_argv_stdin_verbatim();
     test_exec_sigpipe_thread_local();
     test_exec_argv_not_found();
+    test_exec_argv_background_child();
     test_ensure_private_dir();
     test_resolve_in_root();
     test_set_block_ro_refuses_non_block();

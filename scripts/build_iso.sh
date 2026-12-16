@@ -293,8 +293,8 @@ rm -f "${ROOTFS_DIR}/boot"/vmlinuz-* "${ROOTFS_DIR}/boot"/initrd.img-* \
 # per-build marker instead of /live/vmlinuz. setup_usb.sh copies it along with the ISO files.
 BOOT_ID="$(git -C "${REPO_ROOT}" rev-parse --short=12 HEAD 2>/dev/null || echo nogit)-${SOURCE_DATE_EPOCH}"
 BOOT_MARKER="/live/bootle-${BOOT_ID}.id"
-# Kernel hardening that costs the scan little (init_on_free zeroes freed pages: RAM amnesia); no lockdown, which would block flashrom and /dev/cpu/N/msr.
-KERNEL_HARDEN="slab_nomerge init_on_alloc=1 init_on_free=1 nohibernate page_alloc.shuffle=1 randomize_kstack_offset=on vsyscall=none debugfs=off systemd.gpt_auto=0"
+# Kernel hardening that costs the scan little (no init_on_free: zeroing every freed page too slows YARA, decompression and FUSE I/O); no lockdown, which would block flashrom and /dev/cpu/N/msr.
+KERNEL_HARDEN="slab_nomerge init_on_alloc=1 nohibernate page_alloc.shuffle=1 randomize_kstack_offset=on vsyscall=none debugfs=off systemd.gpt_auto=0"
 echo "${BOOT_ID}" > "${CD_DIR}${BOOT_MARKER}"
 
 echo "[+] Step 5/6: Compressing root filesystem into SquashFS..."

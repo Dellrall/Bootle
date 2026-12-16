@@ -32,6 +32,9 @@ typedef struct {
     int boot_start;               /* services with Start = 0 in the SYSTEM hive */
     int threats_detected;
     winboot_finding_t findings[MAX_WINBOOT_THREATS];
+    char os_name[128];            /* as winboot_os_version, read from the SOFTWARE hive the scan already loads; */
+    char os_version[64];          /* "" when that hive was not read */
+    char os_build[64];
 } winboot_scan_result_t;
 
 /* <root>/Windows/System32/ntoskrnl.exe exists (names matched case-insensitively). */

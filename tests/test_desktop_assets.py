@@ -427,8 +427,9 @@ class DesktopAssets(unittest.TestCase):
         with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:
             iso = f.read()
         harden = re.search(r'KERNEL_HARDEN="([^"]*)"', iso).group(1).split()
-        for opt in ("init_on_free=1", "nohibernate", "init_on_alloc=1"):
+        for opt in ("nohibernate", "init_on_alloc=1"):
             self.assertIn(opt, harden)
+        self.assertNotIn("init_on_free=1", harden)  # zeroing freed pages too slows the whole scan
         self.assertNotIn("lockdown", " ".join(harden))  # flashrom and /dev/cpu/N/msr need it off
         self.assertIn("iomem=relaxed", iso)
         for line in ('assets/harden/99-bootle-harden.conf" "${ROOTFS_DIR}/etc/sysctl.d/99-bootle-harden.conf"',
