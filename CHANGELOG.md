@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.1] - 2026-12-16
+
 ### Security
 - **USB hardware identity pinning against cloned Bootle USBs**: `bootle-ram-lock` records the boot stick's USB `idVendor`, `idProduct`, serial, manufacturer and product in `/run/bootle-boot-usb.id`, and `bootle-ro` now exempts a disk only when its hardware matches too, so a stick flashed from the same ISO (same ISO UUID) on other hardware stays kernel write-blocked. After a `toram` unplug the TUI and GUI find the original stick by hardware in `/sys/block` (no `/dev/disk/by-uuid` race with two Bootle sticks plugged in) and name a clone or spoofed stick with its manufacturer and product. VM disks without USB descriptors keep the ISO UUID check.
 
