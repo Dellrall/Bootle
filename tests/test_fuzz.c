@@ -18,6 +18,7 @@
 #include "rules_loader.h"
 #include "hive_fixture.h"
 #include "windows_boot.h"
+#include "forensic_scan.h"
 #include "ntfs_undelete.h"
 #include "preload_scanner.h"
 #include "inspect.h"
@@ -32,6 +33,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define FUZZ_ITERATIONS 1500
 #define FUZZ_MAX_LEN    4096
@@ -537,6 +541,31 @@ static void target_task_xml(const uint8_t *buf, size_t len) {
     free(s);
 }
 
+/* Target os-release and host cpuinfo / meminfo / DMI text: one mutated file read by every text parser. */
+static char g_text_root[64];
+
+static void put_text(const char *rel, const uint8_t *buf, size_t len) {
+    char path[160];
+    snprintf(path, sizeof(path), "%s/%s", g_text_root, rel);
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    if (len) (void)fwrite(buf, 1, len, f);
+    fclose(f);
+}
+
+static void target_system_text(const uint8_t *buf, size_t len) {
+    static const char *const files[] = {"etc/os-release", "cpuinfo", "meminfo", "dmi/sys_vendor", "dmi/bios_version"};
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) put_text(files[i], buf, len);
+    char os[128], ver[64], build[64], dmi[96], cpu[96], mem[96];
+    forensic_detect_target_os(g_text_root, false, os, sizeof(os), ver, sizeof(ver), build, sizeof(build));
+    snprintf(dmi, sizeof(dmi), "%s/dmi", g_text_root);
+    snprintf(cpu, sizeof(cpu), "%s/cpuinfo", g_text_root);
+    snprintf(mem, sizeof(mem), "%s/meminfo", g_text_root);
+    forensic_case_summary_t sum;
+    memset(&sum, 0, sizeof(sum));
+    forensic_collect_host_profile(dmi, cpu, mem, &sum);
+}
+
 static void target_mft(const uint8_t *buf, size_t len) {
     static uint8_t rec[1024];
     if (len < sizeof(rec)) return;
@@ -950,6 +979,33 @@ static void test_fuzz_task_xml(void) {
     TEST_PASS("test_fuzz_task_xml");
 }
 
+static void test_fuzz_system_text(void) {
+    TEST_START("test_fuzz_system_text");
+    static const char text[] = "NAME=\"Debian GNU/Linux\"\nPRETTY_NAME='Debian 12'\nVERSION_ID=\"12\"\n"
+                               "model name\t: Intel(R) Core(TM) i7\nprocessor\t: 0\nMemTotal:  16303468 kB\n";
+    snprintf(g_text_root, sizeof(g_text_root), "/tmp/bootle_fuzz_text_XXXXXX");
+    ASSERT_TRUE(mkdtemp(g_text_root) != NULL, "Temp root");
+    char d[96];
+    snprintf(d, sizeof(d), "%s/etc", g_text_root);
+    mkdir(d, 0700);
+    snprintf(d, sizeof(d), "%s/dmi", g_text_root);
+    mkdir(d, 0700);
+    target_system_text((const uint8_t *)text, sizeof(text) - 1);
+    char os[128], ver[64], build[64];
+    forensic_detect_target_os(g_text_root, false, os, sizeof(os), ver, sizeof(ver), build, sizeof(build));
+    ASSERT_STR_EQ(os, "Debian 12", "Seed parses");
+    static const fuzz_region_t hot[] = {{0, sizeof(text) - 1}};
+    fuzz_seed_t seed = {(const uint8_t *)text, sizeof(text) - 1, hot, 1};
+    ASSERT_TRUE(fuzz_run(target_system_text, &seed, 1, 0xD6E8FEB86659FD93ULL), "System text fuzz run");
+    static const char *const files[] = {"etc/os-release", "cpuinfo", "meminfo", "dmi/sys_vendor", "dmi/bios_version",
+                                        "etc", "dmi", ""};
+    for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
+        snprintf(d, sizeof(d), "%s/%s", g_text_root, files[i]);
+        (void)remove(d);
+    }
+    TEST_PASS("test_fuzz_system_text");
+}
+
 static void test_fuzz_mft(void) {
     TEST_START("test_fuzz_mft");
     uint8_t *r = g_seed_a;
@@ -1056,6 +1112,7 @@ int main(void) {
     test_fuzz_evtx();
     test_fuzz_command();
     test_fuzz_task_xml();
+    test_fuzz_system_text();
     test_fuzz_mft();
     test_fuzz_inspect_meta();
     logger_init((log_level_t)(LOG_LEVEL_CRITICAL + 1), NULL);  // every finding logs at CRITICAL

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Target OS, host hardware & BIOS/UEFI firmware in case reports**: JSON, Markdown and HTML reports, plus the GUI and TUI Evidence views, now record the target OS name/version/build (`os-release` + `lib/modules` kernel, or the Windows `SOFTWARE` hive `CurrentVersion` incl. Windows 11 / UBR), the scanning host's system, CPU and RAM, and its BIOS/UEFI vendor, version and date (DMI).
 - **Windows Scheduled Tasks XML persistence (`WIN_SCHED_TASK_SUSPICIOUS`)**: recursively scans `Windows/System32/Tasks` (UTF-8 and UTF-16LE XML, `O_NOFOLLOW`, bounded depth/file caps) for encoded/hidden PowerShell, LOLBin droppers, and temp/AppData/Public/ProgramData task payloads while keeping stock Windows tasks clean.
 - **Offline eBPF rootkit detection (`PERSIST_BPF_LOADER`)**: `elf_analyzer` detects `EM_BPF` ELF objects with kernel-hooking sections (`kprobe`/`kretprobe`/`fentry`/`fexit`/`tracepoint`/`raw_tp`/`lsm`), and `preload_scanner` flags systemd/cron/`rc.local`/`init.d` BPF loaders and suspicious `.bpf.o` targets.
 - **RAID assembly, target LUKS close, & offline Ed25519-verified rule import (CLI, TUI, GUI)**:

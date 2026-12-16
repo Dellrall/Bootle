@@ -36,6 +36,10 @@ typedef struct {
 
 /* <root>/Windows/System32/ntoskrnl.exe exists (names matched case-insensitively). */
 bool winboot_is_windows_root(const char *root);
+/* SOFTWARE hive Microsoft\Windows NT\CurrentVersion: ProductName (Windows 10 -> 11 from build 22000),
+ * DisplayVersion or ReleaseId, CurrentBuild[.UBR]. False when the hive is absent or unreadable. */
+bool winboot_os_version(const char *root, char *os, size_t os_cap, char *ver, size_t ver_cap, char *build,
+                        size_t build_cap);
 
 /* Core files (winload, winresume, ntoskrnl, hal, ci) must carry an intact signature chaining to Microsoft;
  * a driver in System32/drivers, or a boot-start driver (SYSTEM hive) elsewhere, is flagged when its embedded
