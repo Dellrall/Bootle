@@ -115,6 +115,55 @@ static void test_elf_unterminated_shstrtab(void) {
     TEST_PASS("test_elf_unterminated_shstrtab");
 }
 
+/* Ehdr | 2 section headers | .shstrtab "\0<sec>\0": section 0 is named sec. */
+static size_t build_one_section_elf(uint8_t *buf, size_t cap, uint16_t machine, const char *sec) {
+    size_t nlen = strlen(sec) + 2, len = sizeof(Elf64_Ehdr) + 2 * sizeof(Elf64_Shdr) + nlen;
+    if (len > cap) return 0;
+    memset(buf, 0, len);
+    Elf64_Ehdr *eh = (Elf64_Ehdr *)buf;
+    memcpy(eh->e_ident, ELFMAG, SELFMAG);
+    eh->e_ident[EI_CLASS] = ELFCLASS64;
+    eh->e_ident[EI_DATA] = ELFDATA2LSB;
+    eh->e_type = ET_REL;
+    eh->e_machine = machine;
+    eh->e_shentsize = sizeof(Elf64_Shdr);
+    eh->e_shnum = 2;
+    eh->e_shoff = sizeof(Elf64_Ehdr);
+    eh->e_shstrndx = 1;
+    Elf64_Shdr *sh = (Elf64_Shdr *)(buf + eh->e_shoff);
+    sh[0].sh_type = SHT_PROGBITS;
+    sh[0].sh_name = 1;
+    sh[1].sh_type = SHT_STRTAB;
+    sh[1].sh_offset = len - nlen;
+    sh[1].sh_size = nlen;
+    memcpy(buf + len - nlen + 1, sec, nlen - 1);
+    return len;
+}
+
+static void test_ebpf_hook_sections(void) {
+    TEST_START("test_ebpf_hook_sections");
+    static const struct { uint16_t machine; const char *sec; bool ebpf, hook; } cases[] = {
+        { 247, "kprobe/__x64_sys_getdents64", true, true },  // TripleCross-style file hiding
+        { 247, "fentry/tcp_v4_rcv", true, true },
+        { 247, "lsm/bpf", true, true },
+        { 247, "tracepoint/syscalls/sys_enter_read", true, true },
+        { 247, "xdp", true, false },                          // packet filter: no kernel-function hook
+        { 247, "socket", true, false },
+        { 247, "kprobe", true, false },                       // no '/': not a libbpf hook section
+        { 62, "kprobe/x", false, false },                     // x86-64 module: name alone is not BPF
+    };
+    uint8_t buf[512];
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        size_t len = build_one_section_elf(buf, sizeof(buf), cases[i].machine, cases[i].sec);
+        elf_binary_info_t info;
+        ASSERT_INT_EQ(elf_parse_buffer(buf, len, &info), BOOTLE_OK, cases[i].sec);
+        ASSERT_TRUE(info.is_ebpf == cases[i].ebpf, cases[i].sec);
+        ASSERT_TRUE(info.has_bpf_hook_sec == cases[i].hook, cases[i].sec);
+        elf_free_info(&info);
+    }
+    TEST_PASS("test_ebpf_hook_sections");
+}
+
 /* A compressed module is read by Bootle and piped to the sandboxed decompressor, so a 0600 file still scans. */
 static void test_compressed_lkm_piped(void) {
     TEST_START("test_compressed_lkm_piped");
@@ -414,6 +463,7 @@ int main(void) {
     test_deep_lkm_scanned();
     test_elf_wrapping_shoff_rejected();
     test_elf_unterminated_shstrtab();
+    test_ebpf_hook_sections();
     test_elf_tables_not_hidden();
     test_fopen_regular_refuses_special();
     TEST_SUMMARY();

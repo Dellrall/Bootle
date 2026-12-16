@@ -28,6 +28,27 @@ static void copy_table_string(char *dst, size_t dst_size, const char *table, siz
     snprintf(dst, dst_size, "%.*s", n, table + idx);
 }
 
+#ifndef EM_BPF
+#define EM_BPF 247
+#endif
+
+/* name starts with prefix p (len bytes). snprintf and strcmp, not a loop of our own: the CBMC proof of
+ * elf_parse_buffer bounds every loop in it. */
+static bool section_prefix(const char *name, const char *p, size_t len) {
+    char head[16];
+    snprintf(head, sizeof(head), "%.*s", (int)len, name);
+    return strcmp(head, p) == 0;
+}
+
+#define HOOK(p) section_prefix(name, p, sizeof(p) - 1)
+/* libbpf section names of programs that attach to kernel functions, tracepoints or LSM hooks: what BPF
+ * rootkits (TripleCross, ebpfkit, boopkit) use to hide files and processes or tamper with syscalls. */
+static bool bpf_hook_section(const char *name) {
+    return HOOK("kprobe/") || HOOK("kretprobe/") || HOOK("fentry/") || HOOK("fexit/") || HOOK("tracepoint/") ||
+           HOOK("tp/") || HOOK("raw_tp/") || HOOK("raw_tracepoint/") || HOOK("lsm/");
+}
+#undef HOOK
+
 size_t elf_modinfo_entry(const char *p, size_t rem, elf_modinfo_t *out) {
     size_t slen = strnlen(p, rem);
     if (slen == 0 || slen >= rem) return 0;
@@ -91,6 +112,7 @@ bootle_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_
     info->machine_type = ehdr->e_machine;
     info->elf_type = ehdr->e_type;
     info->entry_point = ehdr->e_entry;
+    info->is_ebpf = ehdr->e_machine == EM_BPF;
 
     // 2. Validate Section Headers Bounds
     if (ehdr->e_shoff == 0 || ehdr->e_shnum == 0 || ehdr->e_shentsize != sizeof(Elf64_Shdr)) {
@@ -136,6 +158,8 @@ bootle_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_
         } else {
             snprintf(name, sizeof(name), "section_%d", i);
         }
+
+        if (info->is_ebpf && !info->has_bpf_hook_sec) info->has_bpf_hook_sec = bpf_hook_section(name);
 
         if (i < MAX_ELF_SECTIONS) {
             elf_section_info_t *sec = &info->sections[i];
