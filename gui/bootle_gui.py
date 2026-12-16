@@ -519,6 +519,8 @@ class BootleWindow(Gtk.ApplicationWindow):
         self._last_pointer = None
         self._live = {"mode": "none", "live_disk": None} if self.mock else core.detect_live_medium()
         self._live_gone = False
+        self._ram_uuid = "" if self.mock else core.read_ram_uuid()
+        self._foreign_dev = None
         self._pending_drive_refresh = False
         self._keep_dev = None
         self._hotplug_timer = None
@@ -791,7 +793,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         if info["live_removed"] and not self._live_gone:  # one unplug sends remove for each partition, then the disk
             self._live_gone = True
             self.show_live_removed(info["toram"])
-        elif info["live_reinserted"] and self._live_gone:  # toram only
+        elif info["live_reinserted"] and self._live_gone and not self._ram_uuid:  # toram; the name alone proves nothing
             self._toram_back(self._live["live_disk"])
         if info["refresh_drives"]:
             if self._hotplug_timer:
@@ -802,15 +804,21 @@ class BootleWindow(Gtk.ApplicationWindow):
     def _toram_back(self, dev):
         self._live["live_disk"] = dev
         self._live_gone = False
+        self._foreign_dev = None
+        self.live_banner.get_style_context().remove_class("live-usb-compat")
         self.live_banner.hide()
         self.append_log("[bootle-gui] Bootle Live USB re-inserted as %s\n" % dev)
 
     def _on_hotplug_settled(self):
         self._hotplug_timer = None
         if self._live_gone and self._live["mode"] == "toram":
-            dev = core.check_toram_reinserted(self._live)  # udev has made the label link by now
-            if dev:
+            state, dev = core.check_toram_usb_state(self._ram_uuid)  # udev has made the links by now
+            if state == "exact":
                 self._toram_back(dev)
+            elif state == "different" and dev != self._foreign_dev:
+                self._show_foreign_usb(dev)
+            elif state == "absent":
+                self._foreign_dev = None
         if self.proc is not None:
             self._pending_drive_refresh = True
         else:
@@ -831,9 +839,22 @@ class BootleWindow(Gtk.ApplicationWindow):
             in_thread(self._fetch_storage, lambda st: None if st is None or isinstance(st, Exception)
                       else self.set_storage(st))
 
+    def _show_foreign_usb(self, dev):
+        self._foreign_dev = dev
+        ctx = self.live_banner.get_style_context()
+        ctx.remove_class("live-usb-toram")
+        ctx.add_class("live-usb-compat")
+        self.live_power_btn.set_visible(True)
+        self.live_banner_text.set_text("Different Bootle USB detected (%s) \u2014 kept read-only by write-blocker. "
+                                       "Re-insert the original Bootle USB for report storage, or restart into the "
+                                       "new USB." % dev)
+        self.live_banner.show()
+        self.append_log("[bootle-gui] Different Bootle USB on %s (kept read-only)\n" % dev)
+
     def show_live_removed(self, toram):
         ctx = self.live_banner.get_style_context()
         ctx.remove_class("live-usb-backed" if toram else "live-usb-toram")
+        ctx.remove_class("live-usb-compat")
         ctx.add_class("live-usb-toram" if toram else "live-usb-backed")
         self.live_power_btn.set_visible(not toram)
         if toram:

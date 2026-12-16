@@ -986,6 +986,11 @@ int tui_app_run(bootle_context_t *ctx) {
         if (live_reinserted) { /* toram only: a backed-mode warning stays until restart */
             set_status_log(&app, LOG_LEVEL_INFO, "Bootle Live USB re-inserted as /dev/%s.", usb_mon.live_disk);
         }
+        if (usb_mon.foreign_bootle_usb) {
+            usb_mon.foreign_bootle_usb = false;
+            set_status_log(&app, LOG_LEVEL_WARN, "Different Bootle USB on /dev/%s (kept read-only) - reboot to switch versions",
+                           usb_mon.foreign_disk);
+        }
         if (app.screenshot_due_ms) {
             long left = app.screenshot_due_ms - pane_mono_ms();
             if (left <= 0) {

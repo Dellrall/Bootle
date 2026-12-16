@@ -325,6 +325,28 @@ class DesktopAssets(unittest.TestCase):
             subprocess.run(["sh", ro, dev], env=env, check=True)
             with open(log) as f:
                 self.assertEqual(f.read(), "--setro " + dev + "\n")
+            # toram: a stale /run/live/medium source names the pulled stick; another stick on that name stays read-only.
+            stubs = {"findmnt": "echo /dev/sdb1",
+                     "cat": '[ "$1" = /proc/cmdline ] && { echo "boot=live toram"; exit 0; }; exec /bin/cat "$@"'}
+            for name, body in stubs.items():
+                with open(os.path.join(d, name), "w") as f:
+                    f.write("#!/bin/sh\n" + body + "\n")
+                os.chmod(os.path.join(d, name), 0o755)
+            os.remove(log)
+            subprocess.run(["sh", ro, dev], env=env, check=True)
+            with open(log) as f:
+                self.assertEqual(f.read(), "--setro " + dev + "\n")
+
+    def test_iso_writes_bootle_meta(self):
+        with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:
+            iso = f.read()
+        self.assertIn("printf 'version=%s\\nschema=1\\niso_uuid=%s\\n' \"${BOOTLE_VERSION}\" \"${ISO_UUID}\" "
+                      "> \"${ROOTFS_DIR}/etc/bootle-meta\"", iso)
+        self.assertIn('chmod 0644 "${ROOTFS_DIR}/etc/bootle-meta"', iso)
+        self.assertIn('install -m 0644 "${ROOTFS_DIR}/etc/bootle-meta" "${CD_DIR}/live/bootle-meta"', iso)
+        self.assertIn('BOOTLE_VERSION="${BOOTLE_VERSION:-dev}"', iso)
+        # the squashfs (and so /etc/bootle-meta) is packed after the meta file is written
+        self.assertLess(iso.index("/etc/bootle-meta\""), iso.index("mksquashfs"))
 
     def test_iso_ram_hardening(self):
         with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:

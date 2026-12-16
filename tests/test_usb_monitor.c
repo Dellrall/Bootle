@@ -138,27 +138,89 @@ static void test_toram_relabel(void) {
     snprintf(link, sizeof(link), "%s/BOOTLE_LIVE", dir);
     usb_monitor_t mon = {.fd = -1, .live_mode = LIVE_MEDIUM_TORAM, .live_disk = "sdb", .live_present = false};
     bool re = false;
-    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, link, &re) && !re, "No label link yet");
+    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, dir, link, &re) && !re, "No label link yet");
     FILE *f = fopen(dev, "w");
     ASSERT_TRUE(f != NULL, "Fake partition");
     if (f) fclose(f);
     ASSERT_INT_EQ(symlink(dev, link), 0, "Label link");
     mon.live_mode = LIVE_MEDIUM_BACKED;
-    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, link, &re) && !re, "Backed mode ignores the label");
+    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, dir, link, &re) && !re, "Backed mode ignores the label");
     mon.live_mode = LIVE_MEDIUM_TORAM;
-    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, link, &re) && !re, "No block add yet (mid-unplug): no re-insert");
+    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, dir, link, &re) && !re, "No block add yet (mid-unplug): no re-insert");
     usb_uevent_t add = {USB_EVT_ADD, "block", "disk", "sdc"};
     bool ch = false, rm = false;
     usb_monitor_apply_event(&mon, &add, &ch, &rm, &re);
     ASSERT_TRUE(mon.relabel_pending && !re, "Add of another name arms the label check");
-    ASSERT_TRUE(usb_monitor_check_relabel(&mon, link, &re) && re && mon.live_present, "toram: label found again");
+    ASSERT_TRUE(usb_monitor_check_relabel(&mon, dir, link, &re) && re && mon.live_present, "toram: label found again");
     ASSERT_STR_EQ(mon.live_disk, "sdc", "Re-inserted under a new name");
     re = false;
-    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, link, &re) && !re, "Already present: no repeat");
+    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, dir, link, &re) && !re, "Already present: no repeat");
     unlink(link);
     unlink(dev);
     rmdir(dir);
     TEST_PASS("test_toram_relabel");
+}
+
+/* toram with a known ISO UUID: the original stick is found by UUID; a BOOTLE_LIVE label alone is another Bootle USB. */
+static void test_toram_foreign_bootle_usb(void) {
+    TEST_START("test_toram_foreign_bootle_usb");
+    char dir[] = "/tmp/bootle_foreign_XXXXXX";
+    ASSERT_TRUE(mkdtemp(dir) != NULL, "Temp dir");
+    char dev[128], link[128], orig[128], uuid_link[160];
+    snprintf(dev, sizeof(dev), "%s/sdb1", dir);
+    snprintf(orig, sizeof(orig), "%s/sdc1", dir);
+    snprintf(link, sizeof(link), "%s/BOOTLE_LIVE", dir);
+    snprintf(uuid_link, sizeof(uuid_link), "%s/2026-01-01-00-00-00-00", dir);
+    FILE *f = fopen(dev, "w");
+    if (f) fclose(f);
+    f = fopen(orig, "w");
+    if (f) fclose(f);
+    ASSERT_INT_EQ(symlink(dev, link), 0, "Label link of the other stick");
+    usb_monitor_t mon = {.fd = -1, .live_mode = LIVE_MEDIUM_TORAM, .live_disk = "sdb", .ram_uuid = "2026-01-01-00-00-00-00"};
+    usb_uevent_t add = {USB_EVT_ADD, "block", "disk", "sdb"};
+    bool ch = false, rm = false, re = false;
+    usb_monitor_apply_event(&mon, &add, &ch, &rm, &re);
+    ASSERT_TRUE(!re && !mon.live_present && mon.relabel_pending, "Same name, UUID known: the name alone is no re-insert");
+    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, dir, link, &re) && !re, "Label without our UUID: not the original");
+    ASSERT_TRUE(mon.foreign_bootle_usb && strcmp(mon.foreign_disk, "sdb") == 0, "Other Bootle USB flagged with its disk");
+    mon.foreign_bootle_usb = false;
+    usb_monitor_check_relabel(&mon, dir, link, &re);
+    ASSERT_TRUE(!mon.foreign_bootle_usb, "Reported once per stick");
+    ASSERT_INT_EQ(symlink(orig, uuid_link), 0, "UUID link of the original");
+    ASSERT_TRUE(usb_monitor_check_relabel(&mon, dir, link, &re) && re && mon.live_present, "Original found by UUID");
+    ASSERT_STR_EQ(mon.live_disk, "sdc", "Original disk taken");
+    unlink(uuid_link);
+    unlink(link);
+    unlink(orig);
+    unlink(dev);
+    rmdir(dir);
+    TEST_PASS("test_toram_foreign_bootle_usb");
+}
+
+static void test_meta_parse_compare(void) {
+    TEST_START("test_meta_parse_compare");
+    bootle_meta_t ram, usb;
+    ASSERT_TRUE(usb_monitor_parse_meta(UEV("version=1.4.2-beta\nschema=1\niso_uuid=2026-01-01-00-00-00-00\n"), &ram), "Parse");
+    ASSERT_STR_EQ(ram.version, "1.4.2-beta", "Version");
+    ASSERT_INT_EQ(ram.schema, 1, "Schema");
+    ASSERT_STR_EQ(ram.iso_uuid, "2026-01-01-00-00-00-00", "UUID");
+    ASSERT_TRUE(usb_monitor_parse_meta(UEV("version=1.4.2-beta\r\nschema=1\r\niso_uuid=2026-01-01-00-00-00-00"), &usb), "CRLF");
+    ASSERT_INT_EQ(usb_monitor_compare_meta(&ram, &usb), USB_COMPAT_EXACT, "Same build");
+    ASSERT_TRUE(usb_monitor_parse_meta(UEV("version=1.3.9\nschema=1\niso_uuid=2025-06-01-00-00-00-00\n"), &usb), "Older");
+    ASSERT_INT_EQ(usb_monitor_compare_meta(&ram, &usb), USB_COMPAT_OLDER, "Older build, same schema");
+    ASSERT_TRUE(usb_monitor_parse_meta(UEV("version=v1.10.0\nschema=1\niso_uuid=2027-01-01-00-00-00-00\n"), &usb), "Newer");
+    ASSERT_INT_EQ(usb_monitor_compare_meta(&ram, &usb), USB_COMPAT_NEWER, "Newer build, same schema");
+    usb.schema = 2;
+    ASSERT_INT_EQ(usb_monitor_compare_meta(&ram, &usb), USB_COMPAT_INCOMPATIBLE, "Newer schema");
+    ASSERT_TRUE(usb_monitor_parse_meta(UEV("version=1.4.2\nschema=1\niso_uuid=2026-02-02-00-00-00-00"), &usb), "Rebuild");
+    ASSERT_INT_EQ(usb_monitor_compare_meta(&ram, &usb), USB_COMPAT_OLDER, "Same version, other build");
+    ASSERT_TRUE(usb_monitor_parse_meta(UEV("version=dev\n"), &usb), "Dev build");
+    ASSERT_INT_EQ(usb_monitor_compare_meta(&ram, &usb), USB_COMPAT_UNKNOWN, "No semver");
+    ASSERT_TRUE(!usb_monitor_parse_meta(UEV("iso_uuid=../../sda\n"), &usb), "Path in UUID rejected");
+    ASSERT_TRUE(!usb_monitor_parse_meta(UEV("version=1.0\nschema=x1\n"), &usb), "Bad schema");
+    ASSERT_TRUE(!usb_monitor_parse_meta(UEV("garbage\nfoo=bar\n"), &usb), "No known keys");
+    ASSERT_TRUE(!usb_monitor_parse_meta(UEV("version=1.0\0evil\n"), &usb), "Embedded NUL");
+    TEST_PASS("test_meta_parse_compare");
 }
 
 static void test_refresh_keeps_target(void) {
@@ -204,6 +266,8 @@ int main(void) {
     test_dev_matches_disk();
     test_live_remove_reinsert();
     test_toram_relabel();
+    test_toram_foreign_bootle_usb();
+    test_meta_parse_compare();
     test_refresh_keeps_target();
     TEST_SUMMARY();
     return 0;

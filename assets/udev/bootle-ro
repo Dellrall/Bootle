@@ -10,8 +10,10 @@ boot=$([ -n "$med" ] && lsblk -no PKNAME "$med" 2>/dev/null | head -n1)
 [ -n "$boot" ] || boot=${med#/dev/}
 disk=$(lsblk -no PKNAME "$dev" 2>/dev/null | head -n1)
 [ -n "$disk" ] || disk=${dev#/dev/}
-[ -n "$boot" ] && [ "$disk" = "$boot" ] && exit 0
+# toram: the stick can be pulled and another one take its name, so trust only the ISO UUID below.
+case " $(cat /proc/cmdline 2>/dev/null) " in *" toram "* | *" toram="*) toram=1 ;; *) toram= ;; esac
+[ -z "$toram" ] && [ -n "$boot" ] && [ "$disk" = "$boot" ] && exit 0
 # Boot disk unknown (toram, early boot): labels are attacker-forgeable, so match this build's ISO UUID only.
 uuid=$(cat /etc/bootle-live.uuid 2>/dev/null)
-[ -z "$med" ] && [ -n "$uuid" ] && lsblk -nro UUID "/dev/$disk" 2>/dev/null | grep -Fxq -- "$uuid" && exit 0
+{ [ -z "$med" ] || [ -n "$toram" ]; } && [ -n "$uuid" ] && lsblk -nro UUID "/dev/$disk" 2>/dev/null | grep -Fxq -- "$uuid" && exit 0
 exec blockdev --setro "$dev"

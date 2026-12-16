@@ -16,6 +16,9 @@ export SOURCE_DATE_EPOCH
 ISO_DATE="$(date -u -d "@${SOURCE_DATE_EPOCH}" +%Y%m%d%H%M%S)00"
 # ISO9660 UUID that xorriso derives from --modification-date; blkid shows it as /dev/disk/by-uuid/<this>.
 ISO_UUID="$(date -u -d "@${SOURCE_DATE_EPOCH}" +%Y-%m-%d-%H-%M-%S)-00"
+BOOTLE_VERSION="$(git -C "$REPO_ROOT" describe --tags --always 2>/dev/null || true)"
+BOOTLE_VERSION="${BOOTLE_VERSION#v}"
+BOOTLE_VERSION="${BOOTLE_VERSION:-dev}"
 
 WORK_DIR="/tmp/bootle_iso_workspace"
 ROOTFS_DIR="${WORK_DIR}/chroot"
@@ -175,6 +178,9 @@ install -D -m 755 "${REPO_ROOT}/assets/udev/bootle-ro" "${ROOTFS_DIR}/usr/local/
 # bootle-ro exempts only the disk carrying this build's ISO UUID when the live medium is unknown (toram).
 printf '%s\n' "${ISO_UUID}" > "${ROOTFS_DIR}/etc/bootle-live.uuid"
 chmod 0644 "${ROOTFS_DIR}/etc/bootle-live.uuid"
+# Build metadata: the TUI/GUI tell this build's stick from another Bootle USB in toram mode (schema bumps on storage changes).
+printf 'version=%s\nschema=1\niso_uuid=%s\n' "${BOOTLE_VERSION}" "${ISO_UUID}" > "${ROOTFS_DIR}/etc/bootle-meta"
+chmod 0644 "${ROOTFS_DIR}/etc/bootle-meta"
 install -m 755 "${REPO_ROOT}/assets/bootle-storage" "${ROOTFS_DIR}/usr/local/sbin/bootle-storage"
 # Never auto-activate LVM on the suspect disks; Bootle activates a volume group read-only on request.
 rm -f "${ROOTFS_DIR}"/lib/udev/rules.d/69-lvm*.rules
@@ -279,6 +285,7 @@ initrd_path="${ROOTFS_DIR}/boot/initrd.img-${vmlinuz_path##*/vmlinuz-}"
 [ -f "${vmlinuz_path}" ] && [ -f "${initrd_path}" ] || { echo "[-] Error: no kernel/initrd pair in ${ROOTFS_DIR}/boot."; exit 1; }
 cp "${vmlinuz_path}" "${CD_DIR}/live/vmlinuz"
 cp "${initrd_path}" "${CD_DIR}/live/initrd.img"
+install -m 0644 "${ROOTFS_DIR}/etc/bootle-meta" "${CD_DIR}/live/bootle-meta"
 # Kernel and initrd live in /live/ on the ISO; keeping copies in SquashFS wastes ~54 MB and nothing reads them.
 rm -f "${ROOTFS_DIR}/boot"/vmlinuz-* "${ROOTFS_DIR}/boot"/initrd.img-* \
       "${ROOTFS_DIR}/boot"/System.map-* "${ROOTFS_DIR}/boot"/config-*

@@ -1677,16 +1677,42 @@ class UsbHotplugTests(unittest.TestCase):
                 f.write("boot=live")
             self.assertEqual(core.detect_live_medium(cmd, mnt, link), {"mode": "none", "live_disk": None})
 
-    def test_check_toram_reinserted(self):
+    def test_check_toram_usb_state(self):
         with tempfile.TemporaryDirectory() as d:
-            dev, link = os.path.join(d, "sdc1"), os.path.join(d, "BOOTLE_LIVE")
-            toram = {"mode": "toram", "live_disk": "/dev/sdb1"}
-            self.assertIsNone(core.check_toram_reinserted(toram, link))
-            open(dev, "w").close()
-            os.symlink(dev, link)
-            self.assertEqual(core.check_toram_reinserted(toram, link), dev)  # back under a new name
-            self.assertIsNone(core.check_toram_reinserted({"mode": "backed", "live_disk": "/dev/sdb1"}, link))
-            self.assertIsNone(core.check_toram_reinserted(None, link))
+            sdb, sdc, link = os.path.join(d, "sdb1"), os.path.join(d, "sdc1"), os.path.join(d, "BOOTLE_LIVE")
+            uuid = "2026-01-01-00-00-00-00"
+            self.assertEqual(core.check_toram_usb_state(uuid, d, link), ("absent", None))
+            open(sdb, "w").close()
+            open(sdc, "w").close()
+            os.symlink(sdb, link)  # another Bootle USB carries the label
+            self.assertEqual(core.check_toram_usb_state(uuid, d, link), ("different", sdb))
+            self.assertEqual(core.check_toram_usb_state("", d, link), ("exact", sdb))  # no bootle-meta: label fallback
+            os.symlink(sdc, os.path.join(d, uuid))
+            self.assertEqual(core.check_toram_usb_state(uuid, d, link), ("exact", sdc))  # back under a new name
+
+    def test_bootle_meta(self):
+        ram = core.parse_bootle_meta("version=1.4.2-beta\nschema=1\niso_uuid=2026-01-01-00-00-00-00\n")
+        self.assertEqual(ram, {"version": "1.4.2-beta", "schema": 1, "iso_uuid": "2026-01-01-00-00-00-00"})
+        self.assertEqual(core.parse_bootle_meta("iso_uuid=../../sda\nschema=x\njunk"),
+                         {"version": "", "schema": 0, "iso_uuid": ""})
+        usb = lambda v, s=1, u="2027-01-01-00-00-00-00": {"version": v, "schema": s, "iso_uuid": u}  # noqa: E731
+        self.assertEqual(core.compare_bootle_meta(ram, dict(ram)), "exact")
+        self.assertEqual(core.compare_bootle_meta(ram, usb("1.3.9")), "older_compat")
+        self.assertEqual(core.compare_bootle_meta(ram, usb("v1.10.0")), "newer_compat")
+        self.assertEqual(core.compare_bootle_meta(ram, usb("1.10.0", 2)), "incompatible")
+        self.assertEqual(core.compare_bootle_meta(ram, usb("1.4.2")), "older_compat")  # same version, other build
+        self.assertEqual(core.compare_bootle_meta(ram, usb("dev")), "unknown")
+        with tempfile.TemporaryDirectory() as d:
+            meta, legacy = os.path.join(d, "meta"), os.path.join(d, "uuid")
+            self.assertEqual(core.read_ram_uuid(meta, legacy), "")
+            with open(legacy, "w") as f:
+                f.write("2026-01-01-00-00-00-00\n")
+            self.assertEqual(core.read_ram_uuid(meta, legacy), "2026-01-01-00-00-00-00")
+
+    def test_foreign_usb_banner_css(self):
+        with open(os.path.join(GUI, "bootle_gui.css")) as f:
+            css = f.read()
+        self.assertIn(".live-usb-compat { background-color: #2c2210; border: 1px solid #d29922;", css)
 
     def test_kernel_power_fallback(self):
         for bad in ("halt", "", None):
