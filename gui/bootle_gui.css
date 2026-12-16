@@ -206,3 +206,5 @@ button.storage-unavailable label { color: #8b949e; }
 .live-usb-toram  { background-color: #162433; border: 1px solid #58a6ff; border-left: 6px solid #58a6ff; }
 .live-usb-backed label { color: #f0c8c6; font-weight: bold; }
 .live-usb-toram label  { color: #cfe3ff; }
+.live-usb-compat { background-color: #2c2210; border: 1px solid #d29922; border-left: 6px solid #d29922; }
+.live-usb-compat label { color: #f2dca6; }

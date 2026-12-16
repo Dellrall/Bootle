@@ -24,13 +24,34 @@ typedef struct {
     char devname[64];   /* kernel name without /dev/, e.g. "sdb1"; never holds '/' */
 } usb_uevent_t;
 
+/* A foreign Bootle USB against the running (RAM) build, from their bootle-meta files. */
+typedef enum { USB_COMPAT_EXACT = 0, USB_COMPAT_OLDER, USB_COMPAT_NEWER, USB_COMPAT_INCOMPATIBLE, USB_COMPAT_UNKNOWN } usb_compat_t;
+
+/* /etc/bootle-meta, /live/bootle-meta: "version=", "schema=", "iso_uuid=" lines (build_iso.sh). */
+typedef struct {
+    char version[32];
+    int schema;         /* 0 when absent */
+    char iso_uuid[48];  /* [A-Za-z0-9-] only, so safe in a /dev/disk/by-uuid path */
+} bootle_meta_t;
+
 typedef struct {
     int fd;                     /* netlink socket, -1 when unavailable */
     live_medium_mode_t live_mode;
     char live_disk[64];         /* whole disk the live medium is on, e.g. "sdb"; "" if unknown */
     bool live_present;
     bool relabel_pending;       /* toram, live USB gone, a block add seen: look for the label link */
+    char ram_uuid[48];          /* this build's ISO UUID (/etc/bootle-meta or /etc/bootle-live.uuid); "" if unknown */
+    bool foreign_bootle_usb;    /* toram: a BOOTLE_LIVE stick with another ISO UUID appeared; the caller clears it */
+    char foreign_disk[64];      /* that stick's whole disk, e.g. "sdc"; "" once its label is gone */
 } usb_monitor_t;
+
+/** Parses bootle-meta text (bounded by len; unknown keys ignored). False when a known key has a bad value
+ *  or neither version nor iso_uuid is present. */
+bool usb_monitor_parse_meta(const char *text, size_t len, bootle_meta_t *out);
+
+/** Same iso_uuid -> EXACT; higher schema -> INCOMPATIBLE; then major.minor.patch of usb vs ram -> OLDER / NEWER;
+ *  equal versions of another build -> OLDER; unparsable -> UNKNOWN. */
+usb_compat_t usb_monitor_compare_meta(const bootle_meta_t *ram, const bootle_meta_t *usb);
 
 /** Parses one kernel uevent datagram (NUL-separated KEY=VALUE, any header token ignored).
  *  True for a block add/remove/change with a usable DEVNAME that is not loop/ram/zram. */
@@ -53,9 +74,10 @@ void usb_monitor_close(usb_monitor_t *mon);
  *  returns the number of block events. A backed-mode re-plug never sets live_reinserted. */
 int usb_monitor_poll(usb_monitor_t *mon, bool *drives_changed, bool *live_removed, bool *live_reinserted);
 
-/** toram, live USB gone, relabel_pending (a block add or lost events since): when label_link (/dev/disk/by-label/BOOTLE_LIVE) resolves again, takes its whole disk
- *  as mon->live_disk (it may come back as sdc, not sdb), marks it present and sets *live_reinserted. */
-bool usb_monitor_check_relabel(usb_monitor_t *mon, const char *label_link, bool *live_reinserted);
+/** toram, live USB gone, relabel_pending (a block add or lost events since): when uuid_dir/<ram_uuid> resolves (or, with no
+ *  ram_uuid, label_link /dev/disk/by-label/BOOTLE_LIVE), takes its whole disk as mon->live_disk (it may come back as sdc, not sdb),
+ *  marks it present and sets *live_reinserted. A label without this build's UUID is another Bootle USB: sets foreign_bootle_usb. */
+bool usb_monitor_check_relabel(usb_monitor_t *mon, const char *uuid_dir, const char *label_link, bool *live_reinserted);
 
 /** Applies one parsed event to mon's live state and the flags (what usb_monitor_poll does per event). */
 void usb_monitor_apply_event(usb_monitor_t *mon, const usb_uevent_t *ev, bool *drives_changed, bool *live_removed,

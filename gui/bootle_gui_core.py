@@ -1950,11 +1950,64 @@ def classify_usb_event(event, live_info):
             "toram": mode == "toram"}
 
 
-def check_toram_reinserted(live_info, label_link=LIVE_LABEL_LINK):
-    """toram: the /dev path the BOOTLE_LIVE label points at now (it may come back as sdc, not sdb), else None."""
-    if (live_info or {}).get("mode") != "toram" or not os.path.exists(label_link):
-        return None
-    return os.path.realpath(label_link)
+_META_VALUE = {"version": re.compile(r"[A-Za-z0-9.+~-]{1,31}"), "iso_uuid": re.compile(r"[A-Za-z0-9-]{1,47}"),
+               "schema": re.compile(r"[0-9]{1,3}")}
+
+
+def parse_bootle_meta(text):
+    """/etc/bootle-meta or /live/bootle-meta text -> {"version", "schema", "iso_uuid"}; bad or missing values stay empty/0."""
+    meta = {"version": "", "schema": 0, "iso_uuid": ""}
+    for line in (text or "")[:4096].splitlines():
+        key, _, value = line.strip().partition("=")
+        if key in _META_VALUE and _META_VALUE[key].fullmatch(value):
+            meta[key] = int(value) if key == "schema" else value
+    return meta
+
+
+def _semver(version):
+    m = re.match(r"v?(\d{1,6})\.(\d{1,6})(?:\.(\d{1,6}))?", version or "")
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)) if m else None
+
+
+def compare_bootle_meta(ram_meta, usb_meta):
+    """"exact" | "older_compat" | "newer_compat" | "incompatible" | "unknown" for another Bootle USB vs the running build."""
+    ram, usb = ram_meta or {}, usb_meta or {}
+    if ram.get("iso_uuid") and ram.get("iso_uuid") == usb.get("iso_uuid"):
+        return "exact"
+    if ram.get("schema", 0) > 0 and usb.get("schema", 0) > ram["schema"]:
+        return "incompatible"
+    r, u = _semver(ram.get("version")), _semver(usb.get("version"))
+    if r is None or u is None:
+        return "unknown"
+    if u != r:
+        return "older_compat" if u < r else "newer_compat"
+    return "older_compat" if ram.get("iso_uuid") and usb.get("iso_uuid") else "unknown"
+
+
+def read_ram_uuid(meta_path="/etc/bootle-meta", uuid_path="/etc/bootle-live.uuid"):
+    """This build's ISO UUID, or "" (then a BOOTLE_LIVE label alone counts as the original stick)."""
+    for path in (meta_path, uuid_path):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                text = f.read(4096)
+        except OSError:
+            continue
+        uuid = parse_bootle_meta(text if path == meta_path else "iso_uuid=" + text.strip())["iso_uuid"]
+        if uuid:
+            return uuid
+    return ""
+
+
+def check_toram_usb_state(ram_uuid, uuid_dir="/dev/disk/by-uuid", label_link=LIVE_LABEL_LINK):
+    """toram re-insert: ("exact", dev) for this build's stick (it may come back as sdc, not sdb), ("different", dev) for
+    another Bootle USB (bootle-ro keeps it read-only), else ("absent", None)."""
+    if ram_uuid:
+        link = os.path.join(uuid_dir, ram_uuid)
+        if os.path.exists(link):
+            return "exact", os.path.realpath(link)
+    if os.path.exists(label_link):
+        return ("different" if ram_uuid else "exact"), os.path.realpath(label_link)
+    return "absent", None
 
 
 LINUX_REBOOT_CMD_RESTART = 0x01234567

@@ -24,6 +24,7 @@
 
 #define LIVE_MEDIUM_MOUNT "/run/live/medium"
 #define LIVE_ISO_LABEL_LINK "/dev/disk/by-label/BOOTLE_LIVE" /* -volid in build_iso.sh */
+#define DISK_BY_UUID_DIR "/dev/disk/by-uuid"
 
 /* Copies v[0..n) into out when it fits with its NUL; otherwise leaves out empty. */
 static void copy_value(char *out, size_t out_len, const char *v, size_t n) {
@@ -127,6 +128,75 @@ static bool read_text(const char *path, char *buf, size_t cap) {
     return true;
 }
 
+/* Copies v[0..n) into out when it fits and every byte is in allowed; false otherwise. */
+static bool copy_checked(char *out, size_t out_len, const char *v, size_t n, const char *allowed) {
+    if (n == 0 || n >= out_len) return false;
+    for (size_t i = 0; i < n; i++)
+        if (!v[i] || !strchr(allowed, v[i])) return false;
+    memcpy(out, v, n);
+    out[n] = '\0';
+    return true;
+}
+
+#define ALNUM "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+bool usb_monitor_parse_meta(const char *text, size_t len, bootle_meta_t *out) {
+    if (!text || !out) return false;
+    memset(out, 0, sizeof(*out));
+    size_t i = 0;
+    while (i < len) {
+        const char *line = text + i;
+        const char *nl = memchr(line, '\n', len - i);
+        size_t n = nl ? (size_t)(nl - line) : len - i;
+        i += n + 1;
+        if (n && line[n - 1] == '\r') n--;
+        const char *eq = memchr(line, '=', n);
+        if (!eq) continue;
+        size_t k = (size_t)(eq - line), vn = n - k - 1;
+        const char *v = eq + 1;
+        if (k == 7 && memcmp(line, "version", 7) == 0) {
+            if (!copy_checked(out->version, sizeof(out->version), v, vn, ALNUM ".-+~")) return false;
+        } else if (k == 8 && memcmp(line, "iso_uuid", 8) == 0) {
+            if (!copy_checked(out->iso_uuid, sizeof(out->iso_uuid), v, vn, ALNUM "-")) return false;
+        } else if (k == 6 && memcmp(line, "schema", 6) == 0) {
+            if (vn == 0 || vn > 3) return false;
+            int s = 0;
+            for (size_t j = 0; j < vn; j++) {
+                if (v[j] < '0' || v[j] > '9') return false;
+                s = s * 10 + (v[j] - '0');
+            }
+            out->schema = s;
+        }
+    }
+    return out->version[0] || out->iso_uuid[0];
+}
+
+/* "v1.2.3-beta..." -> {1, 2, 3}; a missing patch is 0. */
+static bool parse_semver(const char *s, unsigned long v[3]) {
+    if (*s == 'v') s++;
+    for (int part = 0; part < 3; part++) {
+        v[part] = 0;
+        if (part == 2 && *s != '.') return true;
+        if (part && *s++ != '.') return false;
+        if (!isdigit((unsigned char)*s)) return false;
+        for (int d = 0; isdigit((unsigned char)*s); s++)
+            if (++d > 6) return false;
+            else v[part] = v[part] * 10 + (unsigned long)(*s - '0');
+    }
+    return true;
+}
+
+usb_compat_t usb_monitor_compare_meta(const bootle_meta_t *ram, const bootle_meta_t *usb) {
+    if (!ram || !usb) return USB_COMPAT_UNKNOWN;
+    if (ram->iso_uuid[0] && strcmp(ram->iso_uuid, usb->iso_uuid) == 0) return USB_COMPAT_EXACT;
+    if (ram->schema > 0 && usb->schema > ram->schema) return USB_COMPAT_INCOMPATIBLE;
+    unsigned long r[3], u[3];
+    if (!parse_semver(ram->version, r) || !parse_semver(usb->version, u)) return USB_COMPAT_UNKNOWN;
+    for (int i = 0; i < 3; i++)
+        if (u[i] != r[i]) return u[i] < r[i] ? USB_COMPAT_OLDER : USB_COMPAT_NEWER;
+    return ram->iso_uuid[0] && usb->iso_uuid[0] ? USB_COMPAT_OLDER : USB_COMPAT_UNKNOWN;
+}
+
 /* /dev/sdb1 -> "sdb": the parent sysfs directory of a partition, else the name with its partition suffix cut. */
 static void whole_disk_of(const char *dev, char *out, size_t out_len) {
     char real[PATH_MAX], path[PATH_MAX];
@@ -172,6 +242,14 @@ int usb_monitor_open(usb_monitor_t *mon) {
     mon->fd = -1;
     mon->live_mode = usb_monitor_detect_live_medium(mon->live_disk, sizeof(mon->live_disk));
     mon->live_present = mon->live_disk[0] != '\0';
+    char meta[512];
+    bootle_meta_t m;
+    if (read_text("/etc/bootle-meta", meta, sizeof(meta)) && usb_monitor_parse_meta(meta, strlen(meta), &m) && m.iso_uuid[0])
+        memcpy(mon->ram_uuid, m.iso_uuid, sizeof(mon->ram_uuid));
+    else if (read_text("/etc/bootle-live.uuid", meta, sizeof(meta))) {
+        meta[strcspn(meta, "\r\n")] = '\0';
+        if (!copy_checked(mon->ram_uuid, sizeof(mon->ram_uuid), meta, strlen(meta), ALNUM "-")) mon->ram_uuid[0] = '\0';
+    }
 
     int fd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
     if (fd < 0) return -1;
@@ -205,20 +283,36 @@ void usb_monitor_apply_event(usb_monitor_t *mon, const usb_uevent_t *ev, bool *d
         mon->live_present = false;
         if (live_removed) *live_removed = true;
     } else if (ev->action == USB_EVT_ADD && mon->live_mode == LIVE_MEDIUM_TORAM && !mon->live_present &&
-               strcmp(ev->devname, mon->live_disk) == 0) {
+               !mon->ram_uuid[0] && strcmp(ev->devname, mon->live_disk) == 0) {
+        /* with a known ISO UUID the name proves nothing (another stick can be sdb): check_relabel decides */
         /* backed: the dead squashfs loop is not remounted, so a re-plug never clears the warning */
         mon->live_present = true;
         if (live_reinserted) *live_reinserted = true;
     }
 }
 
-bool usb_monitor_check_relabel(usb_monitor_t *mon, const char *label_link, bool *live_reinserted) {
-    if (!mon || !label_link || mon->live_mode != LIVE_MEDIUM_TORAM || mon->live_present || !mon->relabel_pending)
+bool usb_monitor_check_relabel(usb_monitor_t *mon, const char *uuid_dir, const char *label_link, bool *live_reinserted) {
+    if (!mon || !uuid_dir || !label_link || mon->live_mode != LIVE_MEDIUM_TORAM || mon->live_present || !mon->relabel_pending)
         return false;
-    char dev[PATH_MAX], disk[sizeof(mon->live_disk)];
-    if (!realpath(label_link, dev)) return false;
+    char path[PATH_MAX], dev[PATH_MAX], disk[sizeof(mon->live_disk)];
+    snprintf(path, sizeof(path), "%s/%s", uuid_dir, mon->ram_uuid);
+    if (!mon->ram_uuid[0] || !realpath(path, dev)) {
+        if (!realpath(label_link, dev)) {
+            mon->foreign_disk[0] = '\0';
+            return false;
+        }
+        if (mon->ram_uuid[0]) { /* another Bootle USB: bootle-ro keeps it read-only; report it once */
+            whole_disk_of(dev, disk, sizeof(disk));
+            if (disk[0] && strcmp(disk, mon->foreign_disk) != 0) {
+                memcpy(mon->foreign_disk, disk, sizeof(disk));
+                mon->foreign_bootle_usb = true;
+            }
+            return false;
+        }
+    }
     whole_disk_of(dev, disk, sizeof(disk));
     if (!disk[0]) return false;
+    mon->foreign_disk[0] = '\0';
     memcpy(mon->live_disk, disk, sizeof(disk));
     mon->live_present = true;
     mon->relabel_pending = false;
@@ -260,6 +354,6 @@ int usb_monitor_poll(usb_monitor_t *mon, bool *drives_changed, bool *live_remove
     }
     /* Armed by an add, checked every poll until found: udev makes the link after the kernel add has been read.
      * Not before an add: mid-unplug the link can still name the whole disk (isohybrid) between partition removes. */
-    usb_monitor_check_relabel(mon, LIVE_ISO_LABEL_LINK, live_reinserted);
+    usb_monitor_check_relabel(mon, DISK_BY_UUID_DIR, LIVE_ISO_LABEL_LINK, live_reinserted);
     return events;
 }

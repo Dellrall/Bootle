@@ -481,6 +481,17 @@ static void target_usb_uevent(const uint8_t *buf, size_t len) {
         g_uevent_bad = true;
 }
 
+/* bootle-meta: a parsed UUID is non-empty or absent, NUL-terminated and never holds '/' (it is joined into a path). */
+static bool g_meta_bad;
+static void target_bootle_meta(const uint8_t *buf, size_t len) {
+    bootle_meta_t m, ram = {"1.4.2", 1, "2026-01-01-00-00-00-00"};
+    if (!usb_monitor_parse_meta((const char *)buf, len, &m)) return;
+    if (strnlen(m.iso_uuid, sizeof(m.iso_uuid)) >= sizeof(m.iso_uuid) || strchr(m.iso_uuid, '/') ||
+        strnlen(m.version, sizeof(m.version)) >= sizeof(m.version) || m.schema < 0 || m.schema > 999 ||
+        usb_monitor_compare_meta(&ram, &m) > USB_COMPAT_UNKNOWN)
+        g_meta_bad = true;
+}
+
 static void target_yara_version(const uint8_t *buf, size_t len) {
     (void)rules_yara_version((const char *)buf, len);
 }
@@ -824,6 +835,18 @@ static void test_fuzz_xrandr_output(void) {
     TEST_PASS("test_fuzz_xrandr_output");
 }
 
+static void test_fuzz_bootle_meta(void) {
+    TEST_START("test_fuzz_bootle_meta");
+    static const char msg[] = "version=1.4.2-beta\nschema=1\niso_uuid=2026-01-01-00-00-00-00\n";
+    size_t len = sizeof(msg) - 1;
+    memcpy(g_seed_a, msg, len);
+    static const fuzz_region_t hot[] = {{0, 60}};
+    fuzz_seed_t seed = {g_seed_a, len, hot, 1};
+    ASSERT_TRUE(fuzz_run(target_bootle_meta, &seed, 1, 0xA0761D6478BD642FULL), "bootle-meta fuzz run");
+    ASSERT_TRUE(!g_meta_bad, "Parsed bootle-meta fields are bounded and the UUID is '/'-free");
+    TEST_PASS("test_fuzz_bootle_meta");
+}
+
 static void test_fuzz_usb_uevent(void) {
     TEST_START("test_fuzz_usb_uevent");
     static const char msg[] = "add@/devices/pci0000:00/usb1/1-1/host6/block/sdb/sdb1\0ACTION=add\0"
@@ -1060,7 +1083,7 @@ static void test_fuzz_preload_conf(void) {
                                  (char *)g_seed_a, n, &res);
         ASSERT_TRUE(res.threats_detected > 0, "Preload config seed reaches a finding");
         g_conf_kind = seeds[i].kind;
-        static const fuzz_region_t hot[] = {{0, 64}};
+        static const fuzz_region_t hot[] = {{0, 60}};
         fuzz_seed_t seed = {(const uint8_t *)seeds[i].text, n, hot, 1};
         ASSERT_TRUE(fuzz_run(target_preload_conf, &seed, 1, 0x9E3779B97F4A7C15ULL + i), "Preload config fuzz run");
     }
@@ -1107,6 +1130,7 @@ int main(void) {
     test_fuzz_mdadm_uuid();
     test_fuzz_xrandr_output();
     test_fuzz_usb_uevent();
+    test_fuzz_bootle_meta();
     test_fuzz_yara_version();
     test_fuzz_reg_hive();
     test_fuzz_evtx();
