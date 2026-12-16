@@ -685,7 +685,29 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.storage_btn = button("", self.on_storage, css="storage")
         self.storage_btn.set_valign(Gtk.Align.CENTER)
         hb.pack_end(self.storage_btn)
+        self.airgap_label = label(css="pill")
+        self.airgap_label.set_valign(Gtk.Align.CENTER)
+        hb.pack_end(self.airgap_label)
         self.set_titlebar(hb)
+        self.refresh_airgap()
+        self._airgap_timer = GLib.timeout_add_seconds(10, self.refresh_airgap)
+        self.connect("destroy", lambda *_: GLib.source_remove(self._airgap_timer))
+
+    def refresh_airgap(self):
+        st = {"airgapped": True, "up_ifaces": []} if self.mock else core.check_airgap_status()
+        ctx = self.airgap_label.get_style_context()
+        ctx.remove_class("airgap-ok" if not st["airgapped"] else "airgap-warn")
+        ctx.add_class("airgap-ok" if st["airgapped"] else "airgap-warn")
+        if st["airgapped"]:
+            self.airgap_label.set_text("AIR-GAPPED")
+            self.airgap_label.set_tooltip_text("No network interface other than loopback is up: "
+                                               "nothing can leave or reach this machine over the network.")
+        else:
+            ifaces = ", ".join(st["up_ifaces"])
+            self.airgap_label.set_text("NET UP: " + ifaces)
+            self.airgap_label.set_tooltip_text("Network interface(s) up: %s. Unplug the cable or turn off Wi-Fi "
+                                               "to keep the examination isolated." % ifaces)
+        return True
 
     def load_logo(self):
         for p in LOGO_PATHS:
@@ -847,8 +869,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.drive_list.set_placeholder(label("Looking for drives...", css="muted", wrap=True))
         c.pack_start(scrolled(self.drive_list, hscroll=False, min_height=110), True, True, 0)
         row = Gtk.Box(spacing=6)
-        self.unlock_btn = button("Unlock Read-Only", self.on_unlock,
-                                 "Open a LUKS or BitLocker drive read-only with its passphrase", sensitive=False)
+        self.unlock_btn = button("Unlock Read-Only", self.on_drive_action, sensitive=False)
         for b in (button("Refresh", self.refresh_drives),
                   button("Scan Folder...", self.on_pick_folder,
                          "Scan an already-mounted system folder instead of a drive"),
@@ -935,7 +956,14 @@ class BootleWindow(Gtk.ApplicationWindow):
 
     def update_target(self):
         d = self.selected_drive()
-        self.unlock_btn.set_sensitive(bool(d and d["is_encrypted"]) and self.proc is None)
+        action = self.drive_action(d)
+        self.unlock_btn.set_label({"raid": "Assemble RAID (RO)", "close": "Lock Target"}.get(action,
+                                                                                            "Unlock Read-Only"))
+        self.unlock_btn.set_tooltip_text({
+            "raid": "Assemble this RAID member's array read-only (bootle --assemble-raid)",
+            "close": "Close this unlocked target volume (bootle --close-luks)"}.get(
+                action, "Open a LUKS or BitLocker drive read-only with its passphrase"))
+        self.unlock_btn.set_sensitive(action is not None and self.proc is None)
         if self.scan_dir:
             self.target_label.set_text("Will scan folder: " + self.scan_dir)
         elif d:
@@ -958,6 +986,52 @@ class BootleWindow(Gtk.ApplicationWindow):
         self.update_target()
 
     # ---------- unlock ----------
+    @staticmethod
+    def drive_action(d):
+        """What the Unlock button does for drive d: 'raid', 'close', 'unlock' or None."""
+        if not d:
+            return None
+        if core.is_raid_member(d):
+            return "raid"
+        if d["dev"].startswith("/dev/mapper/") and d["label"] != "BOOTLE_DATA" and not d["is_boot_media"]:
+            return "close"
+        return "unlock" if d["is_encrypted"] else None
+
+    def on_drive_action(self):
+        d = self.selected_drive()
+        action = self.drive_action(d)
+        if action == "unlock":
+            return self.on_unlock()
+        if action is None:
+            return
+        if self.mock:
+            self.message("Demo mode", "In mock-drive mode nothing is assembled or closed.")
+            return
+        try:
+            args = core.build_assemble_raid_args(self.bootle, d["dev"]) if action == "raid" else \
+                core.build_close_luks_args(self.bootle, os.path.basename(d["dev"]))
+        except ValueError as e:
+            self.message("Cannot do that", str(e))
+            return
+        title = "Assemble RAID" if action == "raid" else "Lock Target"
+
+        def work():
+            r = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=120,
+                               cwd=self._bootle_cwd, stdin=subprocess.DEVNULL)
+            return r.returncode, (r.stdout + r.stderr).strip()
+        self.unlock_btn.set_sensitive(False)
+
+        def done(res):
+            if isinstance(res, Exception):
+                self.message(title + " failed", "Could not run bootle: %s" % res)
+            elif res[0] != 0:
+                self.message(title + " failed", res[1] or "bootle exited with status %d" % res[0])
+            else:
+                self.message(title, res[1] or ("Array assembled read-only." if action == "raid"
+                                               else "%s is closed." % d["dev"]))
+            self.refresh_drives()
+        in_thread(work, done)
+
     def on_unlock(self):
         d = self.selected_drive()
         if not d:
@@ -1577,7 +1651,10 @@ class BootleWindow(Gtk.ApplicationWindow):
                   ("Compare Reports...", self.on_compare_reports,
                    "What changed between two case reports (case_*.json)", None),
                   ("Take Screenshot...", self.on_screenshot,
-                   "Save a PNG of the screen, a window or a region (Ctrl+Shift+S / Print)", None)]
+                   "Save a PNG of the screen, a window or a region (Ctrl+Shift+S / Print)", None),
+                  ("Import Signed Rules...", self.on_import_rules,
+                   "Import rule updates from a folder (USB stick); only Ed25519-verified files are accepted "
+                   "(--import-rules)", "tool")]
         self.tool_btns = []
         for i, (title, cb, tip, role) in enumerate(specs):
             b = button(title, cb, tip, sensitive=role != "health")  # refresh enables SMART for a real drive
@@ -1633,6 +1710,37 @@ class BootleWindow(Gtk.ApplicationWindow):
             self.message(title, "Could not start bootle: %s" % err.strerror)
             return
         self.expert_nb.set_current_page(self.log_page)
+
+    def on_import_rules(self):
+        if self.proc is not None:
+            return
+        if self.mock:
+            self.message("Demo mode", "Rule import is off with mock drives.")
+            return
+        dlg = Gtk.FileChooserDialog(title="Choose the folder with signed rule files", transient_for=self,
+                                    action=Gtk.FileChooserAction.SELECT_FOLDER)
+        dlg.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Import", Gtk.ResponseType.OK)
+        src = dlg.get_filename() if dlg.run() == Gtk.ResponseType.OK else None
+        dlg.destroy()
+        if not src:
+            return
+        args = core.build_import_rules_args(self.bootle, src, self.storage["mount_point"]
+                                            if self.storage_unlocked() else None)
+
+        def work():
+            r = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=120,
+                               cwd=self._bootle_cwd, stdin=subprocess.DEVNULL)
+            return r.returncode, (r.stdout + r.stderr).strip()[-4000:]
+
+        def done(res):
+            if isinstance(res, Exception):
+                self.message("Rule import failed", "Could not run bootle: %s" % res)
+            elif res[0] != 0:
+                self.message("Rule import failed", "Nothing was imported. Unsigned or tampered rule files are "
+                             "rejected.\n\n%s" % (res[1] or "bootle exited with status %d" % res[0]))
+            else:
+                self.message("Rules imported", res[1] or "Ed25519-verified rule files imported.")
+        in_thread(work, done)
 
     def on_bodyfile_done(self, rc, title, path):
         """bootle exits non-zero when the scan finds threats, so offer the timeline whenever a bodyfile was written."""

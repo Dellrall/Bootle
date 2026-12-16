@@ -1477,6 +1477,50 @@ class ResponsiveSizingTests(unittest.TestCase):
         self.assertEqual(core.initial_pane_width(640), 230)
 
 
+class DriveActionAndAirgapTests(unittest.TestCase):
+    def test_assemble_raid_args(self):
+        self.assertEqual(core.build_assemble_raid_args("bootle", "/dev/sdb1"), ["bootle", "--assemble-raid", "/dev/sdb1"])
+        for bad in ("/dev/../etc/passwd", "sdb1", "-x"):
+            with self.assertRaises(ValueError):
+                core.build_assemble_raid_args("bootle", bad)
+
+    def test_close_luks_args(self):
+        self.assertEqual(core.build_close_luks_args("bootle", "bootle_sdb2"), ["bootle", "--close-luks", "bootle_sdb2"])
+        for bad in ("../foo", "-bad", "/dev/x", "", "..", "a b", None):
+            with self.assertRaises(ValueError):
+                core.build_close_luks_args("bootle", bad)
+
+    def test_import_rules_args(self):
+        self.assertEqual(core.build_import_rules_args("bootle", "/media/rules"), ["bootle", "--import-rules", "/media/rules"])
+        self.assertEqual(core.build_import_rules_args("bootle", "/media/rules", "/persistence"),
+                         ["bootle", "--import-rules", "/media/rules", "-p", "/persistence"])
+
+    def test_is_raid_member(self):
+        self.assertTrue(core.is_raid_member({"fs_type": "linux_raid_member", "kind": "Partition"}))
+        self.assertTrue(core.is_raid_member({"fs_type": "", "kind": "RAID member"}))
+        self.assertFalse(core.is_raid_member({"fs_type": "ext4", "kind": "Linux"}))
+
+    def test_airgap_status(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name, state in (("lo", "up"), ("eth0", "down")):
+                os.makedirs(os.path.join(d, name))
+                with open(os.path.join(d, name, "operstate"), "w") as f:
+                    f.write(state + "\n")
+            self.assertEqual(core.check_airgap_status(d), {"airgapped": True, "up_ifaces": []})
+            os.makedirs(os.path.join(d, "wlan0"))
+            with open(os.path.join(d, "wlan0", "operstate"), "w") as f:
+                f.write("up\n")
+            self.assertEqual(core.check_airgap_status(d), {"airgapped": False, "up_ifaces": ["wlan0"]})
+            self.assertEqual(core.check_airgap_status(os.path.join(d, "missing")),
+                             {"airgapped": True, "up_ifaces": []})
+
+    def test_airgap_css(self):
+        with open(os.path.join(GUI, "bootle_gui.css")) as f:
+            css = f.read()
+        self.assertIn(".airgap-ok", css)
+        self.assertIn(".airgap-warn", css)
+
+
 class SyntaxTests(unittest.TestCase):
     def test_gui_compiles(self):
         with tempfile.TemporaryDirectory() as d:

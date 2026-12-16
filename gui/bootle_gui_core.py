@@ -616,6 +616,50 @@ def build_unlock_commands(drive):
     return ["blockdev", "--setro", dev], crypt, "/dev/mapper/" + name
 
 
+MAPPER_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,127}")
+
+
+def is_raid_member(drive):
+    text = (drive.get("fs_type", "") + " " + drive.get("kind", "")).lower()
+    return "raid" in text  # also covers linux_raid_member
+
+
+def build_assemble_raid_args(bootle, target_dev):
+    if not is_safe_dev(target_dev):
+        raise ValueError("unsafe device path")
+    return [bootle, "--assemble-raid", target_dev]
+
+
+def build_close_luks_args(bootle, mapper):
+    if not (isinstance(mapper, str) and MAPPER_NAME_RE.fullmatch(mapper)
+            and not mapper.startswith("-") and mapper not in (".", "..")):
+        raise ValueError("unsafe mapper name")
+    return [bootle, "--close-luks", mapper]
+
+
+def build_import_rules_args(bootle, src_dir, persist_dir=None):
+    return [bootle, "--import-rules", src_dir] + (["-p", persist_dir] if persist_dir else [])
+
+
+def check_airgap_status(sys_net="/sys/class/net"):
+    """{"airgapped": bool, "up_ifaces": [...]} from operstate of every interface but lo."""
+    try:
+        names = sorted(os.listdir(sys_net))
+    except OSError:
+        return {"airgapped": True, "up_ifaces": []}
+    up = []
+    for name in names:
+        if name == "lo":
+            continue
+        try:
+            with open(os.path.join(sys_net, name, "operstate")) as f:
+                if f.read(32).strip() == "up":
+                    up.append(name)
+        except OSError:
+            pass
+    return {"airgapped": not up, "up_ifaces": up}
+
+
 def passphrase_stdin(passphrase):
     """Bytes for cryptsetup --key-file=-: read whole, so no trailing newline."""
     return passphrase.encode("utf-8")

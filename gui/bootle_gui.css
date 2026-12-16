@@ -68,6 +68,9 @@ label { color: #e6edf3; }
 .pill-unavailable { background: #1b2430; color: #8b949e; border: 1px solid #253040; }
 .badge-recommended { background: #12304d; color: #58a6ff; border: 1px solid #58a6ff; }
 .badge-encrypted   { background: #2b2210; color: #d29922; border: 1px solid #d29922; }
+/* Network isolation pill in the header */
+.airgap-ok   { background: #0f2a1a; color: #2ea043; border: 1px solid #2ea043; }
+.airgap-warn { background: #2b2210; color: #d29922; border: 1px solid #d29922; }
 
 /* Buttons */
 button {
