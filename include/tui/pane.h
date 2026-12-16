@@ -219,6 +219,8 @@ typedef struct {
     // Persistence state: luks_unlocked = scan target opened via F3; persist = report storage on the boot USB
     bool luks_unlocked;
     persistence_mgr_t persist;
+    bool net_up;                        // a non-loopback interface is up: top bar shows NET UP, else AIR-GAP
+    long net_checked_ms;                // CLOCK_MONOTONIC ms of the last pane_net_any_up() check
 
     // Status bar & modal state
     bool show_help;                     // ?: what each key does
@@ -270,6 +272,15 @@ void tui_app_state_init(tui_app_state_t *app, bootle_context_t *ctx);
  * @brief Re-runs drive discovery (F2, USB hotplug), keeping the target, read-only mounts and decrypted volumes by name.
  */
 void pane_refresh_drives(tui_app_state_t *app, const bootle_context_t *ctx);
+
+/** Assembles the RAID array that member sel belongs to (read-only), refreshes drives and lists the /dev/mdN. */
+void pane_assemble_raid(tui_app_state_t *app, const drive_item_t *sel);
+
+/** Unmounts the decrypted target volume if open, closes /dev/mapper/bootle_target_luks and refreshes drives. */
+void pane_close_luks(tui_app_state_t *app);
+
+/** True when an interface other than lo reports operstate "up" (or "unknown" with IFF_UP) in /sys/class/net. */
+bool pane_net_any_up(void);
 
 /**
  * @brief Append a log entry to the live log ring buffer.

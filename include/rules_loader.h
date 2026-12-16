@@ -123,6 +123,14 @@ bootle_error_t rules_get_ioc(const rules_ioc_set_t **out); /* rootkit_file_iocs.
  * BOOTLE_ERR_NOT_FOUND when absent everywhere; BOOTLE_ERR_CORRUPT_DATA when unsigned or altered. Caller frees *buf. */
 bootle_error_t rules_read_signed(const char *file, char **buf, size_t *len, char *path, size_t path_cap);
 
+/* Copy a signed rules pack from src_dir into dst_dir (created 0700 if missing). Every known rules file present in
+ * src_dir (uefi_dbx_revocations.json, lkm_rootkit_signatures.json, mbr_bootkit_signatures.json, rootkit_file_iocs.json,
+ * bootkits.yar) needs a "<file>.sig" that verifies against the rules key, must parse, and must meet RULES_MIN_VERSION;
+ * if any fails, nothing is written. Each file and its .sig are written atomically (temp file + rename, mode 0644).
+ * BOOTLE_ERR_NOT_FOUND when src_dir holds none of them. *imported_out = files written; err_buf gets a reason. */
+bootle_error_t rules_import_verified_dir(const char *src_dir, const char *dst_dir, int *imported_out, char *err_buf,
+                                         size_t err_cap);
+
 /* Version from the "// booto_rules_version: N" first line of bootkits.yar (untrusted bytes; only that line is read).
  * -1 when the line is missing or malformed. */
 int rules_yara_version(const char *src, size_t len);

@@ -15,6 +15,7 @@
 #include "yara_scan.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #ifndef __EMSCRIPTEN__
 #include <openssl/evp.h>
 #endif
@@ -23,6 +24,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #define DBX_FILE "uefi_dbx_revocations.json"
 #define LKM_FILE "lkm_rootkit_signatures.json"
@@ -735,6 +737,19 @@ void rules_set_signing_key(const uint8_t pubkey[32]) {
     rules_reset_cache();
 }
 
+#ifndef __EMSCRIPTEN__
+/* Ed25519 check of sig (SIG_BYTES) over data against the trusted rules key. */
+static bool sig_valid(const char *data, size_t len, const char *sig) {
+    EVP_PKEY *key = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, NULL, g_test_key ? g_rules_pubkey : RELEASE_PUBKEY, 32);
+    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+    bool ok = key && ctx && EVP_DigestVerifyInit(ctx, NULL, NULL, NULL, key) == 1 &&
+              EVP_DigestVerify(ctx, (const unsigned char *)sig, SIG_BYTES, (const unsigned char *)data, len) == 1;
+    EVP_MD_CTX_free(ctx);
+    EVP_PKEY_free(key);
+    return ok;
+}
+#endif
+
 /* "<path>.sig" holds the raw 64-byte Ed25519 signature over the file's exact bytes. */
 static bootle_error_t verify_signature(const char *path, const char *data, size_t len) {
 #ifdef __EMSCRIPTEN__
@@ -753,12 +768,7 @@ static bootle_error_t verify_signature(const char *path, const char *data, size_
         LOG_ERROR("Rules signature '%s' missing or malformed; refusing '%s'", sig_path, path);
         return BOOTLE_ERR_CORRUPT_DATA;
     }
-    EVP_PKEY *key = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, NULL, g_test_key ? g_rules_pubkey : RELEASE_PUBKEY, 32);
-    EVP_MD_CTX *ctx = EVP_MD_CTX_new();
-    bool ok = key && ctx && EVP_DigestVerifyInit(ctx, NULL, NULL, NULL, key) == 1 &&
-              EVP_DigestVerify(ctx, (const unsigned char *)sig, SIG_BYTES, (const unsigned char *)data, len) == 1;
-    EVP_MD_CTX_free(ctx);
-    EVP_PKEY_free(key);
+    bool ok = sig_valid(data, len, sig);
     free(sig);
     if (!ok) {
         LOG_ERROR("Rules signature invalid for '%s'; refusing tampered or unsigned rules", path);
@@ -833,6 +843,152 @@ typedef struct {
     bool loaded;
     bootle_error_t err;
 } rules_cache_t;
+
+/* ---- Offline import of a signed rules pack ------------------------------------------------ */
+
+#ifndef __EMSCRIPTEN__
+typedef struct {
+    const char *file;
+    const char *array_key; /* NULL: bootkits.yar, versioned by its first line */
+    entry_parser_t parser;
+    size_t set_size;
+} import_spec_t;
+
+static const import_spec_t IMPORT_SPECS[] = {
+    {DBX_FILE, "revocations", parse_dbx_entry, sizeof(rules_dbx_set_t)},
+    {LKM_FILE, "signatures", parse_lkm_entry, sizeof(rules_lkm_set_t)},
+    {MBR_FILE, "signatures", parse_mbr_entry, sizeof(rules_mbr_set_t)},
+    {IOC_FILE, "files", parse_ioc_entry, sizeof(rules_ioc_set_t)},
+    {YARA_RULES_FILE, NULL, NULL, 0},
+};
+#define IMPORT_N ARRAY_LEN(IMPORT_SPECS)
+
+/* dir/name <- data through a fresh temp file and rename, so a planted symlink is replaced, never followed. */
+static bool write_atomic(const char *dir, const char *name, const char *data, size_t len) {
+    char tmp[600], dst[600];
+    if ((size_t)snprintf(tmp, sizeof(tmp), "%s/.%s.tmp", dir, name) >= sizeof(tmp) ||
+        (size_t)snprintf(dst, sizeof(dst), "%s/%s", dir, name) >= sizeof(dst))
+        return false;
+    unlink(tmp);
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) return false;
+    bool ok = true;
+    for (size_t off = 0; ok && off < len;) {
+        ssize_t w = write(fd, data + off, len - off);
+        if (w < 0 && errno == EINTR) continue;
+        ok = w > 0;
+        if (ok) off += (size_t)w;
+    }
+    ok = ok && fchmod(fd, 0644) == 0 && fsync(fd) == 0; /* fchmod: the umask may have narrowed 0644 */
+    ok = close(fd) == 0 && ok;
+    if (ok && rename(tmp, dst) == 0) return true;
+    unlink(tmp);
+    return false;
+}
+
+/* Create dir 0700, or accept an existing one only if it is a real directory we own that nobody else can write:
+ * /tmp/bootle_rules could have been planted by another user. */
+static bool prepare_dest(const char *dir) {
+    if (mkdir(dir, 0700) != 0 && errno != EEXIST) return false;
+    struct stat st;
+    return lstat(dir, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid() &&
+           (st.st_mode & (S_IWGRP | S_IWOTH)) == 0;
+}
+#endif
+
+bootle_error_t rules_import_verified_dir(const char *src_dir, const char *dst_dir, int *imported_out, char *err_buf,
+                                         size_t err_cap) {
+    if (imported_out) *imported_out = 0;
+    if (err_buf && err_cap) err_buf[0] = '\0';
+    if (!src_dir || !dst_dir || !imported_out || !err_buf || err_cap == 0) return BOOTLE_ERR_INVALID_ARG;
+#ifdef __EMSCRIPTEN__
+    snprintf(err_buf, err_cap, "rule import is not available in this build");
+    return BOOTLE_ERR_GENERIC;
+#else
+    char *data[IMPORT_N] = {0}, *sig[IMPORT_N] = {0};
+    size_t len[IMPORT_N] = {0};
+    int found = 0;
+    bootle_error_t err = BOOTLE_OK;
+    /* Pass 1: every present file must verify (signature, schema, version floor) before anything is written. */
+    for (size_t i = 0; i < IMPORT_N && err == BOOTLE_OK; i++) {
+        const import_spec_t *sp = &IMPORT_SPECS[i];
+        char path[600], sig_path[608];
+        if ((size_t)snprintf(path, sizeof(path), "%s/%s", src_dir, sp->file) >= sizeof(path)) {
+            snprintf(err_buf, err_cap, "source path too long");
+            err = BOOTLE_ERR_INVALID_ARG;
+            break;
+        }
+        snprintf(sig_path, sizeof(sig_path), "%s.sig", path);
+        err = read_whole_file(path, RULES_MAX_FILE_BYTES, &data[i], &len[i]);
+        if (err == BOOTLE_ERR_NOT_FOUND) {
+            err = BOOTLE_OK;
+            continue;
+        }
+        if (err != BOOTLE_OK) {
+            snprintf(err_buf, err_cap, "%s: cannot read (or larger than 1 MiB)", sp->file);
+            break;
+        }
+        data[i][len[i]] = '\0'; /* read_whole_file allocates max + 1 bytes */
+        found++;
+        size_t sig_len = 0;
+        if (read_whole_file(sig_path, SIG_BYTES, &sig[i], &sig_len) != BOOTLE_OK || sig_len != SIG_BYTES ||
+            !sig_valid(data[i], len[i], sig[i])) {
+            snprintf(err_buf, err_cap, "%s: signature missing or invalid", sp->file);
+            err = BOOTLE_ERR_CORRUPT_DATA;
+            break;
+        }
+        int version = -1;
+        if (sp->array_key) {
+            void *set = calloc(1, sp->set_size);
+            if (!set) {
+                snprintf(err_buf, err_cap, "out of memory");
+                err = BOOTLE_ERR_OUT_OF_MEMORY;
+                break;
+            }
+            bool parsed = parse_document(data[i], len[i], sp->array_key, sp->parser, set, &version);
+            free(set);
+            if (!parsed) {
+                snprintf(err_buf, err_cap, "%s: malformed or violates the schema", sp->file);
+                err = BOOTLE_ERR_CORRUPT_DATA;
+                break;
+            }
+        } else {
+            version = rules_yara_version(data[i], len[i]);
+        }
+        if (version < RULES_MIN_VERSION) {
+            snprintf(err_buf, err_cap, "%s: version %d is below the minimum %d", sp->file, version, RULES_MIN_VERSION);
+            err = BOOTLE_ERR_CORRUPT_DATA;
+        }
+    }
+    if (err == BOOTLE_OK && found == 0) {
+        snprintf(err_buf, err_cap, "no Bootle rule files found");
+        err = BOOTLE_ERR_NOT_FOUND;
+    }
+    if (err == BOOTLE_OK && !prepare_dest(dst_dir)) {
+        snprintf(err_buf, err_cap, "destination is not a private directory owned by this user");
+        err = BOOTLE_ERR_IO;
+    }
+    /* Pass 2: write exactly the bytes that verified. */
+    for (size_t i = 0; i < IMPORT_N && err == BOOTLE_OK; i++) {
+        if (!data[i]) continue;
+        char sig_name[64];
+        snprintf(sig_name, sizeof(sig_name), "%s.sig", IMPORT_SPECS[i].file);
+        if (!write_atomic(dst_dir, IMPORT_SPECS[i].file, data[i], len[i]) ||
+            !write_atomic(dst_dir, sig_name, sig[i], SIG_BYTES)) {
+            snprintf(err_buf, err_cap, "%s: cannot write to the destination", IMPORT_SPECS[i].file);
+            err = BOOTLE_ERR_IO;
+            break;
+        }
+        (*imported_out)++;
+    }
+    for (size_t i = 0; i < IMPORT_N; i++) {
+        free(data[i]);
+        free(sig[i]);
+    }
+    if (err == BOOTLE_OK) LOG_INFO("Imported %d signed rules files into %s", *imported_out, dst_dir);
+    return err;
+#endif
+}
 
 static rules_dbx_set_t g_dbx;
 static rules_lkm_set_t g_lkm;
