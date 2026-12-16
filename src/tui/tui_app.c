@@ -988,8 +988,13 @@ int tui_app_run(bootle_context_t *ctx) {
         }
         if (usb_mon.foreign_bootle_usb) {
             usb_mon.foreign_bootle_usb = false;
-            set_status_log(&app, LOG_LEVEL_WARN, "Different Bootle USB on /dev/%s (kept read-only) - reboot to switch versions",
-                           usb_mon.foreign_disk);
+            if (usb_mon.orig_hw.vid[0])
+                set_status_log(&app, LOG_LEVEL_WARN, "Cloned/different Bootle USB on /dev/%s (%s) - kept read-only",
+                               usb_mon.foreign_disk, usb_mon.foreign_hw_label[0] ? usb_mon.foreign_hw_label : "no USB ID");
+            else
+                set_status_log(&app, LOG_LEVEL_WARN,
+                               "Different Bootle USB on /dev/%s (kept read-only) - reboot to switch versions",
+                               usb_mon.foreign_disk);
         }
         if (app.screenshot_due_ms) {
             long left = app.screenshot_due_ms - pane_mono_ms();

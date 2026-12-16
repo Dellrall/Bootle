@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **USB hardware identity pinning against cloned Bootle USBs**: `bootle-ram-lock` records the boot stick's USB `idVendor`, `idProduct`, serial, manufacturer and product in `/run/bootle-boot-usb.id`, and `bootle-ro` now exempts a disk only when its hardware matches too, so a stick flashed from the same ISO (same ISO UUID) on other hardware stays kernel write-blocked. After a `toram` unplug the TUI and GUI find the original stick by hardware in `/sys/block` (no `/dev/disk/by-uuid` race with two Bootle sticks plugged in) and name a clone or spoofed stick with its manufacturer and product. VM disks without USB descriptors keep the ISO UUID check.
+
 ### Fixed
 - **`toram` Live USB re-plug detection**: the GUI now re-checks every second after an unplug instead of once at 450 ms, so a stick whose udev links take longer (common on real USB) clears the "unplugged" banner and restores `BOOTLE_DATA`; Rufus / `setup_usb.sh` FAT32 sticks are matched by their volume serial when the ISO UUID link is absent (GUI and TUI), and the TUI also re-checks on a media `change` event (VM optical drives, card readers).
 

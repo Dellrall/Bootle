@@ -139,23 +139,23 @@ static void test_toram_relabel(void) {
     snprintf(link, sizeof(link), "%s/BOOTLE_LIVE", dir);
     usb_monitor_t mon = {.fd = -1, .live_mode = LIVE_MEDIUM_TORAM, .live_disk = "sdb", .live_present = false};
     bool re = false;
-    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, dir, link, &re) && !re, "No label link yet");
+    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, dir, link, NULL, &re) && !re, "No label link yet");
     FILE *f = fopen(dev, "w");
     ASSERT_TRUE(f != NULL, "Fake partition");
     if (f) fclose(f);
     ASSERT_INT_EQ(symlink(dev, link), 0, "Label link");
     mon.live_mode = LIVE_MEDIUM_BACKED;
-    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, dir, link, &re) && !re, "Backed mode ignores the label");
+    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, dir, link, NULL, &re) && !re, "Backed mode ignores the label");
     mon.live_mode = LIVE_MEDIUM_TORAM;
-    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, dir, link, &re) && !re, "No block add yet (mid-unplug): no re-insert");
+    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, dir, link, NULL, &re) && !re, "No block add yet (mid-unplug): no re-insert");
     usb_uevent_t add = {USB_EVT_ADD, "block", "disk", "sdc"};
     bool ch = false, rm = false;
     usb_monitor_apply_event(&mon, &add, &ch, &rm, &re);
     ASSERT_TRUE(mon.relabel_pending && !re, "Add of another name arms the label check");
-    ASSERT_TRUE(usb_monitor_check_relabel(&mon, dir, link, &re) && re && mon.live_present, "toram: label found again");
+    ASSERT_TRUE(usb_monitor_check_relabel(&mon, dir, link, NULL, &re) && re && mon.live_present, "toram: label found again");
     ASSERT_STR_EQ(mon.live_disk, "sdc", "Re-inserted under a new name");
     re = false;
-    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, dir, link, &re) && !re, "Already present: no repeat");
+    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, dir, link, NULL, &re) && !re, "Already present: no repeat");
     unlink(link);
     unlink(dev);
     rmdir(dir);
@@ -182,13 +182,13 @@ static void test_toram_foreign_bootle_usb(void) {
     bool ch = false, rm = false, re = false;
     usb_monitor_apply_event(&mon, &add, &ch, &rm, &re);
     ASSERT_TRUE(!re && !mon.live_present && mon.relabel_pending, "Same name, UUID known: the name alone is no re-insert");
-    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, dir, link, &re) && !re, "Label without our UUID: not the original");
+    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, dir, link, NULL, &re) && !re, "Label without our UUID: not the original");
     ASSERT_TRUE(mon.foreign_bootle_usb && strcmp(mon.foreign_disk, "sdb") == 0, "Other Bootle USB flagged with its disk");
     mon.foreign_bootle_usb = false;
-    usb_monitor_check_relabel(&mon, dir, link, &re);
+    usb_monitor_check_relabel(&mon, dir, link, NULL, &re);
     ASSERT_TRUE(!mon.foreign_bootle_usb, "Reported once per stick");
     ASSERT_INT_EQ(symlink(orig, uuid_link), 0, "UUID link of the original");
-    ASSERT_TRUE(usb_monitor_check_relabel(&mon, dir, link, &re) && re && mon.live_present, "Original found by UUID");
+    ASSERT_TRUE(usb_monitor_check_relabel(&mon, dir, link, NULL, &re) && re && mon.live_present, "Original found by UUID");
     ASSERT_STR_EQ(mon.live_disk, "sdc", "Original disk taken");
     unlink(uuid_link);
     unlink(link);
@@ -232,9 +232,9 @@ static void test_toram_fat32_uuid_and_change(void) {
     usb_monitor_apply_event(&mon, &chg, &ch, &rm, &re);
     ASSERT_TRUE(mon.relabel_pending && !re, "Media change arms the check");
     unlink(fat);
-    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, uuids, "/nonexistent", &re) && mon.relabel_pending, "udev not done: stays armed");
+    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, uuids, "/nonexistent", NULL, &re) && mon.relabel_pending, "udev not done: stays armed");
     ASSERT_INT_EQ(symlink(sdc1, fat), 0, "Same stick back as sdc");
-    ASSERT_TRUE(usb_monitor_check_relabel(&mon, uuids, "/nonexistent", &re) && re && mon.live_present, "Found by serial");
+    ASSERT_TRUE(usb_monitor_check_relabel(&mon, uuids, "/nonexistent", NULL, &re) && re && mon.live_present, "Found by serial");
     ASSERT_STR_EQ(mon.live_disk, "sdc", "New name taken");
     unlink(fat);
     unlink(bad);
@@ -270,6 +270,129 @@ static void test_meta_parse_compare(void) {
     ASSERT_TRUE(!usb_monitor_parse_meta(UEV("garbage\nfoo=bar\n"), &usb), "No known keys");
     ASSERT_TRUE(!usb_monitor_parse_meta(UEV("version=1.0\0evil\n"), &usb), "Embedded NUL");
     TEST_PASS("test_meta_parse_compare");
+}
+
+static void write_file(const char *path, const char *text) {
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    fputs(text, f);
+    fclose(f);
+}
+
+/* <dir>/sys/block/<disk>/device -> USB mass storage SCSI device; the USB attributes sit 4 levels up on <port>. */
+static void fake_usb_disk(const char *dir, const char *disk, const char *port, const char *vid, const char *pid,
+                          const char *serial, const char *mfr, const char *prod) {
+    char usb[512], scsi[600], blk[512], path[700], cmd[1400];
+    snprintf(usb, sizeof(usb), "%s/sys/devices/pci0000:00/usb1/%s", dir, port);
+    snprintf(scsi, sizeof(scsi), "%s/%s:1.0/host0/target0:0:0/0:0:0:0", usb, port);
+    snprintf(blk, sizeof(blk), "%s/sys/block/%s", dir, disk);
+    snprintf(cmd, sizeof(cmd), "mkdir -p '%s' '%s'", scsi, blk);
+    if (system(cmd) != 0) return;
+    const char *vals[][2] = {{"idVendor", vid}, {"idProduct", pid}, {"serial", serial}, {"manufacturer", mfr}, {"product", prod}};
+    for (size_t i = 0; i < 5; i++) {
+        if (!vals[i][1]) continue;
+        snprintf(path, sizeof(path), "%s/%s", usb, vals[i][0]);
+        write_file(path, vals[i][1]);
+    }
+    snprintf(path, sizeof(path), "%s/device", blk);
+    if (symlink(scsi, path) != 0) return;
+}
+
+static void test_hw_id_parse_read_match(void) {
+    TEST_START("test_hw_id_parse_read_match");
+    usb_hw_id_t a, b;
+    ASSERT_TRUE(usb_monitor_parse_hw_id(UEV("vid=0781\npid=5583\nserial= 4C53 \nmanufacturer=SanDisk\nproduct=Ultra Fit\n"), &a),
+                "Parse");
+    ASSERT_STR_EQ(a.serial, "4C53", "Serial trimmed");
+    char label[192];
+    usb_monitor_format_hw_label(&a, label, sizeof(label));
+    ASSERT_STR_EQ(label, "SanDisk Ultra Fit (0781:5583)", "Label");
+    b = a;
+    b.manufacturer[0] = b.product[0] = '\0';
+    usb_monitor_format_hw_label(&b, label, sizeof(label));
+    ASSERT_STR_EQ(label, "0781:5583", "Label without strings");
+    b.vid[0] = '\0';
+    usb_monitor_format_hw_label(&b, label, sizeof(label));
+    ASSERT_STR_EQ(label, "", "No vid: no label");
+    ASSERT_TRUE(!usb_monitor_parse_hw_id(UEV("vid=0781\nserial=1\n"), &b), "No pid");
+    /* The device chooses its strings: escapes and newlines go, 63 bytes kept (same rule as bootle-ram-lock). */
+    char raw[160] = "serial=\x1b[2J";
+    memset(raw + 11, 'A', 70);
+    snprintf(raw + 81, sizeof(raw) - 81, "\nvid=0781\npid=5583\nvid=dead\n");
+    ASSERT_TRUE(usb_monitor_parse_hw_id(raw, strlen(raw), &b), "Hostile serial parses");
+    ASSERT_TRUE(strlen(b.serial) == 63 && strncmp(b.serial, "[2JAAAA", 7) == 0 && !strchr(b.serial, 0x1b), "Sanitized, cut");
+    ASSERT_STR_EQ(b.vid, "0781", "First vid line wins");
+
+    ASSERT_TRUE(usb_monitor_hw_matches(&a, &a), "Same stick");
+    b = a;
+    snprintf(b.serial, sizeof(b.serial), "OTHER");
+    ASSERT_TRUE(!usb_monitor_hw_matches(&a, &b), "Same model, other serial");
+    a.serial[0] = '\0';
+    ASSERT_TRUE(usb_monitor_hw_matches(&a, &b), "Original has no serial: vid/pid decide");
+    snprintf(b.pid, sizeof(b.pid), "5581");
+    ASSERT_TRUE(!usb_monitor_hw_matches(&a, &b), "Other pid");
+    memset(&b, 0, sizeof(b));
+    ASSERT_TRUE(!usb_monitor_hw_matches(&b, &b), "Unknown original matches nothing");
+
+    char dir[] = "/tmp/bootle_hwid_XXXXXX", sys_block[64], cmd[384];
+    ASSERT_TRUE(mkdtemp(dir) != NULL, "Temp dir");
+    snprintf(sys_block, sizeof(sys_block), "%s/sys/block", dir);
+    fake_usb_disk(dir, "sdb", "1-1", "0781\n", "5583\n", "4C53 \n", "SanDisk\n", "Ultra Fit\n");
+    ASSERT_TRUE(usb_monitor_read_disk_hw_id("/dev/sdb", sys_block, &b), "Read from sysfs");
+    ASSERT_TRUE(strcmp(b.vid, "0781") == 0 && strcmp(b.serial, "4C53") == 0 && strcmp(b.product, "Ultra Fit") == 0,
+                "sysfs values trimmed like the pin file");
+    ASSERT_TRUE(!usb_monitor_read_disk_hw_id("../sdb", sys_block, &b) && !b.vid[0], "Path in name rejected");
+    char vda[160], vdev[160];
+    snprintf(vda, sizeof(vda), "%s/sys/devices/pci0000:00/virtio1/block/vda", dir);
+    snprintf(cmd, sizeof(cmd), "mkdir -p '%s' '%s/vda'", vda, sys_block);
+    ASSERT_INT_EQ(system(cmd), 0, "virtio dirs");
+    snprintf(vdev, sizeof(vdev), "%s/vda/device", sys_block);
+    ASSERT_INT_EQ(symlink(vda, vdev), 0, "virtio link");
+    ASSERT_TRUE(!usb_monitor_read_disk_hw_id("vda", sys_block, &b), "VM disk: no USB parent");
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
+    ASSERT_INT_EQ(system(cmd), 0, "Cleanup");
+    TEST_PASS("test_hw_id_parse_read_match");
+}
+
+/* Two sticks of one ISO: the UUID and label links name the clone (udev linked it last); the original still wins by hardware.
+ * Clone alone: flagged with its hardware label, never taken as the live disk. */
+static void test_toram_clone_vs_original(void) {
+    TEST_START("test_toram_clone_vs_original");
+    char dir[] = "/tmp/bootle_clone_XXXXXX", sys_block[64], sdc1[64], label[80], uuid_link[96], cmd[96];
+    ASSERT_TRUE(mkdtemp(dir) != NULL, "Temp dir");
+    snprintf(sys_block, sizeof(sys_block), "%s/sys/block", dir);
+    snprintf(sdc1, sizeof(sdc1), "%s/sdc1", dir);
+    snprintf(label, sizeof(label), "%s/BOOTLE_LIVE", dir);
+    snprintf(uuid_link, sizeof(uuid_link), "%s/2026-01-01-00-00-00-00", dir);
+    write_file(sdc1, "");
+    ASSERT_INT_EQ(symlink(sdc1, label), 0, "Label of the clone");
+    ASSERT_INT_EQ(symlink(sdc1, uuid_link), 0, "Same ISO UUID, link points at the clone");
+    fake_usb_disk(dir, "sdc", "1-2", "0951", "1666", "CLONE01", "Kingston", "DataTraveler");
+    fake_usb_disk(dir, "sdb", "1-1", "0781", "5583", "4C53", "SanDisk", "Ultra Fit");
+    usb_monitor_t mon = {.fd = -1, .live_mode = LIVE_MEDIUM_TORAM, .live_disk = "sdb", .relabel_pending = true,
+                         .ram_uuid = "2026-01-01-00-00-00-00"};
+    ASSERT_TRUE(usb_monitor_parse_hw_id(UEV("vid=0781\npid=5583\nserial=4C53\n"), &mon.orig_hw), "Pin");
+    bool re = false;
+    ASSERT_TRUE(usb_monitor_check_relabel(&mon, dir, label, sys_block, &re) && re, "Original wins over the clone's links");
+    ASSERT_STR_EQ(mon.live_disk, "sdb", "Live disk is the original");
+    ASSERT_TRUE(!mon.foreign_bootle_usb, "Original present: no clone warning");
+
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s/sdb'", sys_block);
+    ASSERT_INT_EQ(system(cmd), 0, "Original unplugged");
+    mon.live_present = false;
+    mon.relabel_pending = true;
+    re = false;
+    ASSERT_TRUE(!usb_monitor_check_relabel(&mon, dir, label, sys_block, &re) && !re && !mon.live_present,
+                "Clone with this build's UUID is not the original");
+    ASSERT_TRUE(mon.foreign_bootle_usb && strcmp(mon.foreign_disk, "sdc") == 0, "Clone flagged with its disk");
+    ASSERT_STR_EQ(mon.foreign_hw_label, "Kingston DataTraveler (0951:1666)", "Clone's hardware named");
+    usb_uevent_t add = {USB_EVT_ADD, "block", "disk", "sdb"};
+    bool ch = false, rm = false;
+    usb_monitor_apply_event(&mon, &add, &ch, &rm, &re);
+    ASSERT_TRUE(!re && !mon.live_present, "Pinned hardware: the name alone is no re-insert");
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
+    ASSERT_INT_EQ(system(cmd), 0, "Cleanup");
+    TEST_PASS("test_toram_clone_vs_original");
 }
 
 static void test_refresh_keeps_target(void) {
@@ -318,6 +441,8 @@ int main(void) {
     test_toram_foreign_bootle_usb();
     test_toram_fat32_uuid_and_change();
     test_meta_parse_compare();
+    test_hw_id_parse_read_match();
+    test_toram_clone_vs_original();
     test_refresh_keeps_target();
     TEST_SUMMARY();
     return 0;

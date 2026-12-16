@@ -1714,6 +1714,83 @@ class UsbHotplugTests(unittest.TestCase):
             os.symlink(sdc, os.path.join(uuids, uuid))
             self.assertEqual(core.check_toram_usb_state(uuid, uuids, link), ("exact", sdc))
 
+    @staticmethod
+    def _fake_usb_disk(root, disk, port, vid, pid, serial, mfr="", product=""):
+        """<root>/sys/block/<disk>/device -> a scsi disk under the USB device <port> that holds the descriptor files."""
+        usb = os.path.join(root, "sys/devices/pci0000:00/usb1", port)
+        scsi = os.path.join(usb, port + ":1.0/host0/target0:0:0/0:0:0:0")
+        os.makedirs(scsi)
+        for name, value in (("idVendor", vid), ("idProduct", pid), ("serial", serial), ("manufacturer", mfr),
+                            ("product", product)):
+            if value is not None:
+                with open(os.path.join(usb, name), "w") as f:
+                    f.write(value + "\n")
+        os.makedirs(os.path.join(root, "sys/block", disk))
+        os.symlink(scsi, os.path.join(root, "sys/block", disk, "device"))
+
+    def test_usb_hw_id_parse_read_match(self):
+        hw = core.parse_usb_hw_id("vid=0781\npid=5583\nserial= 4C53\x1b[2J \nmanufacturer=SanDisk\nproduct=Ultra Fit\n"
+                                  "vid=dead\njunk\n")
+        self.assertEqual(hw, {"vid": "0781", "pid": "5583", "serial": "4C53[2J", "manufacturer": "SanDisk",
+                              "product": "Ultra Fit"})
+        self.assertEqual(len(core.parse_usb_hw_id("serial=" + "A" * 200)["serial"]), 63)
+        self.assertEqual(core.format_usb_hw_label(hw), "SanDisk Ultra Fit (0781:5583)")
+        self.assertEqual(core.format_usb_hw_label({"vid": "0781", "pid": "5583"}), "0781:5583")
+        self.assertEqual(core.format_usb_hw_label({}), "")
+        other = dict(hw, serial="OTHER")
+        self.assertTrue(core.usb_hw_matches(hw, hw))
+        self.assertFalse(core.usb_hw_matches(hw, other))
+        self.assertTrue(core.usb_hw_matches(dict(hw, serial=""), other))  # original has no serial: vid/pid decide
+        self.assertFalse(core.usb_hw_matches(hw, dict(hw, pid="5581")))
+        self.assertFalse(core.usb_hw_matches({}, {}))
+        with tempfile.TemporaryDirectory() as d:
+            sys_block = os.path.join(d, "sys/block")
+            self._fake_usb_disk(d, "sdb", "1-1", "0781", "5583", "4C53 ", "SanDisk", "Ultra Fit")
+            self.assertEqual(core.read_disk_usb_hw_id("/dev/sdb1", sys_block), hw | {"serial": "4C53"})
+            self.assertEqual(core.read_disk_usb_hw_id("..", sys_block)["vid"], "")
+            vda = os.path.join(d, "sys/devices/pci0000:00/virtio1/block/vda")
+            os.makedirs(vda)
+            os.makedirs(os.path.join(sys_block, "vda"))
+            os.symlink(vda, os.path.join(sys_block, "vda", "device"))
+            self.assertEqual(core.read_disk_usb_hw_id("vda", sys_block)["vid"], "")  # VM disk: no USB parent
+
+    def test_check_toram_usb_identity(self):
+        uuid = "2026-01-01-00-00-00-00"
+        with tempfile.TemporaryDirectory() as d:
+            sys_block, uuids, link = os.path.join(d, "sys/block"), os.path.join(d, "by-uuid"), os.path.join(d, "LIVE")
+            os.makedirs(sys_block)
+            os.mkdir(uuids)
+            orig = {"vid": "0781", "pid": "5583", "serial": "ORIG1", "manufacturer": "SanDisk", "product": "Ultra Fit"}
+            args = (uuids, link, sys_block)
+            self.assertEqual(core.check_toram_usb_identity(uuid, orig, *args), ("absent", None, ""))
+            # clone of the same ISO on other hardware: udev gives it the UUID and label links
+            self._fake_usb_disk(d, "sdc", "1-2", "0951", "1666", "CLONE", "Kingston", "DataTraveler")
+            for name in ("sdc", "sdc1"):
+                open(os.path.join(d, name), "w").close()
+            os.symlink(os.path.join(d, "sdc1"), os.path.join(uuids, uuid))
+            os.symlink(os.path.join(d, "sdc"), link)
+            self.assertEqual(core.check_toram_usb_identity(uuid, orig, *args),
+                             ("spoof", os.path.join(d, "sdc1"), "Kingston DataTraveler (0951:1666)"))
+            # same model, other serial: still a clone
+            self._fake_usb_disk(d, "sdd", "1-3", "0781", "5583", "OTHER", "SanDisk", "Ultra Fit")
+            self.assertEqual(core.check_toram_usb_identity(uuid, orig, *args)[0], "spoof")
+            # both sticks in at once, the links name the clone: the original still wins by hardware
+            self._fake_usb_disk(d, "sdb", "1-1", "0781", "5583", "ORIG1", "SanDisk", "Ultra Fit")
+            self.assertEqual(core.check_toram_usb_identity(uuid, orig, *args),
+                             ("exact", "/dev/sdb", "SanDisk Ultra Fit (0781:5583)"))
+            # VM: nothing pinned, the UUID check alone
+            self.assertEqual(core.check_toram_usb_identity(uuid, {}, *args), ("exact", os.path.join(d, "sdc1"), ""))
+        with tempfile.TemporaryDirectory() as d:
+            sys_block, link = os.path.join(d, "sys/block"), os.path.join(d, "LIVE")
+            os.makedirs(sys_block)
+            open(os.path.join(d, "sdc"), "w").close()
+            os.symlink(os.path.join(d, "sdc"), link)
+            orig = {"vid": "0781", "pid": "5583", "serial": ""}
+            self.assertEqual(core.check_toram_usb_identity(uuid, orig, d, link, sys_block)[:2],
+                             ("different", os.path.join(d, "sdc")))  # another build: label only
+            self.assertEqual(core.check_toram_usb_identity("", orig, d, link, sys_block)[:2],
+                             ("spoof", os.path.join(d, "sdc")))  # UUID unknown: the label alone is not the original
+
     def test_bootle_meta(self):
         ram = core.parse_bootle_meta("version=1.4.2-beta\nschema=1\niso_uuid=2026-01-01-00-00-00-00\n")
         self.assertEqual(ram, {"version": "1.4.2-beta", "schema": 1, "iso_uuid": "2026-01-01-00-00-00-00"})

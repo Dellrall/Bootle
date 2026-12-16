@@ -3,6 +3,56 @@
 # lock the live medium, /tmp and /dev/shm, then check the SquashFS against the hash the initrd carried.
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
+# One USB string descriptor value as bootle-ro, the TUI and the GUI compare it: printable ASCII, at most $2 bytes, trimmed.
+usb_attr() {
+    [ -f "$1" ] && LC_ALL=C head -c 256 "$1" | LC_ALL=C tr -cd ' -~' | LC_ALL=C cut -c "1-$2" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
+}
+
+# Pins the boot stick's USB hardware (vid, pid, serial) in /run/bootle-boot-usb.id, so bootle-ro and the TUI/GUI tell it
+# from a clone of the same ISO. A VM disk has no USB parent: no file, and the ISO UUID check alone stays in force.
+# BOOTLE_SYS, BOOTLE_BOOT_DEV and BOOTLE_USB_ID exist for tests; systemd starts this with a clean environment.
+capture_usb_id() {
+    sys=${BOOTLE_SYS:-/sys} out=${BOOTLE_USB_ID:-/run/bootle-boot-usb.id} src=${BOOTLE_BOOT_DEV:-} disk=
+    [ -n "$src" ] || src=$(findmnt -no SOURCE /run/live/medium 2>/dev/null)
+    case "$src" in
+        /dev/*) disk=$(lsblk -no PKNAME "$src" 2>/dev/null | head -n1); [ -n "$disk" ] || disk=${src#/dev/} ;;
+        *) # toram: the medium is unmounted or a RAM copy. Two sticks of one ISO share its UUID and race on
+           # /dev/disk/by-uuid, so pin only when exactly one disk carries it; a wrong pin would trust the clone.
+           uuid=$(cat /etc/bootle-live.uuid 2>/dev/null)
+           if [ -n "$uuid" ]; then col=UUID val=$uuid; else col=LABEL val=BOOTLE_LIVE; fi
+           n=0
+           for b in "$sys"/block/*; do
+               lsblk -nro "$col" "/dev/${b##*/}" 2>/dev/null | grep -Fxq -- "$val" && { n=$((n + 1)); disk=${b##*/}; }
+           done
+           [ "$n" = 1 ] || disk= ;;
+    esac
+    case "$disk" in '' | *[!A-Za-z0-9]*) return 1 ;; esac
+    d=$(realpath "$sys/block/$disk/device" 2>/dev/null) || return 1
+    i=0
+    while [ "$i" -lt 8 ] && [ "${#d}" -gt 1 ]; do
+        if [ -f "$d/idVendor" ] && [ -f "$d/idProduct" ]; then
+            vid=$(usb_attr "$d/idVendor" 15) pid=$(usb_attr "$d/idProduct" 15)
+            [ -n "$vid" ] && [ -n "$pid" ] || return 1
+            printf 'vid=%s\npid=%s\nserial=%s\nmanufacturer=%s\nproduct=%s\n' "$vid" "$pid" "$(usb_attr "$d/serial" 63)" \
+                "$(usb_attr "$d/manufacturer" 63)" "$(usb_attr "$d/product" 63)" > "$out.tmp" &&
+                chmod 0644 "$out.tmp" && mv -f "$out.tmp" "$out"
+            return
+        fi
+        d=${d%/*} i=$((i + 1))
+    done
+    return 1
+}
+[ "$1" = --capture-usb-id ] && { capture_usb_id; exit; }
+
+# udev coldplug ran bootle-ro before the pin existed: run it again so a clone it exempted by ISO UUID goes read-only.
+# bootle-ro only ever sets read-only. Same kernel names as 90-bootle-readonly.rules.
+if capture_usb_id; then
+    for b in /sys/class/block/sd* /sys/class/block/nvme* /sys/class/block/mmcblk* /sys/class/block/vd* \
+             /sys/class/block/xvd* /sys/class/block/hd* /sys/class/block/md*; do
+        [ -e "$b" ] && /usr/local/sbin/bootle-ro "/dev/${b##*/}" 2>/dev/null
+    done
+fi
+
 # Everything a later USB stick, RAID or LUKS volume, filesystem or display may need once loading is frozen.
 # cryptsetup needs the AF_ALG sockets; vfat needs its codepages.
 for mod in msr usb_storage uas sd_mod sr_mod nvme ext4 vfat nls_cp437 nls_iso8859_1 nls_utf8 exfat ntfs3 xfs btrfs \
