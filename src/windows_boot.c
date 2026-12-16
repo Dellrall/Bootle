@@ -731,6 +731,152 @@ static void check_evtx(winboot_scan_result_t *res, const char *s32) {
     }
 }
 
+#define TASK_FILE_CAP (256u << 10)
+#define TASK_MAX_DEPTH 6
+#define TASK_MAX_FILES 512
+
+/* Text between <tag ...> and </tag> in lc, searched from p up to end; lc is NUL-terminated and lowercase.
+ * Returns the start (and *len) or NULL. */
+static const char *xml_element(const char *p, const char *end, const char *tag, size_t *len) {
+    char open[24], close[24];
+    snprintf(open, sizeof(open), "<%s", tag);
+    snprintf(close, sizeof(close), "</%s>", tag);
+    for (const char *o = strstr(p, open); o && o < end; o = strstr(o + 1, open)) {
+        const char *a = o + strlen(open);
+        if (*a != '>' && !isspace((unsigned char)*a)) continue;  // <command> but not <commandline>
+        const char *gt = strchr(a, '>');
+        if (!gt || gt >= end) return NULL;
+        const char *c = strstr(gt + 1, close);
+        if (!c || c > end) return NULL;
+        *len = (size_t)(c - gt - 1);
+        return gt + 1;
+    }
+    return NULL;
+}
+
+/* word in lc as a whole token: neither side touches a letter or digit ("iex(" and "&quot;iex" count). */
+static bool has_word(const char *lc, const char *word) {
+    size_t n = strlen(word);
+    for (const char *p = strstr(lc, word); p; p = strstr(p + 1, word))
+        if ((p == lc || !isalnum((unsigned char)p[-1])) && !isalnum((unsigned char)p[n])) return true;
+    return false;
+}
+
+static bool any_in(const char *lc, const char *const *list, size_t n) {
+    for (size_t i = 0; i < n; i++)
+        if (strstr(lc, list[i])) return true;
+    return false;
+}
+
+/* Folders a user or a dropper can write. Defender's own tasks run MpCmdRun.exe from its ProgramData platform folder. */
+static bool user_writable(const char *lc) {
+    static const char *const dirs[] = { "\\temp\\", "\\appdata\\", "\\users\\public\\", "\\programdata\\", "%temp%",
+                                        "%tmp%", "%appdata%", "%public%", "%programdata%" };
+    if (strstr(lc, "\\programdata\\microsoft\\windows defender\\") || strstr(lc, "%programdata%\\microsoft\\windows defender\\"))
+        return false;
+    return any_in(lc, dirs, sizeof(dirs) / sizeof(dirs[0]));
+}
+
+/* Why one Exec action (lowercase command and arguments) looks hostile, or NULL. */
+static const char *task_exec_reason(const char *cmd, const char *line) {
+    static const char *const ps_flags[] = { "-enc", "-encodedcommand", "-ec", "downloadstring", "downloadfile",
+                                            "invoke-expression", "iex", "frombase64string" };
+    static const char *const lolbins[] = { "mshta", "certutil", "bitsadmin", "regsvr32", "rundll32" };
+    if (program_at(line, line, "powershell") || program_at(line, line, "pwsh")) {
+        for (size_t i = 0; i < sizeof(ps_flags) / sizeof(ps_flags[0]); i++)
+            if (has_word(line, ps_flags[i])) return "runs encoded or downloaded PowerShell";
+        if (strstr(line, "-w hidden") || strstr(line, "-windowstyle hidden") || strstr(line, "-w 1"))
+            return "runs hidden PowerShell";
+    }
+    for (size_t i = 0; i < sizeof(lolbins) / sizeof(lolbins[0]); i++)
+        if (program_at(line, line, lolbins[i]) &&
+            (strstr(line, "http://") || strstr(line, "https://") || user_writable(line)))
+            return "runs a script or download through a Windows tool";
+    if (user_writable(cmd)) return "runs a program from a user-writable folder";
+    return NULL;
+}
+
+const char *winboot_inspect_task_xml(const uint8_t *buf, size_t len, char *cmdline, size_t n) {
+    if (cmdline && n) cmdline[0] = '\0';
+    if (!buf || len == 0 || len > TASK_FILE_CAP) return NULL;
+    // UTF-16LE: a BOM, or ASCII with every second byte NUL. Non-ASCII UTF-16 units become '?'.
+    bool wide = (len >= 2 && buf[0] == 0xFF && buf[1] == 0xFE) || (len >= 4 && buf[1] == 0 && buf[3] == 0);
+    size_t skip = wide && buf[0] == 0xFF ? 2 : (len >= 3 && memcmp(buf, "\xEF\xBB\xBF", 3) == 0) ? 3 : 0;
+    char *t = malloc(len + 1), *lc = malloc(len + 1);
+    if (!t || !lc) {
+        free(t);
+        free(lc);
+        return NULL;
+    }
+    size_t m = 0;
+    for (size_t i = skip; wide ? i + 1 < len : i < len; i += wide ? 2 : 1) {
+        char c = wide && buf[i + 1] ? '?' : (char)buf[i];
+        if (c == '\0') c = ' ';  // a NUL must not end the search before a later <Exec>
+        t[m] = c;
+        lc[m++] = (char)tolower((unsigned char)c);
+    }
+    t[m] = lc[m] = '\0';
+    const char *why = NULL, *end = lc + m;
+    size_t elen;
+    for (const char *e = xml_element(lc, end, "exec", &elen); e && !why; e = xml_element(e + elen, end, "exec", &elen)) {
+        size_t clen = 0, alen = 0;
+        const char *c = xml_element(e, e + elen, "command", &clen);
+        const char *a = xml_element(e, e + elen, "arguments", &alen);
+        if (!c) continue;
+        char cmd[512], line[1024];
+        // shortcut: XML entities (&quot;) are not decoded; the checks match around them.
+        snprintf(cmd, sizeof(cmd), "%.*s", (int)(clen < 511 ? clen : 511), c);
+        snprintf(line, sizeof(line), "%s %.*s", cmd, (int)(alen < 511 ? alen : 511), a ? a : "");
+        why = task_exec_reason(cmd, line);
+        if (why && cmdline && n) {
+            size_t cs = (size_t)(c - lc), as = a ? (size_t)(a - lc) : 0;
+            snprintf(cmdline, n, "%.*s %.*s", (int)(clen < 511 ? clen : 511), t + cs, (int)(alen < 511 ? alen : 511),
+                     a ? t + as : "");
+        }
+    }
+    free(t);
+    free(lc);
+    return why;
+}
+
+/* Every file under System32/Tasks is one scheduled task's XML; folders nest by task path. */
+static void check_tasks(winboot_scan_result_t *res, const char *dir, int depth, int *files) {
+    if (depth > TASK_MAX_DEPTH) {
+        res->not_checked++;
+        return;
+    }
+    DIR *d = opendir(dir);
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+        char path[800];
+        struct stat st;
+        int w = snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
+        if (w < 0 || (size_t)w >= sizeof(path) || lstat(path, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            check_tasks(res, path, depth + 1, files);
+            continue;
+        }
+        if (!S_ISREG(st.st_mode)) continue;  // a symlink could lead off the target
+        if (++*files > TASK_MAX_FILES) {
+            res->not_checked++;
+            break;
+        }
+        size_t len = 0;
+        uint8_t *buf = st.st_size <= (off_t)TASK_FILE_CAP ? read_file(path, TASK_FILE_CAP, &len) : NULL;
+        if (!buf) {
+            if (st.st_size) res->not_checked++;
+            continue;
+        }
+        char cmd[256];
+        const char *why = winboot_inspect_task_xml(buf, len, cmd, sizeof(cmd));
+        free(buf);
+        if (why) add_findingf(res, path, NULL, SEVERITY_HIGH, "WIN_SCHED_TASK_SUSPICIOUS", "task %s: %.40s", why, cmd);
+    }
+    closedir(d);
+}
+
 bootle_error_t winboot_scan_rootfs(const char *root, winboot_scan_result_t *res) {
     if (!root || !res) return BOOTLE_ERR_INVALID_ARG;
     memset(res, 0, sizeof(*res));
@@ -775,6 +921,8 @@ bootle_error_t winboot_scan_rootfs(const char *root, winboot_scan_result_t *res)
     check_users(res, root);
     check_ransom_dir(res, root);
     check_evtx(res, s32);
+    int task_files = 0;
+    if (ci_dir(s32, "Tasks", dir, sizeof(dir))) check_tasks(res, dir, 0, &task_files);
     LOG_INFO("Windows boot: %d files, %d finding(s), %d catalog-signed, %d driver(s) unsigned", res->files_checked,
              res->threats_detected, res->catalog_signed, res->drivers_unsigned);
     return BOOTLE_OK;

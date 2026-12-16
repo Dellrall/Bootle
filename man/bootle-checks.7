@@ -484,6 +484,31 @@ or
 .IR .nix-profile )
 with nothing hidden below it is MEDIUM; other hidden paths stay CRITICAL.
 .TP
+.B PERSIST_BPF_LOADER
+(HIGH) A systemd unit or drop-in, cron job,
+.I rc.local
+or
+.I /etc/init.d
+script loads an eBPF program into the kernel, as eBPF rootkits
+(TripleCross, ebpfkit, boopkit) persist: it runs
+.B bpftool
+from a temporary or hidden path, hands
+.B bpftool
+or a loader a
+.I .o
+or
+.I .bpf.o
+object in a temporary, hidden,
+.IR /etc ", " /opt ", " /root " or " /home
+path, or the object, read inside the target, is an
+.B EM_BPF
+ELF with a
+.IR kprobe/ ", " kretprobe/ ", " fentry/ ", " fexit/ ", " tracepoint/ ", " raw_tp/ " or " lsm/
+program section. Objects under
+.IR /usr/lib ", " /lib " and " /usr/share
+are packaged and not read; an XDP or socket filter hooks no kernel function and
+is not reported.
+.TP
 .B PERSIST_SHELL_PROFILE
 A shell profile starts by running a temporary-path program, fetched code, or
 sets
@@ -881,6 +906,20 @@ the sticky keys backdoor.
 that runs at logon. Shortcuts
 .RI ( .lnk )
 are normal there and not reported.
+.TP
+.B WIN_SCHED_TASK_SUSPICIOUS
+(HIGH) A Task Scheduler task under
+.I Windows/System32/Tasks
+(UTF-8 or UTF-16LE XML) has an
+.B <Exec>
+action that runs encoded or hidden PowerShell
+.RB ( -enc ", " -EncodedCommand ", " "-w hidden" ", " DownloadString ", " IEX ),
+runs
+.BR mshta ", " certutil ", " bitsadmin ", " regsvr32 " or " rundll32
+with a URL or a user-writable path, or runs a program from
+.IR \eTemp\e ", " \eAppData\e ", " \eUsers\ePublic\e " or " \eProgramData\e .
+Stock tasks (defrag, sc, usoclient) are not reported. At most 512 task files,
+6 folders deep and 256 KiB each are read; the rest count as not checked.
 .TP
 .B WIN_RANSOM_ENCRYPTED
 (HIGH) At least 10 documents in one folder (Desktop, Documents, Pictures,

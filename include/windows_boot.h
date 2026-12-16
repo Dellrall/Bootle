@@ -26,7 +26,8 @@ typedef struct {
     int drivers_unsigned;         /* no embedded signature and no hash in a verified Microsoft catalog */
     int catalog_signed;           /* no embedded signature, hash listed in a verified Microsoft catalog (CatRoot) */
     int drivers_third_party;      /* intact signature, signer not under a Microsoft root */
-    int not_checked;              /* SHA-1/SHA-384 signed, too large to read, or a boot-start file not found */
+    int not_checked;              /* SHA-1/SHA-384 signed, too large to read, a boot-start file not found, or a
+                                   * scheduled task past the 512-file / depth-6 cap or unreadable */
     int core_unverified;          /* core boot files (winload, ntoskrnl, ...) not read or SHA-1/SHA-384 signed */
     int boot_start;               /* services with Start = 0 in the SYSTEM hive */
     int threats_detected;
@@ -58,6 +59,11 @@ int winboot_evtx_scan(const uint8_t *buf, size_t len, uint64_t *records);
 /* Why a Run value or service ImagePath looks hostile ("runs a script host", "runs from a user-writable folder"),
  * or NULL. Script hosts count only as a whole program name, so a folder named powershell_notes does not. */
 const char *winboot_suspect_command(const char *cmd);
+/* One Task Scheduler XML file (UTF-8, or UTF-16LE with or without a BOM, at most 256 KiB): why an <Exec> action
+ * looks hostile (encoded or hidden PowerShell, mshta/certutil/bitsadmin/regsvr32/rundll32 with a URL or a
+ * user-writable path, a program in Temp, AppData, Users\Public or ProgramData), or NULL. cmdline gets that action's
+ * Command and Arguments. buf need not be NUL-terminated. */
+const char *winboot_inspect_task_xml(const uint8_t *buf, size_t len, char *cmdline, size_t n);
 void winboot_each_core_file(const char *root, void (*fn)(const char *path, void *user), void *user);
 
 #ifdef __cplusplus

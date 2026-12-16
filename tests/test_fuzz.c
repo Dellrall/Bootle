@@ -527,6 +527,16 @@ static void target_command(const uint8_t *buf, size_t len) {
     free(s);
 }
 
+/* Task Scheduler XML: the parser takes raw bytes (UTF-8 or UTF-16LE), no NUL terminator. */
+static void target_task_xml(const uint8_t *buf, size_t len) {
+    uint8_t *s = malloc(len ? len : 1);
+    if (!s) return;
+    memcpy(s, buf, len);
+    char cmd[128];
+    (void)winboot_inspect_task_xml(s, len, cmd, sizeof(cmd));
+    free(s);
+}
+
 static void target_mft(const uint8_t *buf, size_t len) {
     static uint8_t rec[1024];
     if (len < sizeof(rec)) return;
@@ -568,6 +578,13 @@ static void test_fuzz_elf_parser(void) {
 
     fuzz_seed_t seed = {g_seed_a, len, hot, 2};
     ASSERT_TRUE(fuzz_run(target_elf, &seed, 1, 0x9E3779B97F4A7C15ULL), "ELF fuzz run");
+
+    g_seed_a[18] = 247;  // EM_BPF: every section name goes through the BPF hook-section check
+    ASSERT_INT_EQ(elf_parse_buffer(g_seed_a, len, &info), BOOTLE_OK, "EM_BPF seed parses");
+    bool ebpf = info.is_ebpf;
+    elf_free_info(&info);
+    ASSERT_TRUE(ebpf, "EM_BPF seed is a BPF object");
+    ASSERT_TRUE(fuzz_run(target_elf, &seed, 1, 0x2545F4914F6CDD1DULL), "EM_BPF fuzz run");
     TEST_PASS("test_fuzz_elf_parser");
 }
 
@@ -911,6 +928,28 @@ static void test_fuzz_command(void) {
     TEST_PASS("test_fuzz_command");
 }
 
+static void test_fuzz_task_xml(void) {
+    TEST_START("test_fuzz_task_xml");
+    static const char xml[] = "<?xml version=\"1.0\"?><Task><Actions><Exec><Command>powershell.exe</Command>"
+                              "<Arguments>-w hidden -enc SQBFAFgA</Arguments></Exec></Actions></Task>";
+    size_t n = 2;
+    g_seed_b[0] = 0xFF;
+    g_seed_b[1] = 0xFE;
+    for (size_t i = 0; i < sizeof(xml) - 1; i++, n += 2) {
+        g_seed_b[n] = (uint8_t)xml[i];
+        g_seed_b[n + 1] = 0;
+    }
+    ASSERT_TRUE(winboot_inspect_task_xml((const uint8_t *)xml, sizeof(xml) - 1, NULL, 0) != NULL, "UTF-8 seed is suspect");
+    ASSERT_TRUE(winboot_inspect_task_xml(g_seed_b, n, NULL, 0) != NULL, "UTF-16LE seed is suspect");
+    static const fuzz_region_t hot[] = {{0, sizeof(xml) - 1}};
+    static const fuzz_region_t hot16[] = {{0, 4}, {40, 2 * (sizeof(xml) - 1) - 40}};
+    fuzz_seed_t seed = {(const uint8_t *)xml, sizeof(xml) - 1, hot, 1};
+    fuzz_seed_t seed16 = {g_seed_b, n, hot16, 2};
+    ASSERT_TRUE(fuzz_run(target_task_xml, &seed, 1, 0x9E3779B97F4A7C15ULL), "Task XML fuzz run");
+    ASSERT_TRUE(fuzz_run(target_task_xml, &seed16, 1, 0x2545F4914F6CDD1DULL), "UTF-16LE task XML fuzz run");
+    TEST_PASS("test_fuzz_task_xml");
+}
+
 static void test_fuzz_mft(void) {
     TEST_START("test_fuzz_mft");
     uint8_t *r = g_seed_a;
@@ -1016,6 +1055,7 @@ int main(void) {
     test_fuzz_reg_hive();
     test_fuzz_evtx();
     test_fuzz_command();
+    test_fuzz_task_xml();
     test_fuzz_mft();
     test_fuzz_inspect_meta();
     logger_init((log_level_t)(LOG_LEVEL_CRITICAL + 1), NULL);  // every finding logs at CRITICAL

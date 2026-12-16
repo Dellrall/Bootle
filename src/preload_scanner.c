@@ -12,6 +12,7 @@
 #include "preload_scanner.h"
 #include "crypto_utils.h"
 #include "disk_mount.h"
+#include "elf_analyzer.h"
 #include "logger.h"
 #include "rules_loader.h"
 #include "scan_io.h"
@@ -505,6 +506,71 @@ static bool check_command(const char *rootfs, const char *file, const char *cmd,
     return hit || tool[0] || runs_hidden_code(cmd);
 }
 
+// True when <rootfs><obj> parses as an EM_BPF ELF with kprobe/, fentry/, lsm/, tracepoint/, ... programs. An object
+// that resolves but cannot be read counts in files_unreadable, so the scan is INCOMPLETE, not CLEAN.
+static bool is_bpf_hook_object(const char *rootfs, const char *obj, preload_scan_result_t *result) {
+    char full[PATH_MAX];
+    if (disk_resolve_in_root(rootfs, obj, S_IFREG, full, sizeof(full)) != BOOTLE_OK) return false;
+    elf_binary_info_t *info = calloc(1, sizeof(*info));
+    if (!info) {
+        result->files_unreadable++;
+        return false;
+    }
+    bootle_error_t err = elf_parse_file(full, info);
+    if (err == BOOTLE_ERR_IO || err == BOOTLE_ERR_OUT_OF_MEMORY) result->files_unreadable++;
+    bool hook = err == BOOTLE_OK && info->is_ebpf && info->has_bpf_hook_sec;
+    elf_free_info(info);
+    free(info);
+    return hook;
+}
+
+static bool ends_with(const char *s, const char *suffix) {
+    size_t n = strlen(s), m = strlen(suffix);
+    return n >= m && strcmp(s + n - m, suffix) == 0;
+}
+
+// bpftool, or any loader given a *.bpf.o, putting a BPF program into the kernel: how eBPF rootkits (TripleCross,
+// ebpfkit, boopkit) persist. HIGH when bpftool runs from a temp/hidden path, when the object sits in a temp, hidden,
+// /etc, /opt or home path, or when it is an EM_BPF object with kernel-hooking programs. Objects in the package
+// folders (/usr/lib, /lib, /usr/share) are not read: distribution tools ship and load them there.
+static void check_bpf_loader(const char *rootfs, const char *file, const char *cmd, preload_scan_result_t *result) {
+    static const char *const odd_dirs[] = { "/etc/", "/opt/", "/root/", "/home/" };
+    static const char *const pkg_dirs[] = { "/usr/lib/", "/usr/lib64/", "/lib/", "/lib64/", "/usr/share/" };
+    static const char sep[] = " \t\"'=;&|()`";
+    bool bpftool = false;
+    char word[256];
+    for (const char *p = cmd + strspn(cmd, sep); *p; p += strspn(p, sep)) {
+        size_t n = strcspn(p, sep);
+        snprintf(word, sizeof(word), "%.*s", (int)(n < sizeof(word) ? n : sizeof(word) - 1), p);
+        p += n;
+        const char *base = strrchr(word, '/');
+        base = base ? base + 1 : word;
+        const char *why = NULL;
+        if (strcmp(base, "bpftool") == 0) {
+            bpftool = true;
+            if (is_suspicious_program(word)) why = "bpftool runs from a temp or hidden path";
+        } else if (word[0] == '/' && (ends_with(word, ".bpf.o") || (bpftool && ends_with(word, ".o")))) {
+            bool odd = is_suspicious_program(word) || strstr(word, "/..");
+            for (size_t i = 0; i < sizeof(odd_dirs) / sizeof(odd_dirs[0]); i++)
+                odd |= strncmp(word, odd_dirs[i], strlen(odd_dirs[i])) == 0;
+            bool pkg = false;
+            for (size_t i = 0; i < sizeof(pkg_dirs) / sizeof(pkg_dirs[0]); i++)
+                pkg |= strncmp(word, pkg_dirs[i], strlen(pkg_dirs[i])) == 0;
+            if (odd) why = "loads a BPF object from a temp, hidden, /etc, /opt or home path";
+            else if (!pkg && is_bpf_hook_object(rootfs, word, result))
+                why = "loads a BPF object that hooks kernel functions (kprobe, fentry, lsm, tracepoint)";
+        }
+        if (why) {
+            report_program(rootfs, file, word, "BPF Loader Hook", "PERSIST_BPF_LOADER", why, SEVERITY_HIGH, result);
+            return;
+        }
+    }
+}
+
+static void bpf_line(const char *rootfs, const char *file, const char *line, preload_scan_result_t *result) {
+    check_bpf_loader(rootfs, file, line, result);
+}
+
 // ExecStart=/ExecStartPre=/... run as the unit's user (root by default) at boot or on activation; Environment=
 // LD_PRELOAD or LD_AUDIT loads a library into the service. A known allocator in a library folder (jemalloc for a
 // database) is MEDIUM, as in ld.so.preload.
@@ -531,6 +597,7 @@ static void systemd_line(const char *rootfs, const char *file, const char *line,
     cmd += strspn(cmd, " \t-@+!:");  // systemd exec prefixes: ignore failure, argv0, full privileges, ...
     check_command(rootfs, file, cmd, "systemd Unit Execution Hook", "PERSIST_SYSTEMD_EXEC",
                   "systemd unit runs a temp/hidden-path program or fetched code", result);
+    check_bpf_loader(rootfs, file, cmd, result);
 }
 
 static bool file_is(const char *path, const char *name) {
@@ -559,6 +626,7 @@ static void cron_line(const char *rootfs, const char *file, const char *line, pr
     else if ((spool || system) && schedule) cmd = skip_words(line, (*line == '@' ? 1 : 5) + (system ? 1 : 0));
     check_command(rootfs, file, cmd, "Scheduled Task Hook", "PERSIST_CRON",
                   "cron job or boot script runs a temp/hidden-path program or fetched code", result);
+    check_bpf_loader(rootfs, file, cmd, result);
 }
 
 // <key><non-empty> (key "LD_PRELOAD=" or "LD_AUDIT=") before any comment; "unset LD_PRELOAD" and LD_PRELOAD=""
@@ -1159,6 +1227,7 @@ static const conf_scan_t CONF_SCANS[] = {
     { "/etc/cron.monthly", "", cron_line, JOIN_DELETE, false },
     { "/etc", "crontab", cron_line, JOIN_NONE, false },   /* crontab and anacrontab */
     { "/etc", "rc.local", cron_line, JOIN_DELETE, false },
+    { "/etc/init.d", "", bpf_line, JOIN_DELETE, false },  /* SysV scripts: checked for BPF loaders only */
     { "/etc/profile.d", ".sh", profile_line, JOIN_DELETE, false },
     { "/etc", "bashrc", profile_line, JOIN_DELETE, false },  /* bash.bashrc, bashrc */
     { "/etc", "profile", profile_line, JOIN_DELETE, false },

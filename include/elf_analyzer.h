@@ -54,6 +54,8 @@ typedef struct {
     uint16_t machine_type;
     uint16_t elf_type; // 1 = ET_REL (.ko module), 2 = ET_EXEC, 3 = ET_DYN (.so shared object)
     uint64_t entry_point;
+    bool is_ebpf;            /* e_machine == EM_BPF (247): a BPF object, loaded into the kernel by bpftool or libbpf */
+    bool has_bpf_hook_sec;   /* BPF object with a kprobe/, fentry/, lsm/, tracepoint/, ... program section */
 
     int section_count;
     elf_section_info_t sections[MAX_ELF_SECTIONS];

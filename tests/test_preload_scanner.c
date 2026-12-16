@@ -527,6 +527,71 @@ static void test_persistence_sweep(void) {
     TEST_PASS("test_persistence_sweep");
 }
 
+// A minimal ELF64 relocatable for machine with one section named sec, written to <root><rel>.
+static void write_elf_object(const char *rel, uint16_t machine, const char *sec) {
+    uint8_t b[256] = {0};
+    size_t nlen = strlen(sec) + 2, len = 64 + 2 * 64 + nlen;
+    memcpy(b, "\x7f" "ELF", 4);
+    b[4] = 2;                       // ELFCLASS64
+    b[5] = 1;                       // little-endian
+    b[16] = 1;                      // ET_REL
+    b[18] = (uint8_t)machine;
+    b[40] = 64;                     // e_shoff
+    b[58] = 64;                     // e_shentsize
+    b[60] = 2;                      // e_shnum
+    b[62] = 1;                      // e_shstrndx
+    b[64 + 0] = 1;                  // section 0: sh_name 1
+    b[64 + 4] = 1;                  // SHT_PROGBITS
+    b[128 + 4] = 3;                 // section 1: SHT_STRTAB
+    b[128 + 24] = (uint8_t)(len - nlen);  // sh_offset
+    b[128 + 32] = (uint8_t)nlen;          // sh_size
+    memcpy(b + len - nlen + 1, sec, nlen - 1);
+    char p[256], cmd[512];
+    snprintf(p, sizeof(p), "%s%s", g_root, rel);
+    snprintf(cmd, sizeof(cmd), "mkdir -p \"$(dirname '%s')\"", p);
+    if (system(cmd) != 0) return;
+    FILE *fp = fopen(p, "wb");
+    if (fp) {
+        fwrite(b, 1, len, fp);
+        fclose(fp);
+    }
+}
+
+// bpftool or a *.bpf.o loader in a unit, cron job or init script: HIGH for an object in a temp/hidden//opt path or an
+// EM_BPF object with kprobe programs; packaged and non-hooking objects stay clean.
+static void test_bpf_loader(void) {
+    TEST_START("test_bpf_loader");
+    make_root();
+    write_file("/etc/systemd/system/evil.service",
+               "[Service]\nExecStart=/usr/sbin/bpftool prog loadall /tmp/.k/hide.bpf.o /sys/fs/bpf/h autoattach\n");
+    write_file("/etc/init.d/netmon", "#!/bin/sh\nbpftool prog load /usr/local/lib/netmon.o /sys/fs/bpf/n\n");
+    write_elf_object("/usr/local/lib/netmon.o", 247, "kprobe/__x64_sys_getdents64");
+    write_file("/etc/cron.d/bpf", "@reboot root /usr/local/bin/loader /opt/x/r.bpf.o\n");
+    // benign: packaged object, a non-hooking XDP filter, a non-BPF .o, an ordinary init script
+    write_file("/usr/lib/systemd/system/ok.service",
+               "[Service]\nExecStart=/usr/sbin/bpftool prog load /usr/lib/bpf/filter.bpf.o /sys/fs/bpf/f\n");
+    write_file("/etc/init.d/xdp", "#!/bin/sh\nbpftool prog load /usr/local/lib/xdp.o /sys/fs/bpf/xdp\n"
+                                  "bpftool prog load /usr/local/lib/x86.o /sys/fs/bpf/y\n/usr/sbin/sshd -D /tmp/x\n");
+    write_elf_object("/usr/local/lib/xdp.o", 247, "xdp");
+    write_elf_object("/usr/local/lib/x86.o", 62, "kprobe/x");
+
+    preload_scan_result_t res;
+    bootle_error_t err = preload_scan_rootfs(g_root, &res);
+    remove_tree();
+
+    ASSERT_INT_EQ(err, BOOTLE_OK, "Scan must return BOOTLE_OK");
+    static const char *const want[] = { "/tmp/.k/hide.bpf.o", "/usr/local/lib/netmon.o", "/opt/x/r.bpf.o" };
+    ASSERT_INT_EQ(res.threats_detected, 3, "One finding per hostile BPF loader, none for the benign ones");
+    for (size_t w = 0; w < sizeof(want) / sizeof(want[0]); w++) {
+        bool found = false;
+        for (int i = 0; i < res.threats_detected; i++)
+            found |= strcmp(res.findings[i].rule_id, "PERSIST_BPF_LOADER") == 0 &&
+                     strcmp(res.findings[i].target_library, want[w]) == 0 && res.findings[i].severity == SEVERITY_HIGH;
+        ASSERT_TRUE(found, want[w]);
+    }
+    TEST_PASS("test_bpf_loader");
+}
+
 // Only programs are path-checked: stock units and cron jobs pass dot-files and /tmp as arguments.
 static void test_command_word_not_arguments(void) {
     TEST_START("test_command_word_not_arguments");
@@ -802,6 +867,7 @@ int main(void) {
     test_merged_usr_not_doubled();
     test_persistence_sweep();
     test_command_word_not_arguments();
+    test_bpf_loader();
     test_clean_linux_hooks_graded();
     test_known_rootkit_files();
     test_yara_installed_programs();
