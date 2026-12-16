@@ -337,6 +337,81 @@ class DesktopAssets(unittest.TestCase):
             with open(log) as f:
                 self.assertEqual(f.read(), "--setro " + dev + "\n")
 
+    @staticmethod
+    def _fake_usb(root, vid, pid, serial, mfr="SanDisk", product="Ultra Fit"):
+        """A scsi disk dir under a USB device dir holding the descriptor files; returns the scsi disk dir."""
+        usb = os.path.join(root, "devices", "usb1", "1-1")
+        scsi = os.path.join(usb, "1-1:1.0", "host0", "target0:0:0", "0:0:0:0")
+        os.makedirs(scsi)
+        for name, value in (("idVendor", vid), ("idProduct", pid), ("serial", serial), ("manufacturer", mfr),
+                            ("product", product)):
+            with open(os.path.join(usb, name), "w") as f:
+                f.write(value + "\n")
+        return scsi
+
+    def test_ram_lock_pins_boot_usb_hardware(self):
+        path = os.path.join(ROOT, "assets", "harden", "bootle-ram-lock")
+        with tempfile.TemporaryDirectory() as d:
+            sys_dir, out = os.path.join(d, "sys"), os.path.join(d, "boot-usb.id")
+            os.makedirs(os.path.join(sys_dir, "block", "sdzz"))
+            os.symlink(self._fake_usb(sys_dir, "0781", "5583", "4C53\x1b[2J "),
+                       os.path.join(sys_dir, "block", "sdzz", "device"))
+            env = dict(os.environ, BOOTLE_SYS=sys_dir, BOOTLE_USB_ID=out, BOOTLE_BOOT_DEV="/dev/sdzz")
+            r = subprocess.run(["sh", path, "--capture-usb-id"], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(out) as f:
+                self.assertEqual(f.read(), "vid=0781\npid=5583\nserial=4C53[2J\nmanufacturer=SanDisk\nproduct=Ultra Fit\n")
+            self.assertEqual(os.stat(out).st_mode & 0o777, 0o644)
+            # VM disk (virtio, no USB parent): no file, so the ISO UUID check alone stays in force
+            os.remove(out)
+            vda = os.path.join(sys_dir, "devices", "pci0000:00", "virtio1", "block", "vdzz")
+            os.makedirs(vda)
+            os.makedirs(os.path.join(sys_dir, "block", "vdzz"))
+            os.symlink(vda, os.path.join(sys_dir, "block", "vdzz", "device"))
+            r = subprocess.run(["sh", path, "--capture-usb-id"], env=dict(env, BOOTLE_BOOT_DEV="/dev/vdzz"))
+            self.assertNotEqual(r.returncode, 0)
+            self.assertFalse(os.path.exists(out))
+            self.assertNotEqual(subprocess.run(["sh", path, "--capture-usb-id"],
+                                               env=dict(env, BOOTLE_BOOT_DEV="/dev/../sdzz")).returncode, 0)
+
+    def test_write_blocker_rejects_cloned_usb(self):
+        """toram, a stick with this build's ISO UUID: exempt only when its USB hardware is the pinned boot stick."""
+        ro = os.path.join(ROOT, "assets", "udev", "bootle-ro")
+        dev = next((p for p in ("/dev/loop0", "/dev/sda", "/dev/vda", "/dev/nvme0n1") if os.path.exists(p)), None)
+        if dev is None:
+            self.skipTest("no block device to run bootle-ro on")
+        uuid = "2026-01-01-00-00-00-00"
+        pin = "vid=0781\npid=5583\nserial=ORIG1\nmanufacturer=SanDisk\nproduct=Ultra Fit\n"
+        with tempfile.TemporaryDirectory() as d:
+            log, pin_file = os.path.join(d, "log"), os.path.join(d, "pin")
+            stubs = {"findmnt": "",
+                     "lsblk": 'case "$*" in *UUID*) echo ' + uuid + ' ;; esac',
+                     "blockdev": 'echo "$@" >> ' + log,
+                     "cat": 'case "$1" in /proc/cmdline) echo "boot=live toram" ;; /etc/bootle-live.uuid) echo ' + uuid +
+                            ' ;; /run/bootle-boot-usb.id) exec /bin/cat ' + pin_file + ' ;; *) exec /bin/cat "$@" ;; esac',
+                     "realpath": 'case "$1" in /sys/block/*/device) echo "$FAKE_USB_DEV" ;; *) exec /usr/bin/realpath "$@" ;; esac'}
+            for name, body in stubs.items():
+                with open(os.path.join(d, name), "w") as f:
+                    f.write("#!/bin/sh\n" + body + "\n")
+                os.chmod(os.path.join(d, name), 0o755)
+            env = dict(os.environ, PATH=d + ":/usr/bin:/bin")
+
+            def run(vid, pid, serial, pinned=pin):
+                root = tempfile.mkdtemp(dir=d)
+                env["FAKE_USB_DEV"] = self._fake_usb(root, vid, pid, serial)
+                with open(pin_file, "w") as f:
+                    f.write(pinned)
+                if os.path.exists(log):
+                    os.remove(log)
+                subprocess.run(["sh", ro, dev], env=env, check=True)
+                return os.path.exists(log)
+
+            self.assertFalse(run("0781", "5583", "ORIG1"), "the pinned boot stick stays writable")
+            self.assertTrue(run("0951", "1666", "CLONE"), "clone with the same ISO UUID on other hardware")
+            self.assertTrue(run("0781", "5583", "OTHER"), "same model, other serial")
+            self.assertFalse(run("0781", "5583", "OTHER", pin.replace("ORIG1", "")), "pin without serial: vid/pid")
+            self.assertFalse(run("0951", "1666", "CLONE", ""), "no pin (VM disk): UUID check alone")
+
     def test_iso_writes_bootle_meta(self):
         with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:
             iso = f.read()

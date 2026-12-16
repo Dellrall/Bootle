@@ -34,6 +34,16 @@ typedef struct {
     char iso_uuid[48];  /* [A-Za-z0-9-] only, so safe in a /dev/disk/by-uuid path */
 } bootle_meta_t;
 
+/* USB hardware of a disk, from the first sysfs parent with idVendor and idProduct, or /run/bootle-boot-usb.id.
+ * Values are printable ASCII (0x20-0x7e), cut to the field size and trimmed: the device chooses its strings. */
+typedef struct {
+    char vid[16];
+    char pid[16];
+    char serial[64];
+    char manufacturer[64];
+    char product[64];
+} usb_hw_id_t;
+
 typedef struct {
     int fd;                     /* netlink socket, -1 when unavailable */
     live_medium_mode_t live_mode;
@@ -43,6 +53,8 @@ typedef struct {
     char ram_uuid[48];          /* this build's ISO UUID (/etc/bootle-meta or /etc/bootle-live.uuid); "" if unknown */
     bool foreign_bootle_usb;    /* toram: a BOOTLE_LIVE stick with another ISO UUID appeared; the caller clears it */
     char foreign_disk[64];      /* that stick's whole disk, e.g. "sdc"; "" once its label is gone */
+    usb_hw_id_t orig_hw;        /* the boot stick's USB hardware; vid "" when unknown (VM disk): UUID matching only */
+    char foreign_hw_label[192]; /* the foreign stick's usb_monitor_format_hw_label; "" if it has no USB parent */
 } usb_monitor_t;
 
 /** Parses bootle-meta text (bounded by len; unknown keys ignored). False when a known key has a bad value
@@ -70,6 +82,20 @@ bool usb_monitor_dev_matches_disk(const char *devname, const char *live_disk);
  *  False (out untouched) when none. */
 bool usb_monitor_find_disk_uuid(const char *uuid_dir, const char *live_disk, char *out, size_t out_len);
 
+/** Parses /run/bootle-boot-usb.id text (vid=, pid=, serial=, manufacturer=, product= lines; bounded by len).
+ *  True when vid and pid are both set. */
+bool usb_monitor_parse_hw_id(const char *text, size_t len, usb_hw_id_t *out);
+
+/** Reads disk's USB hardware: walks sys_block/<disk>/device and up to 7 parents for idVendor + idProduct.
+ *  False (out zeroed) for a bad name or a disk with no USB parent (virtio, SATA, sr0 in a VM). */
+bool usb_monitor_read_disk_hw_id(const char *disk, const char *sys_block, usb_hw_id_t *out);
+
+/** True when orig has vid and pid, cand has the same, and the same serial when orig has one. */
+bool usb_monitor_hw_matches(const usb_hw_id_t *orig, const usb_hw_id_t *cand);
+
+/** "SanDisk Ultra Fit (0781:5583)", "0781:5583", or "" without a vid. */
+void usb_monitor_format_hw_label(const usb_hw_id_t *hw, char *out, size_t out_len);
+
 /** Detects the live medium and opens the uevent socket. Returns 0, or -1 with mon->fd = -1 (no netlink, no rights). */
 int usb_monitor_open(usb_monitor_t *mon);
 void usb_monitor_close(usb_monitor_t *mon);
@@ -80,8 +106,11 @@ int usb_monitor_poll(usb_monitor_t *mon, bool *drives_changed, bool *live_remove
 
 /** toram, live USB gone, relabel_pending (a block add or lost events since): when uuid_dir/<ram_uuid> resolves (or, with no
  *  ram_uuid, label_link /dev/disk/by-label/BOOTLE_LIVE), takes its whole disk as mon->live_disk (it may come back as sdc, not sdb),
- *  marks it present and sets *live_reinserted. A label without this build's UUID is another Bootle USB: sets foreign_bootle_usb. */
-bool usb_monitor_check_relabel(usb_monitor_t *mon, const char *uuid_dir, const char *label_link, bool *live_reinserted);
+ *  marks it present and sets *live_reinserted. A label without this build's UUID is another Bootle USB: sets foreign_bootle_usb.
+ *  With orig_hw known, the disk under sys_block whose hardware matches it is the original (no udev link race between two sticks
+ *  of one ISO); a UUID or label link to any other hardware is a clone or another Bootle USB: foreign_bootle_usb. */
+bool usb_monitor_check_relabel(usb_monitor_t *mon, const char *uuid_dir, const char *label_link, const char *sys_block,
+                               bool *live_reinserted);
 
 /** Applies one parsed event to mon's live state and the flags (what usb_monitor_poll does per event). */
 void usb_monitor_apply_event(usb_monitor_t *mon, const usb_uevent_t *ev, bool *drives_changed, bool *live_removed,

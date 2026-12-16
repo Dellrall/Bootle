@@ -2010,6 +2010,93 @@ def check_toram_usb_state(ram_uuid, uuid_dir="/dev/disk/by-uuid", label_link=LIV
     return "absent", None
 
 
+USB_HW_KEYS = {"vid": 15, "pid": 15, "serial": 63, "manufacturer": 63, "product": 63}  # max chars, as in usb_hw_id_t
+BOOT_USB_ID_FILE = "/run/bootle-boot-usb.id"  # written by bootle-ram-lock
+
+
+def _hw_value(value, cap):
+    """Printable ASCII only, cut to cap, then trimmed: the rule bootle-ram-lock, bootle-ro and usb_monitor.c apply."""
+    return "".join(c for c in value if " " <= c <= "~")[:cap].strip(" ")
+
+
+def parse_usb_hw_id(text):
+    """/run/bootle-boot-usb.id text -> {"vid", "pid", "serial", "manufacturer", "product"}; the first line per key wins."""
+    hw = dict.fromkeys(USB_HW_KEYS, "")
+    for line in (text or "")[:4096].split("\n"):
+        key, sep, value = line.partition("=")
+        if sep and key in hw and not hw[key]:
+            hw[key] = _hw_value(value, USB_HW_KEYS[key])
+    return hw
+
+
+def read_disk_usb_hw_id(disk, sys_block="/sys/block"):
+    """USB descriptor of the stick holding disk (sdb1 or /dev/sdb): walks <sys_block>/<disk>/device up to the USB device
+    with idVendor + idProduct. All values empty for a virtio, SATA or NVMe disk, or a VM without USB descriptors."""
+    hw = dict.fromkeys(USB_HW_KEYS, "")
+    name = base_disk_name(disk)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,63}", name or ""):
+        return hw
+    cur = os.path.realpath(os.path.join(sys_block, name, "device"))
+    for _ in range(8):
+        if not os.path.isdir(cur) or cur == "/":
+            break
+        if os.path.exists(os.path.join(cur, "idVendor")) and os.path.exists(os.path.join(cur, "idProduct")):
+            for key, attr in (("vid", "idVendor"), ("pid", "idProduct"), ("serial", "serial"),
+                              ("manufacturer", "manufacturer"), ("product", "product")):
+                try:
+                    with open(os.path.join(cur, attr), encoding="ascii", errors="replace") as f:
+                        hw[key] = _hw_value(f.read(256), USB_HW_KEYS[key])
+                except OSError:
+                    pass
+            return hw if hw["vid"] and hw["pid"] else dict.fromkeys(USB_HW_KEYS, "")
+        cur = os.path.dirname(cur)
+    return hw
+
+
+def usb_hw_matches(orig, cand):
+    """Same physical stick: vid and pid equal, and the serial too when the original has one."""
+    orig, cand = orig or {}, cand or {}
+    return bool(orig.get("vid") and orig.get("pid")) and cand.get("vid") == orig["vid"] and \
+        cand.get("pid") == orig["pid"] and (not orig.get("serial") or cand.get("serial") == orig["serial"])
+
+
+def format_usb_hw_label(hw):
+    """"SanDisk Ultra Fit (0781:5583)", "0781:5583", or "" without a vid."""
+    hw = hw or {}
+    if not hw.get("vid"):
+        return ""
+    ids = "%s:%s" % (hw["vid"], hw.get("pid", ""))
+    name = " ".join(v for v in (hw.get("manufacturer"), hw.get("product")) if v)
+    return "%s (%s)" % (name, ids) if name else ids
+
+
+def check_toram_usb_identity(ram_uuid, orig_hw=None, uuid_dir="/dev/disk/by-uuid", label_link=LIVE_LABEL_LINK,
+                             sys_block="/sys/block"):
+    """check_toram_usb_state with the boot stick's USB hardware pinned: (state, dev, hw_label).
+    "exact": the original stick by vid/pid/serial, found in sys_block, never via a by-uuid link two sticks race on.
+    "spoof": a stick with this build's UUID (or the label, UUID unknown) but other hardware: a clone, kept read-only.
+    "different": another Bootle build by label only. No pinned hardware (VM): the UUID/label check alone, label ""."""
+    if not (orig_hw or {}).get("vid") or not orig_hw.get("pid"):
+        state, dev = check_toram_usb_state(ram_uuid, uuid_dir, label_link)
+        return state, dev, ""
+    try:
+        names = sorted(os.listdir(sys_block))
+    except OSError:
+        names = []
+    for name in names:
+        if name.startswith(("loop", "ram", "zram", "dm-", ".")):
+            continue
+        cand = read_disk_usb_hw_id(name, sys_block)
+        if usb_hw_matches(orig_hw, cand):
+            return "exact", "/dev/" + name, format_usb_hw_label(cand)
+    uuid_link = os.path.join(uuid_dir, ram_uuid) if ram_uuid else ""
+    for link, state in ((uuid_link, "spoof"), (label_link, "different" if ram_uuid else "spoof")):
+        if link and os.path.exists(link):
+            dev = os.path.realpath(link)
+            return state, dev, format_usb_hw_label(read_disk_usb_hw_id(dev, sys_block))
+    return "absent", None, ""
+
+
 def find_disk_uuid(live_disk, uuid_dir="/dev/disk/by-uuid"):
     """Lowest-named uuid_dir link that resolves to live_disk or one of its partitions, or "". FAT32 sticks (Rufus,
     setup_usb.sh) have a volume serial there, not the ISO UUID, so this names the stick for check_toram_usb_state."""

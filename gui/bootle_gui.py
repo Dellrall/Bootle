@@ -523,6 +523,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         if (self._ram_uuid and self._live["mode"] == "toram" and self._live["live_disk"]
                 and not os.path.exists(os.path.join("/dev/disk/by-uuid", self._ram_uuid))):
             self._ram_uuid = core.find_disk_uuid(self._live["live_disk"]) or self._ram_uuid  # FAT32 stick
+        self._orig_usb_hw = {} if self.mock else self._load_orig_usb_hw()
         self._toram_poll_timer = None
         self._foreign_dev = None
         self._pending_drive_refresh = False
@@ -798,7 +799,8 @@ class BootleWindow(Gtk.ApplicationWindow):
         if info["live_removed"] and not self._live_gone:  # one unplug sends remove for each partition, then the disk
             self._live_gone = True
             self.show_live_removed(info["toram"])
-        elif info["live_reinserted"] and self._live_gone and not self._ram_uuid:  # toram; the name alone proves nothing
+        elif (info["live_reinserted"] and self._live_gone and not self._ram_uuid
+              and not self._orig_usb_hw.get("vid")):  # toram; the name alone proves nothing
             self._toram_back(self._live["live_disk"])
         if info["refresh_drives"]:
             if self._hotplug_timer:
@@ -814,6 +816,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         self._live_gone = False
         self._foreign_dev = None
         self.live_banner.get_style_context().remove_class("live-usb-compat")
+        self.live_banner.get_style_context().remove_class("live-usb-backed")
         self.live_banner.hide()
         self.append_log("[bootle-gui] Bootle Live USB re-inserted as %s\n" % dev)
 
@@ -824,13 +827,24 @@ class BootleWindow(Gtk.ApplicationWindow):
         self._refresh_after_hotplug()
         return False
 
+    def _load_orig_usb_hw(self):
+        """Boot stick's USB descriptor pinned by bootle-ram-lock, else read now; {} on a VM disk without one."""
+        try:
+            with open(core.BOOT_USB_ID_FILE, encoding="utf-8", errors="replace") as f:
+                hw = core.parse_usb_hw_id(f.read(4096))
+        except OSError:
+            hw = {}
+        if not (hw.get("vid") and hw.get("pid")) and self._live["live_disk"]:
+            hw = core.read_disk_usb_hw_id(self._live["live_disk"])
+        return hw if hw.get("vid") and hw.get("pid") else {}
+
     def _check_toram_return(self):
         """True once the original stick is back; udev may still be making its links (often 0.7-2.5 s on real USB)."""
-        state, dev = core.check_toram_usb_state(self._ram_uuid)
+        state, dev, hw_label = core.check_toram_usb_identity(self._ram_uuid, self._orig_usb_hw)
         if state == "exact":
             self._toram_back(dev)
-        elif state == "different" and dev != self._foreign_dev:
-            self._show_foreign_usb(dev)
+        elif state in ("different", "spoof") and dev != self._foreign_dev:
+            self._show_foreign_usb(dev, spoof=state == "spoof", hw_label=hw_label)
         elif state == "absent":
             self._foreign_dev = None
         return state == "exact"
@@ -864,12 +878,22 @@ class BootleWindow(Gtk.ApplicationWindow):
             in_thread(self._fetch_storage, lambda st: None if st is None or isinstance(st, Exception)
                       else self.set_storage(st))
 
-    def _show_foreign_usb(self, dev):
+    def _show_foreign_usb(self, dev, spoof=False, hw_label=""):
         self._foreign_dev = dev
         ctx = self.live_banner.get_style_context()
         ctx.remove_class("live-usb-toram")
-        ctx.add_class("live-usb-compat")
-        self.live_power_btn.set_visible(True)
+        ctx.remove_class("live-usb-compat" if spoof else "live-usb-backed")
+        ctx.add_class("live-usb-backed" if spoof else "live-usb-compat")
+        self.live_power_btn.set_visible(not spoof)  # never offer to restart into a clone
+        if spoof:  # same ISO UUID, other hardware: a clone or a spoofed stick
+            seen = " (%s)" % hw_label if hw_label else ""
+            orig = core.format_usb_hw_label(self._orig_usb_hw) or "unknown"
+            self.live_banner_text.set_text("Cloned or spoofed Bootle USB on %s%s \u2014 original is %s. Kept read-only "
+                                           "by write-blocker." % (dev, seen, orig))
+            self.live_banner.show()
+            self.append_log("[bootle-gui] Cloned or spoofed Bootle USB on %s%s; original is %s (kept read-only)\n"
+                            % (dev, seen, orig))
+            return
         self.live_banner_text.set_text("Different Bootle USB detected (%s) \u2014 kept read-only by write-blocker. "
                                        "Re-insert the original Bootle USB for report storage, or restart into the "
                                        "new USB." % dev)

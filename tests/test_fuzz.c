@@ -492,6 +492,27 @@ static void target_bootle_meta(const uint8_t *buf, size_t len) {
         g_meta_bad = true;
 }
 
+/* /run/bootle-boot-usb.id: every parsed field is NUL-terminated within its size and holds printable ASCII only. */
+static bool g_hw_id_bad;
+static bool hw_field_bad(const char *v, size_t cap) {
+    size_t n = strnlen(v, cap);
+    if (n >= cap || (n && (v[0] == ' ' || v[n - 1] == ' '))) return true;
+    for (size_t i = 0; i < n; i++)
+        if (v[i] < 0x20 || v[i] > 0x7e) return true;
+    return false;
+}
+static void target_usb_hw_id(const uint8_t *buf, size_t len) {
+    usb_hw_id_t hw;
+    bool ok = usb_monitor_parse_hw_id((const char *)buf, len, &hw);
+    char label[192];
+    usb_monitor_format_hw_label(&hw, label, sizeof(label));
+    if (hw_field_bad(hw.vid, sizeof(hw.vid)) || hw_field_bad(hw.pid, sizeof(hw.pid)) ||
+        hw_field_bad(hw.serial, sizeof(hw.serial)) || hw_field_bad(hw.manufacturer, sizeof(hw.manufacturer)) ||
+        hw_field_bad(hw.product, sizeof(hw.product)) || ok != (hw.vid[0] && hw.pid[0]) ||
+        strnlen(label, sizeof(label)) >= sizeof(label) || (ok && !usb_monitor_hw_matches(&hw, &hw)))
+        g_hw_id_bad = true;
+}
+
 static void target_yara_version(const uint8_t *buf, size_t len) {
     (void)rules_yara_version((const char *)buf, len);
 }
@@ -847,6 +868,18 @@ static void test_fuzz_bootle_meta(void) {
     TEST_PASS("test_fuzz_bootle_meta");
 }
 
+static void test_fuzz_usb_hw_id(void) {
+    TEST_START("test_fuzz_usb_hw_id");
+    static const char msg[] = "vid=0781\npid=5583\nserial=4C530001\nmanufacturer=SanDisk\nproduct=Ultra Fit\n";
+    size_t len = sizeof(msg) - 1;
+    memcpy(g_seed_a, msg, len);
+    static const fuzz_region_t hot[] = {{0, 76}};
+    fuzz_seed_t seed = {g_seed_a, len, hot, 1};
+    ASSERT_TRUE(fuzz_run(target_usb_hw_id, &seed, 1, 0xC2B2AE3D27D4EB4FULL), "USB hardware ID fuzz run");
+    ASSERT_TRUE(!g_hw_id_bad, "Parsed USB hardware fields are bounded, trimmed and printable ASCII");
+    TEST_PASS("test_fuzz_usb_hw_id");
+}
+
 static void test_fuzz_usb_uevent(void) {
     TEST_START("test_fuzz_usb_uevent");
     static const char msg[] = "add@/devices/pci0000:00/usb1/1-1/host6/block/sdb/sdb1\0ACTION=add\0"
@@ -1131,6 +1164,7 @@ int main(void) {
     test_fuzz_xrandr_output();
     test_fuzz_usb_uevent();
     test_fuzz_bootle_meta();
+    test_fuzz_usb_hw_id();
     test_fuzz_yara_version();
     test_fuzz_reg_hive();
     test_fuzz_evtx();

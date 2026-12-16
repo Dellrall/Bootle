@@ -26,6 +26,8 @@
 #define LIVE_MEDIUM_MOUNT "/run/live/medium"
 #define LIVE_ISO_LABEL_LINK "/dev/disk/by-label/BOOTLE_LIVE" /* -volid in build_iso.sh */
 #define DISK_BY_UUID_DIR "/dev/disk/by-uuid"
+#define BOOT_USB_ID_FILE "/run/bootle-boot-usb.id" /* written by bootle-ram-lock */
+#define SYS_BLOCK_DIR "/sys/block"
 
 /* Copies v[0..n) into out when it fits with its NUL; otherwise leaves out empty. */
 static void copy_value(char *out, size_t out_len, const char *v, size_t n) {
@@ -172,6 +174,98 @@ bool usb_monitor_parse_meta(const char *text, size_t len, bootle_meta_t *out) {
     return out->version[0] || out->iso_uuid[0];
 }
 
+/* Keeps v's printable ASCII (0x20-0x7e), at most out_len - 1 bytes, then trims spaces: the rule bootle-ram-lock and bootle-ro
+ * apply, so the pinned file and a fresh sysfs read compare equal. Device strings may carry terminal escapes. */
+static void copy_printable(char *out, size_t out_len, const char *v, size_t n) {
+    size_t o = 0, start = 0;
+    for (size_t i = 0; i < n && o + 1 < out_len; i++)
+        if (v[i] >= 0x20 && v[i] <= 0x7e) out[o++] = v[i];
+    while (o > 0 && out[o - 1] == ' ') o--;
+    while (start < o && out[start] == ' ') start++;
+    memmove(out, out + start, o - start);
+    out[o - start] = '\0';
+}
+
+bool usb_monitor_parse_hw_id(const char *text, size_t len, usb_hw_id_t *out) {
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    if (!text) return false;
+    size_t i = 0;
+    while (i < len) {
+        const char *line = text + i;
+        const char *nl = memchr(line, '\n', len - i);
+        size_t n = nl ? (size_t)(nl - line) : len - i;
+        i += n + 1;
+        const char *eq = memchr(line, '=', n);
+        if (!eq) continue;
+        size_t k = (size_t)(eq - line);
+        char *dst = NULL;
+        size_t cap = 0;
+        if (k == 3 && memcmp(line, "vid", 3) == 0) dst = out->vid, cap = sizeof(out->vid);
+        else if (k == 3 && memcmp(line, "pid", 3) == 0) dst = out->pid, cap = sizeof(out->pid);
+        else if (k == 6 && memcmp(line, "serial", 6) == 0) dst = out->serial, cap = sizeof(out->serial);
+        else if (k == 12 && memcmp(line, "manufacturer", 12) == 0) dst = out->manufacturer, cap = sizeof(out->manufacturer);
+        else if (k == 7 && memcmp(line, "product", 7) == 0) dst = out->product, cap = sizeof(out->product);
+        if (dst && !dst[0]) copy_printable(dst, cap, eq + 1, n - k - 1); /* the first line wins, as in bootle-ro */
+    }
+    return out->vid[0] && out->pid[0];
+}
+
+bool usb_monitor_read_disk_hw_id(const char *disk, const char *sys_block, usb_hw_id_t *out) {
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    if (!disk || !sys_block) return false;
+    if (strncmp(disk, "/dev/", 5) == 0) disk += 5;
+    char name[64], path[PATH_MAX], cur[PATH_MAX];
+    if (!copy_checked(name, sizeof(name), disk, strlen(disk), ALNUM)) return false;
+    snprintf(path, sizeof(path), "%.3000s/%s/device", sys_block, name);
+    if (!realpath(path, cur)) return false;
+    /* scsi disk -> target -> host -> USB interface -> USB device: the device has idVendor; a virtio or SATA disk has none */
+    for (int level = 0; level < 8 && strlen(cur) > 1; level++) {
+        char vid[PATH_MAX + 32], pid[PATH_MAX + 32];
+        snprintf(vid, sizeof(vid), "%s/idVendor", cur);
+        snprintf(pid, sizeof(pid), "%s/idProduct", cur);
+        if (access(vid, F_OK) == 0 && access(pid, F_OK) == 0) {
+            const struct { const char *file; char *dst; size_t cap; } attrs[] = {
+                {"idVendor", out->vid, sizeof(out->vid)}, {"idProduct", out->pid, sizeof(out->pid)},
+                {"serial", out->serial, sizeof(out->serial)}, {"manufacturer", out->manufacturer, sizeof(out->manufacturer)},
+                {"product", out->product, sizeof(out->product)}};
+            for (size_t a = 0; a < sizeof(attrs) / sizeof(attrs[0]); a++) {
+                snprintf(vid, sizeof(vid), "%s/%s", cur, attrs[a].file);
+                FILE *f = fopen(vid, "re");
+                if (!f) continue;
+                char buf[256];
+                size_t n = fread(buf, 1, sizeof(buf), f);
+                fclose(f);
+                copy_printable(attrs[a].dst, attrs[a].cap, buf, n);
+            }
+            if (out->vid[0] && out->pid[0]) return true;
+            memset(out, 0, sizeof(*out));
+            return false;
+        }
+        char *slash = strrchr(cur, '/');
+        if (!slash) break;
+        *slash = '\0';
+    }
+    return false;
+}
+
+bool usb_monitor_hw_matches(const usb_hw_id_t *orig, const usb_hw_id_t *cand) {
+    return orig && cand && orig->vid[0] && orig->pid[0] && strcmp(orig->vid, cand->vid) == 0 &&
+           strcmp(orig->pid, cand->pid) == 0 && (!orig->serial[0] || strcmp(orig->serial, cand->serial) == 0);
+}
+
+void usb_monitor_format_hw_label(const usb_hw_id_t *hw, char *out, size_t out_len) {
+    if (!out || out_len == 0) return;
+    out[0] = '\0';
+    if (!hw || !hw->vid[0]) return;
+    if (hw->manufacturer[0] || hw->product[0])
+        snprintf(out, out_len, "%.63s%s%.63s (%.15s:%.15s)", hw->manufacturer, hw->manufacturer[0] && hw->product[0] ? " " : "",
+                 hw->product, hw->vid, hw->pid);
+    else
+        snprintf(out, out_len, "%.15s:%.15s", hw->vid, hw->pid);
+}
+
 /* "v1.2.3-beta..." -> {1, 2, 3}; a missing patch is 0. */
 static bool parse_semver(const char *s, unsigned long v[3]) {
     if (*s == 'v') s++;
@@ -276,6 +370,10 @@ int usb_monitor_open(usb_monitor_t *mon) {
     snprintf(uuid_path, sizeof(uuid_path), "%s/%s", DISK_BY_UUID_DIR, mon->ram_uuid);
     if (mon->live_mode == LIVE_MEDIUM_TORAM && mon->live_disk[0] && mon->ram_uuid[0] && access(uuid_path, F_OK) != 0)
         usb_monitor_find_disk_uuid(DISK_BY_UUID_DIR, mon->live_disk, mon->ram_uuid, sizeof(mon->ram_uuid));
+    char hw[1024];
+    if (!(read_text(BOOT_USB_ID_FILE, hw, sizeof(hw)) && usb_monitor_parse_hw_id(hw, strlen(hw), &mon->orig_hw)) &&
+        mon->live_disk[0])
+        usb_monitor_read_disk_hw_id(mon->live_disk, SYS_BLOCK_DIR, &mon->orig_hw);
 
     int fd = socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
     if (fd < 0) return -1;
@@ -311,7 +409,7 @@ void usb_monitor_apply_event(usb_monitor_t *mon, const usb_uevent_t *ev, bool *d
         mon->live_present = false;
         if (live_removed) *live_removed = true;
     } else if (ev->action == USB_EVT_ADD && mon->live_mode == LIVE_MEDIUM_TORAM && !mon->live_present &&
-               !mon->ram_uuid[0] && strcmp(ev->devname, mon->live_disk) == 0) {
+               !mon->ram_uuid[0] && !mon->orig_hw.vid[0] && strcmp(ev->devname, mon->live_disk) == 0) {
         /* with a known ISO UUID the name proves nothing (another stick can be sdb): check_relabel decides */
         /* backed: the dead squashfs loop is not remounted, so a re-plug never clears the warning */
         mon->live_present = true;
@@ -319,33 +417,77 @@ void usb_monitor_apply_event(usb_monitor_t *mon, const usb_uevent_t *ev, bool *d
     }
 }
 
-bool usb_monitor_check_relabel(usb_monitor_t *mon, const char *uuid_dir, const char *label_link, bool *live_reinserted) {
+/* Lowest-named disk under sys_block (no loop, ram, zram, dm-) whose USB hardware matches orig, copied to out. */
+static bool find_hw_disk(const char *sys_block, const usb_hw_id_t *orig, char *out, size_t out_len) {
+    DIR *d = opendir(sys_block);
+    if (!d) return false;
+    char best[64] = "";
+    usb_hw_id_t hw;
+    for (struct dirent *e; (e = readdir(d)) != NULL;) {
+        const char *n = e->d_name;
+        size_t len = strlen(n);
+        if (n[0] == '.' || len >= sizeof(best) || strncmp(n, "loop", 4) == 0 || strncmp(n, "ram", 3) == 0 ||
+            strncmp(n, "zram", 4) == 0 || strncmp(n, "dm-", 3) == 0)
+            continue;
+        if (usb_monitor_read_disk_hw_id(n, sys_block, &hw) && usb_monitor_hw_matches(orig, &hw) &&
+            (!best[0] || strcmp(n, best) < 0))
+            memcpy(best, n, len + 1);
+    }
+    closedir(d);
+    if (!best[0] || strlen(best) >= out_len) return false;
+    memcpy(out, best, strlen(best) + 1);
+    return true;
+}
+
+/* dev is another Bootle USB (bootle-ro keeps it read-only): flag it once per stick, with its USB hardware label. */
+static void flag_foreign(usb_monitor_t *mon, const char *dev, const char *sys_block) {
+    char disk[sizeof(mon->foreign_disk)];
+    whole_disk_of(dev, disk, sizeof(disk));
+    if (!disk[0] || strcmp(disk, mon->foreign_disk) == 0) return;
+    memcpy(mon->foreign_disk, disk, sizeof(disk));
+    usb_hw_id_t hw;
+    usb_monitor_read_disk_hw_id(disk, sys_block, &hw);
+    usb_monitor_format_hw_label(&hw, mon->foreign_hw_label, sizeof(mon->foreign_hw_label));
+    mon->foreign_bootle_usb = true;
+}
+
+static bool take_live_disk(usb_monitor_t *mon, const char *disk, bool *live_reinserted) {
+    if (!disk[0]) return false;
+    mon->foreign_disk[0] = '\0';
+    memcpy(mon->live_disk, disk, strlen(disk) + 1);
+    mon->live_present = true;
+    mon->relabel_pending = false;
+    if (live_reinserted) *live_reinserted = true;
+    return true;
+}
+
+bool usb_monitor_check_relabel(usb_monitor_t *mon, const char *uuid_dir, const char *label_link, const char *sys_block,
+                               bool *live_reinserted) {
     if (!mon || !uuid_dir || !label_link || mon->live_mode != LIVE_MEDIUM_TORAM || mon->live_present || !mon->relabel_pending)
         return false;
     char path[PATH_MAX], dev[PATH_MAX], disk[sizeof(mon->live_disk)];
     snprintf(path, sizeof(path), "%s/%s", uuid_dir, mon->ram_uuid);
-    if (!mon->ram_uuid[0] || !realpath(path, dev)) {
+    bool by_uuid = mon->ram_uuid[0] && realpath(path, dev);
+    if (mon->orig_hw.vid[0]) {
+        /* Two sticks of one ISO share the UUID link and udev links whichever came last: the hardware decides. */
+        if (sys_block && find_hw_disk(sys_block, &mon->orig_hw, disk, sizeof(disk)))
+            return take_live_disk(mon, disk, live_reinserted);
+        if (by_uuid || realpath(label_link, dev)) flag_foreign(mon, dev, sys_block); /* clone, spoof or another build */
+        else mon->foreign_disk[0] = '\0';
+        return false;
+    }
+    if (!by_uuid) {
         if (!realpath(label_link, dev)) {
             mon->foreign_disk[0] = '\0';
             return false;
         }
         if (mon->ram_uuid[0]) { /* another Bootle USB: bootle-ro keeps it read-only; report it once */
-            whole_disk_of(dev, disk, sizeof(disk));
-            if (disk[0] && strcmp(disk, mon->foreign_disk) != 0) {
-                memcpy(mon->foreign_disk, disk, sizeof(disk));
-                mon->foreign_bootle_usb = true;
-            }
+            flag_foreign(mon, dev, sys_block);
             return false;
         }
     }
     whole_disk_of(dev, disk, sizeof(disk));
-    if (!disk[0]) return false;
-    mon->foreign_disk[0] = '\0';
-    memcpy(mon->live_disk, disk, sizeof(disk));
-    mon->live_present = true;
-    mon->relabel_pending = false;
-    if (live_reinserted) *live_reinserted = true;
-    return true;
+    return take_live_disk(mon, disk, live_reinserted);
 }
 
 int usb_monitor_poll(usb_monitor_t *mon, bool *drives_changed, bool *live_removed, bool *live_reinserted) {
@@ -382,6 +524,6 @@ int usb_monitor_poll(usb_monitor_t *mon, bool *drives_changed, bool *live_remove
     }
     /* Armed by an add, checked every poll until found: udev makes the link after the kernel add has been read.
      * Not before an add: mid-unplug the link can still name the whole disk (isohybrid) between partition removes. */
-    usb_monitor_check_relabel(mon, DISK_BY_UUID_DIR, LIVE_ISO_LABEL_LINK, live_reinserted);
+    usb_monitor_check_relabel(mon, DISK_BY_UUID_DIR, LIVE_ISO_LABEL_LINK, SYS_BLOCK_DIR, live_reinserted);
     return events;
 }
