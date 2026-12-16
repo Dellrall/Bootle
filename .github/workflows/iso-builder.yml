@@ -51,6 +51,25 @@ jobs:
           echo "Building ISO with filename: ${ISO_NAME}"
           sudo ./scripts/build_iso.sh "${ISO_NAME}"
 
+      - name: Sign ISO checksum (Ed25519, optional)
+        env:
+          SIGNING_KEY: ${{ secrets.BOOTLE_RULES_SIGNING_KEY }}
+        run: |
+          if [ -z "${SIGNING_KEY}" ]; then
+            echo "BOOTLE_RULES_SIGNING_KEY not set: release ships without dist/*.sha256.sig"
+            exit 0
+          fi
+          KEY_FILE="$(mktemp)"
+          chmod 0600 "${KEY_FILE}"
+          trap 'shred -u "${KEY_FILE}" 2>/dev/null || rm -f "${KEY_FILE}"' EXIT
+          printf '%s\n' "${SIGNING_KEY}" > "${KEY_FILE}"
+          for sum in dist/*.iso.sha256; do
+            # dist/ is root-owned (build_iso.sh runs under sudo): sign to a user temp file, then install it.
+            openssl pkeyutl -sign -inkey "${KEY_FILE}" -rawin -in "${sum}" -out "${KEY_FILE}.sig"
+            sudo install -m 0644 "${KEY_FILE}.sig" "${sum}.sig"
+            rm -f "${KEY_FILE}.sig"
+          done
+
       - name: Attest ISO build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -102,5 +121,6 @@ jobs:
           files: |
             dist/*.iso
             dist/*.sha256
+            dist/*.sha256.sig
           draft: false
           prerelease: ${{ contains(github.ref_name, '-') }}

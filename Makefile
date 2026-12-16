@@ -58,7 +58,7 @@ VBOX_TARGET = $(BINDIR)/bootle-vbox-resize
 # Logo screensaver for the live desktop terminal; the TUI links the same renderer in-process.
 SS_TARGET = $(BINDIR)/bootle-screensaver
 
-.PHONY: all clean test test-gui run version iso dry-run asan fuzz coverage zoo
+.PHONY: all clean test test-gui run version iso dry-run asan fuzz coverage zoo builtin-rules
 
 all: version $(TARGET) $(VBOX_TARGET) $(SS_TARGET)
 
@@ -111,6 +111,10 @@ test: version $(TARGET) $(VBOX_TARGET) $(SS_TARGET) $(TEST_BINS)
 	@scripts/check_man.sh
 	@$(MAKE) --no-print-directory test-gui
 	@echo "All tests passed successfully!"
+
+# Regenerate src/{lkm,mbr,ioc}_builtin.inc from rules/*.json (the single source; commit both together).
+builtin-rules:
+	python3 scripts/gen_builtin_rules.py
 
 # GUI core and live desktop asset tests need only python3; no bytecode so the tree stays clean.
 test-gui:

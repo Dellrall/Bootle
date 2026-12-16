@@ -61,6 +61,16 @@ Option A, download the release (recommended):
 1. Download `bootle-<version>-amd64.iso` and `bootle-<version>-amd64.iso.sha256` from <https://github.com/Dellrall/Bootle/releases> (e.g. `bootle-v1.15.1-amd64.iso`).
 2. Check the download: `sha256sum -c bootle-<version>-amd64.iso.sha256`. It must print `OK`.
 3. Optional, proves GitHub's CI built it from this repository (releases from v1.7.0 on): `gh attestation verify bootle-<version>-amd64.iso --repo Dellrall/Bootle`. It must print `Verification succeeded`.
+4. Optional, Verify Release Signature: when a release ships `bootle-<version>-amd64.iso.sha256.sig`, it is an Ed25519 signature of the `.sha256` file made with the same release key that signs `rules/`. Rebuild that public key from the bytes in `src/rules_loader.c` (`RELEASE_PUBKEY`) and check the signature:
+
+   ```bash
+   printf '302a300506032b6570032100%s' 2c73d92261166907a71da9c551f5d8514fdf5210c7f7a64e4327c612c4b33b41 \
+       | xxd -r -p | openssl pkey -pubin -inform DER -out bootle_release.pub
+   openssl pkeyutl -verify -pubin -inkey bootle_release.pub -rawin \
+       -in bootle-<version>-amd64.iso.sha256 -sigfile bootle-<version>-amd64.iso.sha256.sig
+   ```
+
+   It must print `Signature Verified Successfully`; then step 2 ties the ISO to the signed checksum.
 
 Option B, build it yourself (about 10 minutes):
 
@@ -163,7 +173,8 @@ Get the key first: changing firmware settings to boot Bootle (Secure Boot off, a
 1. Shut the machine down completely (not sleep or hibernate).
 2. Plug in the stick, open the boot menu (often `F12`, `F8`, `Esc` or `Option` on Macs) and choose the USB stick. If the firmware refuses it (owner-enrolled keys only), turn Secure Boot off for this boot.
 3. Choose a boot mode in the menu:
-   - **Bootle - Graphical Desktop** (the default): an XFCE desktop opens with `bootle-gui`. The top panel starts the Bootle TUI in a terminal, opens the reports folder or a terminal. If the graphics card has no working driver, the console TUI starts instead.
+   - **Bootle - Graphical Desktop (Copy to RAM)** (the default): copies the live system into RAM, so the stick can be unplugged after boot; an XFCE desktop opens with `bootle-gui`. The top panel starts the Bootle TUI in a terminal, opens the reports folder or a terminal. If the graphics card has no working driver, the console TUI starts instead.
+   - **Bootle - Graphical Desktop (Live USB - Low RAM < 2 GB)**: the same desktop run from the stick, for machines without RAM to hold it; keep the stick plugged in.
    - **Bootle - Console TUI Only**: the Bootle TUI on the first console, without X. Use it on machines with little RAM or broken graphics. `F10` then `G` switches to the desktop later.
 
    The desktop never mounts a drive: it ships no automounter and shows no drive icons. Bootle mounts the target read-only when you scan it, as in the TUI.
