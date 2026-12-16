@@ -778,6 +778,7 @@ scan_verdict_t forensic_scan_verdict(const forensic_scan_report_t *out) {
     }
     if (out->uefi.files_unreadable > 0) any_gap = true; // an EFI file nobody looked at may be the bootkit
     if (out->winboot.core_unverified > 0) any_gap = true; // nor is an unverified winload or ntoskrnl known clean
+    if (out->winboot.not_checked > 0) any_gap = true;     // skipped tasks/hives/BCD leave gaps in Windows triage
     if (out->initramfs.images_skipped > 0) any_gap = true; // past the image cap: not audited
     // Findings past a full array were not kept, so their severity is unknown: assume the worst.
     bool overflow = forensic_scan_finding_count(out) < out->total_threats;

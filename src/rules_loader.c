@@ -61,43 +61,7 @@ typedef struct {
 } builtin_lkm_t;
 
 static const builtin_lkm_t G_BUILTIN_LKM[] = {
-    // 1. Syscall Table Manipulation
-    { "sys_call_table",      "LKM_HOOK_SYS_CALL_TABLE", "Syscall Table Hooking",
-      "CRITICAL", "Direct reference or modification to the kernel sys_call_table" },
-    { "kallsyms_lookup_name","LKM_KALLSYMS_LOOKUP",     "Dynamic Kernel Symbol Resolution",
-      "MEDIUM",   "Resolves unexported kernel symbols at runtime (used for syscall hooking)" },
-
-    // 2. Diamorphine & Derivatives
-    { "diamorphine",         "LKM_DIAMORPHINE_CORE",    "Diamorphine Rootkit",
-      "CRITICAL", "Matches Diamorphine rootkit core symbol signatures" },
-    { "hacked_kill",         "LKM_HOOK_KILL",           "Kill Syscall Interceptor",
-      "CRITICAL", "Hooks sys_kill to execute root backdoor signals (e.g. signal 64 root escalation)" },
-    { "hacked_getdents",     "LKM_HOOK_GETDENTS",       "Directory Entry Hider",
-      "CRITICAL", "Hooks sys_getdents to hide rootkit files and directories from userland" },
-    { "hacked_getdents64",   "LKM_HOOK_GETDENTS64",     "Directory Entry Hider (64-bit)",
-      "CRITICAL", "Hooks sys_getdents64 to hide rootkit files and directories from userland" },
-    { "is_invisible",        "LKM_DKOM_HIDE_MODULE",    "LKM Kernel Object Hiding (DKOM)",
-      "CRITICAL", "Unlinks module from the sysfs/lsmod list using Direct Kernel Object Manipulation" },
-    { "hide_proc",           "LKM_DKOM_HIDE_PROC",      "Process Hiding Mechanism",
-      "CRITICAL", "Hides malicious PID structures from /proc directory walks" },
-
-    // 3. Ftrace / Kprobe Hooking (Reptile / Suterusu / Ftrace Hooks)
-    { "fh_install_hook",     "LKM_FTRACE_HOOK_INSTALL", "Ftrace Syscall Hijack",
-      "CRITICAL", "Uses Linux ftrace subsystem to redirect kernel execution flow" },
-    { "fh_remove_hook",      "LKM_FTRACE_HOOK_REMOVE",  "Ftrace Hook Uninstaller",
-      "HIGH",     "Ftrace hook removal routine" },
-    { "khook_init",          "LKM_KHOOK_ENGINE",        "Khook In-Kernel Hooking Engine",
-      "CRITICAL", "Generic kernel-mode inline function hooking framework" },
-    { "rep_hook",            "LKM_REPTILE_HOOK",        "Reptile Rootkit Hook",
-      "CRITICAL", "Matches Reptile Linux rootkit network and file hook signatures" },
-    { "suterusu",            "LKM_SUTERUSU_SIGNATURE",  "Suterusu Rootkit",
-      "CRITICAL", "Matches Suterusu LKM rootkit framework signatures" },
-
-    // 4. Network Packet Interceptors
-    { "tcp4_seq_show",       "LKM_NET_PORT_HIDER",      "TCP Network Port Hider",
-      "CRITICAL", "Hooks tcp4_seq_show to hide listening reverse shell ports from netstat/ss" },
-    { "udp4_seq_show",       "LKM_NET_PORT_HIDER",      "UDP Network Port Hider",
-      "CRITICAL", "Hooks udp4_seq_show to hide UDP listening ports" }
+#include "lkm_builtin.inc"
 };
 
 typedef struct {
@@ -111,36 +75,7 @@ typedef struct {
 } builtin_mbr_t;
 
 static const builtin_mbr_t G_BUILTIN_MBR[] = {
-    // Rovnix / Carberp: INT 13h hook setup redirecting to hidden sectors
-    { "Rovnix / Carberp MBR Bootkit", "MBR_BOOTKIT_ROVNIX", "mbr_bootstrap", "CRITICAL", false,
-      "Matches Rovnix/Carberp MBR bootstrap hook redirecting execution to hidden sectors before partition table",
-      { "fa31c08ed88ed0bc007cfbcd13", NULL } },
-    // Its stack setup prologue is also the start of legitimate MBRs, so it counts only in unrecognized code
-    { "Rovnix / Carberp MBR Bootkit (shared prologue)", "MBR_BOOTKIT_ROVNIX", "mbr_bootstrap", "CRITICAL", true,
-      "Matches the Rovnix/Carberp MBR setup prologue, which legitimate boot loaders share, in unrecognized MBR code",
-      { "fa33c08ed08ed88ec0bc007c", NULL } },
-    // TDL4 / Mebroot: overwrites INT 13h IVT vector at 0x0000:0x004c
-    { "TDL4 / Sinowal (Mebroot) Bootkit", "MBR_BOOTKIT_TDL4_MEBROOT", "mbr_bootstrap", "CRITICAL", false,
-      "Intercepts and rewires INT 13h BIOS disk handler to execute rootkit payload from reserved sectors",
-      { "31c08ed889164c00", "8cc88ed8a14c00", NULL } },
-    // Stoned / Michelangelo: "Your PC is now Stoned!" or relocation to 0x9FC0
-    { "Stoned / Legacy MBR Bootkit", "MBR_BOOTKIT_STONED", "mbr_bootstrap", "CRITICAL", false,
-      "Classic MBR bootkit hooking INT 13h and relocating original boot sector to high memory (0x9FC0)",
-      { "596f7572205043206973206e6f772053746f6e656421", "cd137205ea0000c09f", NULL } },
-    // HermeticWiper / ransomware: fake repair screens or destructive zeroing loop
-    { "HermeticWiper / Ransomware MBR Payload", "MBR_WIPER_RANSOMWARE", "mbr_bootstrap", "CRITICAL", false,
-      "Destructive MBR wiper or ransomware screen replacing standard OS bootloader with fake repair screen / wiper loop",
-      { "526570616972696e672066696c6573797374656d",
-        "596f757220616374696f6e61626c652066696c65732061726520656e63727970746564",
-        "43484b44534b20697320726570616972696e67", "31c08ed8b9000231c0aa", NULL } },
-    // Clean MBRs only read (INT 13h ah=02h/42h), never write (mov ah,03h/43h; int 13h)
-    { "Anomalous Direct Disk Write in MBR Code", "MBR_HEURISTIC_DISK_WRITE", "mbr_bootstrap", "HIGH", true,
-      "Unrecognized MBR bootstrap code invokes BIOS INT 13h disk write routines (suspicious self-propagating bootkit)",
-      { "b403cd13", "b443cd13", NULL } },
-    // GAPZ / Cidox: VBR jump into reserved clusters hooking INT 13h
-    { "GAPZ / Cidox VBR Bootkit", "VBR_BOOTKIT_GAPZ", "vbr_sector", "CRITICAL", false,
-      "Partition VBR contains GAPZ/Cidox bootloader hook hijacking control flow before Windows kernel initialization",
-      { "eb58905657538cc8", NULL } }
+#include "mbr_builtin.inc"
 };
 
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
@@ -213,20 +148,7 @@ typedef struct {
 
 /* Install paths named by each project's source or by public incident reports; presence alone is the IOC. */
 static const builtin_ioc_t G_BUILTIN_IOC[] = {
-    { "IOC_JYNX2", "Jynx2 LD_PRELOAD Rootkit", "Jynx2 installs its hooking libraries under /XxJynx",
-      { "/XxJynx/jynx2.so", "/XxJynx/reality.so", NULL } },
-    { "IOC_REPTILE", "Reptile Rootkit", "Reptile keeps its control tools in its default /reptile directory",
-      { "/reptile/reptile_cmd", "/reptile/reptile_shell", "/reptile/reptile_start", NULL } },
-    { "IOC_KINSING", "Kinsing Cryptojacker", "Kinsing drops libsystem.so (preloaded to hide its miner) and its kdevtmpfsi miner",
-      { "/etc/libsystem.so", "/var/tmp/kinsing", "/var/tmp/kdevtmpfsi", "/tmp/kinsing", "/tmp/kdevtmpfsi", NULL } },
-    { "IOC_EBURY_LIBNS2", "Ebury OpenSSH Backdoor", "Ebury (Operation Windigo) loads its backdoor from libns2.so",
-      { "/lib/libns2.so", "/lib64/libns2.so", "/lib/x86_64-linux-gnu/libns2.so", "/usr/lib64/libns2.so", NULL } },
-    { "IOC_SUCKIT", "SucKIT Rootkit", "SucKIT replaces init and hides its files under these paths",
-      { "/sbin/initsk12", "/sbin/initxrk", "/usr/share/locale/sk/.sk12", NULL } },
-    { "IOC_T0RN", "T0rn Rootkit", "T0rn keeps its tools in hidden directories under /usr",
-      { "/usr/src/.puta", "/usr/info/.t0rn", NULL } },
-    { "IOC_PHALANX2", "Phalanx2 Rootkit", "Phalanx2 stores its configuration in /etc/khubd.p2",
-      { "/etc/khubd.p2", NULL } },
+#include "ioc_builtin.inc"
 };
 
 static bool dbx_entry_valid(const rules_dbx_entry_t *e) {
