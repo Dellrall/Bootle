@@ -1,0 +1,40 @@
+#!/bin/sh
+# Runs once after udev coldplug settles: preload hotplug drivers, freeze module loading,
+# lock the live medium, /tmp and /dev/shm, then check the SquashFS against the hash the initrd carried.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+# Everything a later USB stick, RAID or LUKS volume, filesystem or display may need once loading is frozen.
+# cryptsetup needs the AF_ALG sockets; vfat needs its codepages.
+for mod in msr usb_storage uas sd_mod sr_mod nvme ext4 vfat nls_cp437 nls_iso8859_1 nls_utf8 exfat ntfs3 xfs btrfs \
+           iso9660 isofs fuse loop dm_mod dm_crypt dm_snapshot dm_thin_pool dm_raid dm_mirror aes_x86_64 aesni_intel xts \
+           essiv cbc sha256_generic af_alg algif_skcipher algif_hash \
+           md_mod raid0 raid1 raid10 raid456 hid_generic usbhid vboxguest virtio_gpu qxl vmwgfx bochs; do
+    modprobe -q "$mod" 2>/dev/null || true
+done
+
+case " $(cat /proc/cmdline 2>/dev/null) " in
+    *" bootle.allow_modules=1 "*) echo "bootle-ram-lock: bootle.allow_modules=1, module loading stays open" ;;
+    *) echo 1 > /proc/sys/kernel/modules_disabled 2>/dev/null || true ;;
+esac
+
+mount -o remount,ro /run/live/medium 2>/dev/null || true
+# Debian 12 keeps /tmp on the root overlay, not its own tmpfs: bind it onto itself so it has mount flags to set.
+# remount,bind changes only the per-mount flags, never the filesystem underneath.
+mountpoint -q /tmp 2>/dev/null || mount --bind /tmp /tmp 2>/dev/null || true
+mount -o remount,bind,noexec,nosuid,nodev /tmp 2>/dev/null || true
+mount -o remount,bind,noexec,nosuid,nodev /dev/shm 2>/dev/null || true
+
+sfs=/run/live/medium/live/filesystem.squashfs
+if mountpoint -q /run/live/medium && [ -f /run/bootle-squashfs.sha256 ] && [ -f "$sfs" ]; then
+    want=$(cut -d ' ' -f 1 /run/bootle-squashfs.sha256)
+    got=$(sha256sum "$sfs" | cut -d ' ' -f 1)
+    if [ -n "$want" ] && [ "$want" = "$got" ]; then
+        echo "$got  $sfs" > /run/bootle-squashfs.verified
+    else
+        msg="bootle-ram-lock: SQUASHFS HASH MISMATCH: expected $want got $got"
+        echo "<2>$msg" > /dev/kmsg 2>/dev/null || true
+        echo "$msg" > /run/bootle-squashfs.tampered
+        echo "$msg" >&2
+    fi
+fi
+exit 0

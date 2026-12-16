@@ -1,0 +1,12 @@
+#!/bin/sh
+# Hand the SquashFS hash that build_iso.sh appended to the initrd to the live system.
+# init moves this /run onto ${rootmnt}/run after init-bottom, so the file lands at /run/bootle-squashfs.sha256;
+# a file written under ${rootmnt}/run itself would be hidden by that move.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+    prereqs) prereqs; exit 0 ;;
+esac
+# klibc's toolset has cat but no cp.
+[ -f /etc/bootle-squashfs.sha256 ] && cat /etc/bootle-squashfs.sha256 > /run/bootle-squashfs.sha256
+exit 0
