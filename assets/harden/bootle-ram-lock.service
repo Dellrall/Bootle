@@ -1,0 +1,12 @@
+[Unit]
+Description=Bootle RAM lock: freeze module loading, lock live medium and temp dirs, verify SquashFS
+After=local-fs.target systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/bootle-ram-lock
+
+[Install]
+WantedBy=multi-user.target

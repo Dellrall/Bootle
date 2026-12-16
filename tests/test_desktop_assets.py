@@ -4,6 +4,7 @@ import fcntl
 import glob
 import os
 import pty
+import re
 import struct
 import configparser
 import subprocess
@@ -325,9 +326,69 @@ class DesktopAssets(unittest.TestCase):
             with open(log) as f:
                 self.assertEqual(f.read(), "--setro " + dev + "\n")
 
+    def test_iso_ram_hardening(self):
+        with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:
+            iso = f.read()
+        harden = re.search(r'KERNEL_HARDEN="([^"]*)"', iso).group(1).split()
+        for opt in ("init_on_free=1", "nohibernate", "init_on_alloc=1"):
+            self.assertIn(opt, harden)
+        self.assertNotIn("lockdown", " ".join(harden))  # flashrom and /dev/cpu/N/msr need it off
+        self.assertIn("iomem=relaxed", iso)
+        for line in ('assets/harden/99-bootle-harden.conf" "${ROOTFS_DIR}/etc/sysctl.d/99-bootle-harden.conf"',
+                     'assets/harden/bootle-ram-lock" "${ROOTFS_DIR}/usr/local/sbin/bootle-ram-lock"',
+                     'assets/harden/bootle-ram-lock.service" "${ROOTFS_DIR}/etc/systemd/system/bootle-ram-lock.service"',
+                     'chroot "${ROOTFS_DIR}" systemctl enable bootle-ram-lock.service'):
+            self.assertIn(line, iso)
+        hook = 'assets/harden/init-bottom-squashfs-hash" "${ROOTFS_DIR}/etc/initramfs-tools/scripts/init-bottom/bootle-squashfs-hash"'
+        self.assertLess(iso.index(hook), iso.index("update-initramfs -u"))
+        # The hash cpio is appended after mksquashfs and before sha256sum.txt covers live/.
+        append = iso.index("etc/bootle-squashfs.sha256")
+        self.assertLess(iso.index('mksquashfs "${ROOTFS_DIR}"'), append)
+        self.assertLess(append, iso.index("sha256sum.txt"))
+        self.assertIn("cpio -o -H newc", iso)
+        self.assertIn('>> "${CD_DIR}/live/initrd.img"', iso)
+        with open(os.path.join(ROOT, "assets", "harden", "99-bootle-harden.conf")) as f:
+            conf = dict(l.split(" = ") for l in f.read().splitlines() if l and not l.startswith("#"))
+        self.assertEqual(conf["kernel.kexec_load_disabled"], "1")
+        self.assertEqual(conf["kernel.yama.ptrace_scope"], "2")
+        self.assertEqual(conf["net.ipv6.conf.all.disable_ipv6"], "1")
+        self.assertEqual(len(conf), 12)
+        with open(os.path.join(ROOT, "assets", "harden", "bootle-ram-lock.service")) as f:
+            unit = f.read()
+        self.assertIn("After=local-fs.target systemd-udev-settle.service", unit)
+        self.assertIn("Wants=systemd-udev-settle.service", unit)
+        self.assertIn("WantedBy=multi-user.target", unit)
+
+    def test_ram_lock_script(self):
+        path = os.path.join(ROOT, "assets", "harden", "bootle-ram-lock")
+        with open(path) as f:
+            text = f.read()
+        self.assertIn("bootle.allow_modules=1", text)
+        self.assertIn("echo 1 > /proc/sys/kernel/modules_disabled", text)
+        self.assertIn("mount -o remount,ro /run/live/medium", text)
+        for d in ("/tmp", "/dev/shm"):
+            self.assertIn("mount -o remount,bind,noexec,nosuid,nodev " + d, text)
+        self.assertIn("mountpoint -q /tmp 2>/dev/null || mount --bind /tmp /tmp", text)
+        self.assertIn("/run/bootle-squashfs.sha256", text)
+        self.assertIn("/run/bootle-squashfs.tampered", text)
+        for mod in ("msr", "usb_storage", "dm_crypt", "algif_skcipher", "raid456", "ntfs3", "fuse", "nls_cp437", "isofs", "dm_snapshot"):
+            self.assertRegex(text, r"\b" + mod + r"\b")
+        # The module lock comes after the preload loop, the hash check reads only.
+        self.assertLess(text.index("modprobe -q"), text.index("modules_disabled"))
+        # Unprivileged run (CI, container): every write fails quietly, the script still exits 0.
+        if os.geteuid() != 0:
+            r = subprocess.run(["sh", path], capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        hook = os.path.join(ROOT, "assets", "harden", "init-bottom-squashfs-hash")
+        r = subprocess.run(["sh", hook, "prereqs"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0)
+        with open(hook) as f:
+            self.assertIn("cat /etc/bootle-squashfs.sha256 > /run/bootle-squashfs.sha256", f.read())
+
     def test_shell_syntax(self):
         for path in ("assets/xfce/bootle-desktop", "assets/xfce/xinitrc", "assets/xfce/bootle-reports",
                      "assets/xfce/bootle-display-autoresize", "assets/bootle-storage",
+                     "assets/harden/bootle-ram-lock", "assets/harden/init-bottom-squashfs-hash",
                      "scripts/build_iso.sh", "scripts/setup_usb.sh", "scripts/run_qemu_vm.sh"):
             path = os.path.join(ROOT, path)
             shells = ["bash"] if (path.endswith(".sh") or path.endswith("bootle-storage")) else ["bash", "sh"]

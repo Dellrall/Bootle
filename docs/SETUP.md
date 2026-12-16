@@ -179,6 +179,10 @@ Get the key first: changing firmware settings to boot Bootle (Secure Boot off, a
 
    The desktop never mounts a drive: it ships no automounter and shows no drive icons. Bootle mounts the target read-only when you scan it, as in the TUI.
 
+   Once the hardware has settled, the live system locks itself: it loads the drivers a later USB stick, RAID or LUKS volume needs, then turns kernel module loading off, mounts the boot medium read-only and `/tmp` and `/dev/shm` `noexec`. Memory is zeroed as it is freed (`init_on_free=1`) and hibernation is off, so the session never writes a memory image to a disk. To load a driver after boot (an unusual USB adapter, say), press `e` in the boot menu and add `bootle.allow_modules=1` to the `linux` line.
+
+   To check the running system: `cat /proc/sys/kernel/modules_disabled` prints `1`; `/run/bootle-squashfs.verified` holds the SHA-256 of the live system image, which matched the hash the build stored in the initrd. If it did not match, `/run/bootle-squashfs.tampered` exists and the kernel log shows `SQUASHFS HASH MISMATCH`: rewrite the stick from a fresh download.
+
 ### Step 4: Unlock the report partition
 
 At boot a write blocker sets every disk except the Bootle USB read-only (`blockdev --setro`) as soon as it appears.

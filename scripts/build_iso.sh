@@ -34,6 +34,8 @@ if [ "$(id -u)" -ne 0 ]; then
     echo "[-] Error: ISO generation requires root privileges (sudo)."
     exit 1
 fi
+# cpio appends the SquashFS hash to the initrd in Step 5.
+command -v cpio > /dev/null || { echo "[-] Error: cpio is required on the build host."; exit 1; }
 
 # Clean previous build artifacts. A killed earlier run can leave the host's /proc, /sys or /dev bound under the
 # rootfs, and rm -rf would recurse into them: unmount those first and never cross a filesystem boundary.
@@ -202,6 +204,11 @@ chroot "${ROOTFS_DIR}" systemctl mask mdmonitor.service mdmonitor-oneshot.servic
                                       mdadm-last-resort@.service mdadm-last-resort@.timer
 # gpm passes the mouse to the text console, which forwards it to the TUI as X10 reports
 chroot "${ROOTFS_DIR}" systemctl enable gpm.service
+# RAM lock: sysctl hardening, then after coldplug freeze module loading, lock the medium, /tmp and /dev/shm, verify SquashFS.
+install -D -m 644 "${REPO_ROOT}/assets/harden/99-bootle-harden.conf" "${ROOTFS_DIR}/etc/sysctl.d/99-bootle-harden.conf"
+install -D -m 755 "${REPO_ROOT}/assets/harden/bootle-ram-lock" "${ROOTFS_DIR}/usr/local/sbin/bootle-ram-lock"
+install -D -m 644 "${REPO_ROOT}/assets/harden/bootle-ram-lock.service" "${ROOTFS_DIR}/etc/systemd/system/bootle-ram-lock.service"
+chroot "${ROOTFS_DIR}" systemctl enable bootle-ram-lock.service
 # Boot splash between GRUB and the TUI; getty@tty1 waits for plymouth to quit, so Bootle starts on a clean screen.
 install -d -m 755 "${ROOTFS_DIR}/usr/share/plymouth/themes/bootle"
 install -m 644 "${REPO_ROOT}"/assets/plymouth/* "${ROOTFS_DIR}/usr/share/plymouth/themes/bootle/"
@@ -211,6 +218,8 @@ echo "i915" >> "${ROOTFS_DIR}/etc/initramfs-tools/modules"
 install -d -m 755 "${ROOTFS_DIR}/etc/initramfs-tools/conf.d"
 printf 'COMPRESSLEVEL=19\n' > "${ROOTFS_DIR}/etc/initramfs-tools/conf.d/bootle.conf"
 printf '[Daemon]\nTheme=bootle\nDeviceTimeout=2\n' > "${ROOTFS_DIR}/etc/plymouth/plymouthd.conf"
+# The initrd hands the SquashFS hash (appended after mksquashfs below) to /run for bootle-ram-lock.
+install -D -m 755 "${REPO_ROOT}/assets/harden/init-bottom-squashfs-hash" "${ROOTFS_DIR}/etc/initramfs-tools/scripts/init-bottom/bootle-squashfs-hash"
 chroot "${ROOTFS_DIR}" update-initramfs -u
 # XFCE desktop for root (the live user): settings, panel launchers, desktop icons and bootle-gui autostart.
 XFCONF_DIR="${ROOTFS_DIR}/root/.config/xfce4/xfconf/xfce-perchannel-xml"
@@ -277,8 +286,8 @@ rm -f "${ROOTFS_DIR}/boot"/vmlinuz-* "${ROOTFS_DIR}/boot"/initrd.img-* \
 # per-build marker instead of /live/vmlinuz. setup_usb.sh copies it along with the ISO files.
 BOOT_ID="$(git -C "${REPO_ROOT}" rev-parse --short=12 HEAD 2>/dev/null || echo nogit)-${SOURCE_DATE_EPOCH}"
 BOOT_MARKER="/live/bootle-${BOOT_ID}.id"
-# Kernel hardening that costs the scan nothing; no lockdown, which would block flashrom and /dev/cpu/N/msr.
-KERNEL_HARDEN="slab_nomerge init_on_alloc=1 page_alloc.shuffle=1 randomize_kstack_offset=on vsyscall=none debugfs=off systemd.gpt_auto=0"
+# Kernel hardening that costs the scan little (init_on_free zeroes freed pages: RAM amnesia); no lockdown, which would block flashrom and /dev/cpu/N/msr.
+KERNEL_HARDEN="slab_nomerge init_on_alloc=1 init_on_free=1 nohibernate page_alloc.shuffle=1 randomize_kstack_offset=on vsyscall=none debugfs=off systemd.gpt_auto=0"
 echo "${BOOT_ID}" > "${CD_DIR}${BOOT_MARKER}"
 
 echo "[+] Step 5/6: Compressing root filesystem into SquashFS..."
@@ -286,6 +295,14 @@ echo "[+] Step 5/6: Compressing root filesystem into SquashFS..."
 # zstd level 19 with default 128 KiB blocks decompresses ~10x faster than xz on cold USB boot without 1 MiB miss penalty.
 mksquashfs "${ROOTFS_DIR}" "${CD_DIR}/live/filesystem.squashfs" \
            -comp zstd -Xcompression-level 19 -no-exports -noappend -wildcards
+# Append the SquashFS hash to the initrd as an uncompressed newc cpio: the kernel unpacks concatenated archives,
+# each starting on a 4-byte boundary, so pad first. init-bottom/bootle-squashfs-hash passes it to /run.
+HASH_DIR="${WORK_DIR}/squashfs-hash"
+mkdir -p "${HASH_DIR}/etc"
+sha256sum "${CD_DIR}/live/filesystem.squashfs" | cut -d ' ' -f 1 > "${HASH_DIR}/etc/bootle-squashfs.sha256"
+touch -d "@${SOURCE_DATE_EPOCH}" "${HASH_DIR}/etc" "${HASH_DIR}/etc/bootle-squashfs.sha256"
+truncate -s %4 "${CD_DIR}/live/initrd.img"
+(cd "${HASH_DIR}" && printf 'etc\netc/bootle-squashfs.sha256\n' | cpio -o -H newc -R 0:0 --reproducible --quiet) >> "${CD_DIR}/live/initrd.img"
 
 echo "[+] Step 6/6: Assembling GRUB2 hybrid boot configuration..."
 # live-media=removable: live-boot must not take filesystem.squashfs from an internal (suspect) disk.
