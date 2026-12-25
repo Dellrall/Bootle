@@ -26,8 +26,9 @@ typedef struct {
     int drivers_unsigned;         /* no embedded signature and no hash in a verified Microsoft catalog */
     int catalog_signed;           /* no embedded signature, hash listed in a verified Microsoft catalog (CatRoot) */
     int drivers_third_party;      /* intact signature, signer not under a Microsoft root */
-    int not_checked;              /* SHA-1/SHA-384 signed, too large to read, a boot-start file not found, or a
-                                   * scheduled task past the 512-file / depth-6 cap or unreadable */
+    int not_checked;              /* SHA-1/SHA-384 signed, too large or failed to read, a boot-start file not found, a
+                                   * registry hive missing or damaged, or a scheduled task past the 512-file /
+                                   * depth-6 cap, unreadable or malformed */
     int core_unverified;          /* core boot files (winload, ntoskrnl, ...) not read or SHA-1/SHA-384 signed */
     int boot_start;               /* services with Start = 0 in the SYSTEM hive */
     int threats_detected;
