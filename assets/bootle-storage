@@ -45,7 +45,7 @@ create() {
     # After dd the backup GPT sits where the ISO ended: move it to the real end of the stick.
     gpt -e
     local first last free_mib
-    first=$(sgdisk -F "${DISK}")
+    first=$(( ($(sgdisk -F "${DISK}") + 2047) / 2048 * 2048 ))  # on a 1 MiB boundary: the ISO's own table aligns to 2 KiB
     last=$(sgdisk -E "${DISK}")
     free_mib=$(( (last - first + 1) / 2048 ))
     # LUKS2 takes 16 MiB of it; below 64 MiB there is little left for reports.

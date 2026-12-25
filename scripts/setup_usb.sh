@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # Bootle Dual-Partition Tails-Style USB Installer Utility
-# Formats USB drive into Live OS (Partition 1) and Encrypted Persistence (Partition 2).
+# Writes the live ISO to a USB drive and adds a report partition (BOOTLE_DATA) after it.
 # ==============================================================================
 set -euo pipefail
 
@@ -44,16 +44,12 @@ TARGET_DRIVE="$(readlink -f -- "${TARGET_DRIVE}" || printf %s "${TARGET_DRIVE}")
 
 die() { echo "[-] Error: $*" >&2; exit 1; }
 
-MNT_LIVE="/tmp/bootle_usb_live_$$"
-MNT_ISO="/tmp/bootle_iso_mount_$$"
 MNT_PERSIST="/tmp/bootle_persistence_mount_$$"
 # On error or Ctrl-C: leave nothing mounted or open. rmdir, not rm -rf, so a mount that refused to go is never emptied.
 LUKS_OPENED=0
 cleanup() {
-    for m in "${MNT_ISO}" "${MNT_LIVE}" "${MNT_PERSIST}"; do
-        mountpoint -q "${m}" 2>/dev/null && { umount "${m}" || true; }
-        rmdir "${m}" 2>/dev/null || true
-    done
+    mountpoint -q "${MNT_PERSIST}" 2>/dev/null && { umount "${MNT_PERSIST}" || true; }
+    rmdir "${MNT_PERSIST}" 2>/dev/null || true
     [ "${LUKS_OPENED}" -eq 1 ] && [ -e /dev/mapper/bootle_persistence_init ] && { cryptsetup close bootle_persistence_init || true; }
     return 0
 }
@@ -69,7 +65,7 @@ fi
 
 [ "$(id -u)" -eq 0 ] || die "USB setup utility requires root privileges (sudo)."
 
-for tool in lsblk findmnt wipefs sgdisk partprobe udevadm mkfs.vfat mkfs.ext4 cryptsetup; do
+for tool in lsblk findmnt wipefs sgdisk partprobe udevadm mkfs.ext4 cryptsetup; do
     command -v "${tool}" >/dev/null || die "required tool '${tool}' not found in PATH."
 done
 
@@ -140,61 +136,50 @@ fi
 [ "$(lsblk -dbno MODEL,SIZE,SERIAL "${TARGET_DRIVE}" 2>/dev/null)" = "${DEVICE_ID}" ] ||
     die "'${TARGET_DRIVE}' is no longer the disk you confirmed (model, size or serial changed); aborting."
 
-echo "[+] Step 1/5: Wiping old partition tables and filesystem headers..."
+echo "[+] Step 1/4: Wiping old partition tables and filesystem headers..."
 wipefs -af "${TARGET_DRIVE}"
 sgdisk --zap-all "${TARGET_DRIVE}"
 
-echo "[+] Step 2/5: Partitioning drive (Partition 1: Live OS, Partition 2: Persistence)..."
-# Partition 1: 3GB for Live OS (Type EF00 EFI/FAT32)
-sgdisk -n 1:2048:+3G -t 1:EF00 -c 1:"BOOTLE_LIVE" "${TARGET_DRIVE}"
-# Partition 2: reports/persistence (8309 Linux LUKS or 8300 Linux filesystem), --data-size or the remaining space
+# Raw write, not a file copy: the stick then boots on UEFI and legacy BIOS, and carries the ISO UUID by which the
+# live system knows its own stick.
+echo "[+] Step 2/4: Writing the live system..."
+dd if="${ISO_PATH}" of="${TARGET_DRIVE}" bs=4M conv=fsync status=progress
+
+echo "[+] Step 3/4: Adding the BOOTLE_DATA partition after it..."
+# sgdisk rewrites the protective MBR without the ISO's bootable dummy entry, which some BIOSes need: put entries 2-4 back.
+MBR_ENTRIES="$(mktemp)"
+dd if="${TARGET_DRIVE}" of="${MBR_ENTRIES}" bs=1 skip=462 count=48 status=none
+sgdisk -e "${TARGET_DRIVE}"  # the backup GPT sits where the ISO ended: move it to the end of the stick
+NUM="$(sgdisk -p "${TARGET_DRIVE}" | awk '$1 ~ /^[0-9]+$/ { n = $1 } END { print n + 1 }')"
+# Reports/persistence (8309 Linux LUKS or 8300 Linux filesystem), --data-size or the remaining space
 DATA_END="0"
 [ -n "${DATA_SIZE}" ] && DATA_END="+${DATA_SIZE}"
 DATA_TYPE="8309"
 [ "${ENCRYPT}" -eq 1 ] || DATA_TYPE="8300"
-sgdisk -n "2:0:${DATA_END}" -t "2:${DATA_TYPE}" -c 2:"BOOTLE_DATA" "${TARGET_DRIVE}"
+sgdisk -a 2048 -n "${NUM}:0:${DATA_END}" -t "${NUM}:${DATA_TYPE}" -c "${NUM}:BOOTLE_DATA" "${TARGET_DRIVE}"
+dd if="${MBR_ENTRIES}" of="${TARGET_DRIVE}" bs=1 seek=462 count=48 conv=notrunc status=none
+rm -f "${MBR_ENTRIES}"
 sgdisk -p "${TARGET_DRIVE}"
 
 partprobe "${TARGET_DRIVE}"
 udevadm settle
 
-PART1="${TARGET_DRIVE}1"
-PART2="${TARGET_DRIVE}2"
-if [[ "${TARGET_DRIVE}" =~ [0-9]$ ]]; then
-    PART1="${TARGET_DRIVE}p1"
-    PART2="${TARGET_DRIVE}p2"
-fi
-for part in "${PART1}" "${PART2}"; do
-    [ -b "${part}" ] || die "partition node ${part} did not appear after partitioning."
-done
+DATA_PART="${TARGET_DRIVE}${NUM}"
+[[ "${TARGET_DRIVE}" =~ [0-9]$ ]] && DATA_PART="${TARGET_DRIVE}p${NUM}"
+[ -b "${DATA_PART}" ] || die "partition node ${DATA_PART} did not appear after partitioning."
 
-echo "[+] Step 3/5: Formatting Partition 1 (FAT32 BOOTLE_LIVE) and deploying ISO..."
-mkfs.vfat -F 32 -n "BOOTLE_LIVE" "${PART1}"
-
-mkdir -p "${MNT_LIVE}" "${MNT_ISO}"
-
-mount "${PART1}" "${MNT_LIVE}"
-mount -o loop,ro "${ISO_PATH}" "${MNT_ISO}"
-
-echo "[+] Copying Live OS filesystem to USB..."
-cp -r "${MNT_ISO}/"* "${MNT_LIVE}/"
-
-umount "${MNT_ISO}"
-umount "${MNT_LIVE}"
-rm -rf "${MNT_LIVE}" "${MNT_ISO}"
-
-DATA_DEV="${PART2}"
+DATA_DEV="${DATA_PART}"
 if [ "${ENCRYPT}" -eq 1 ]; then
-    echo "[+] Step 4/5: Initializing Partition 2 as LUKS2 Encrypted Persistence..."
+    echo "[+] Step 4/4: Initializing the report partition as LUKS2 Encrypted Persistence..."
     echo "Enter passphrase for your forensic encrypted persistence container:"
     # Cap Argon2id memory at 256 MiB so sticks formatted on a big workstation still unlock on 1-2 GiB target machines.
-    cryptsetup luksFormat --type luks2 --pbkdf-memory 262144 "${PART2}"
+    cryptsetup luksFormat --type luks2 --pbkdf-memory 262144 "${DATA_PART}"
     echo "[+] Opening LUKS container to create ext4 filesystem..."
-    cryptsetup open "${PART2}" bootle_persistence_init
+    cryptsetup open "${DATA_PART}" bootle_persistence_init
     LUKS_OPENED=1
     DATA_DEV="/dev/mapper/bootle_persistence_init"
 else
-    echo "[+] Step 4/5: Initializing Partition 2 as plain ext4 persistence (no passphrase)..."
+    echo "[+] Step 4/4: Initializing the report partition as plain ext4 persistence (no passphrase)..."
 fi
 # Reports are a few KiB: 1 KiB blocks (-T small) and inline_data (seal files live in the inode) waste far less
 # than 4 KiB blocks; -m 0 drops the 5% root reserve, which on a small partition is pure loss.
@@ -214,10 +199,10 @@ rm -rf "${MNT_PERSIST}"
 
 echo "======================================================================"
 echo "[+] SUCCESS: Bootle Dual-Partition Live USB is ready!"
-echo "Partition 1: Amnesic Live OS (${PART1})"
+echo "Live system: ${TARGET_DRIVE}"
 if [ "${ENCRYPT}" -eq 1 ]; then
-    echo "Partition 2: LUKS2 Encrypted Persistence (${PART2}); Bootle asks for the passphrase at start"
+    echo "Report partition: LUKS2-encrypted (${DATA_PART}); Bootle asks for the passphrase at start"
 else
-    echo "Partition 2: Plain ext4 Persistence (${PART2}); Bootle mounts it at start"
+    echo "Report partition: plain ext4 (${DATA_PART}); Bootle mounts it at start"
 fi
 echo "======================================================================"

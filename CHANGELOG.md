@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Deleting encrypted report storage destroys its keys**: `bootle-storage delete` cleared only the LUKS signature, so someone with the old passphrase could restore the volume. For storage without a passphrase it now says that the reports may still be recoverable.
 - **`setup_usb.sh` refuses the disk holding `/boot` or `/boot/efi`**: the check never matched because `lsblk` drew tree lines into the disk name, so with `--force-nonremovable` such a disk could be wiped.
 
+### Changed
+- **`setup_usb.sh` writes the ISO as is and adds the report partition after it**: its sticks now boot on legacy BIOS as well as UEFI, are recognised as the boot stick in RAM mode, and need less space. Both `setup_usb.sh` and `F4` start the report partition on a 1 MiB boundary.
+
 ## [1.17.2] - 2026-12-16
 
 ### Fixed

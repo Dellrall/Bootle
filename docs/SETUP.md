@@ -19,8 +19,8 @@ How to put Bootle on a USB stick, boot a suspect machine from it, scan the machi
 
 | Item | Requirement |
 | :--- | :--- |
-| Size | 4 GB minimum: 3 GiB for the live system plus at least 64 MiB for reports. |
-| Layout made by `setup_usb.sh` | Partition 1 `BOOTLE_LIVE`: FAT32, 3 GiB, live system. Partition 2 `BOOTLE_DATA`: ext4 for reports and rules, LUKS2-encrypted unless you choose no passphrase. |
+| Size | 4 GB is plenty: the live system takes under 1 GiB and reports need at least 64 MiB. |
+| Layout made by `setup_usb.sh` | The ISO written as is (partition 1 `BOOTLE_LIVE`, partition 2 the EFI boot files), then `BOOTLE_DATA`: ext4 for reports and rules, LUKS2-encrypted unless you choose no passphrase. |
 | Report space | About 2 KiB per scan (JSON + Markdown reports plus their checksum files), so 64 MiB holds about 30,000 scans. Choose the size with `--data-size`; the default is the rest of the stick. |
 
 ### Computer used to prepare the stick
