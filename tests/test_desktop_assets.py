@@ -469,7 +469,7 @@ class DesktopAssets(unittest.TestCase):
         self.assertIn("mountpoint -q /tmp 2>/dev/null || mount --bind /tmp /tmp", text)
         self.assertIn("/run/bootle-squashfs.sha256", text)
         self.assertIn("/run/bootle-squashfs.tampered", text)
-        for mod in ("msr", "usb_storage", "dm_crypt", "algif_skcipher", "raid456", "ntfs3", "fuse", "nls_cp437", "isofs", "dm_snapshot"):
+        for mod in ("msr", "usb_storage", "dm_crypt", "algif_skcipher", "raid456", "ntfs3", "fuse", "nls_cp437", "nls_ascii", "mmc_block", "isofs", "dm_snapshot"):
             self.assertRegex(text, r"\b" + mod + r"\b")
         # The module lock comes after the preload loop, the hash check reads only.
         self.assertLess(text.index("modprobe -q"), text.index("modules_disabled"))
