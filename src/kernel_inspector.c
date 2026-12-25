@@ -119,29 +119,20 @@ typedef struct {
 } lkm_group_t;
 
 #define LKM_LINKED_DIRS_CAP 64
-#define LKM_BATCH 64
 #define LKM_MAX_THREADS 8
 
-/* One module queued by the walk. A worker fills the second half; the walk's own thread merges it. */
 typedef struct {
     char path[512];
     lkm_group_t *group;
     bool out_of_tree; /* sits in an out-of-tree dir of its kver */
-    unsigned codec_bit;
-
-    bootle_error_t err;
-    bool is_signed;
-    char sha256[65];
-    kernel_scan_result_t found;
-} lkm_job_t;
+} lkm_queued_t;
 
 typedef struct {
     kernel_scan_result_t *result;
-    long threads;
+    unsigned missing_tools; /* see kernel_inspect_lkm_jobs() */
     int job_count;
-    atomic_int next_job;
-    atomic_uint missing_tools; /* bitmask over G_LKM_CODECS of decompressors found absent */
-    lkm_job_t jobs[LKM_BATCH];
+    lkm_queued_t queued[KERNEL_LKM_BATCH];
+    kernel_lkm_job_t jobs[KERNEL_LKM_BATCH];
     char root[PATH_MAX];    /* target root: module symlinks resolve inside it, as the target's own kernel would */
     char base[PATH_MAX];    /* the modules dir itself: links back into it are walked by their real path */
     lkm_group_t *group;     /* the kernel being walked */
@@ -149,8 +140,8 @@ typedef struct {
     struct { dev_t dev; ino_t ino; } linked[LKM_LINKED_DIRS_CAP];
 } lkm_walk_t;
 
-static void note_signature(const lkm_job_t *job) {
-    lkm_group_t *g = job->group;
+static void note_signature(const lkm_queued_t *q, const kernel_lkm_job_t *job) {
+    lkm_group_t *g = q->group;
     if (job->is_signed) {
         g->signed_count++;
         return;
@@ -158,13 +149,13 @@ static void note_signature(const lkm_job_t *job) {
     int slot = g->unsigned_count++;
     if (slot >= LKM_UNSIGNED_CAP) {
         // Full: an in-tree module (HIGH) takes the place of an out-of-tree one (MEDIUM).
-        if (job->out_of_tree) return;
+        if (q->out_of_tree) return;
         for (slot = 0; slot < LKM_UNSIGNED_CAP && !g->unsigned_oot[slot]; slot++) {}
         if (slot == LKM_UNSIGNED_CAP) return;
     }
-    snprintf(g->unsigned_paths[slot], sizeof(g->unsigned_paths[0]), "%.255s", job->path);
+    snprintf(g->unsigned_paths[slot], sizeof(g->unsigned_paths[0]), "%.255s", q->path);
     snprintf(g->unsigned_sha[slot], sizeof(g->unsigned_sha[0]), "%s", job->sha256);
-    g->unsigned_oot[slot] = job->out_of_tree;
+    g->unsigned_oot[slot] = q->out_of_tree;
 }
 
 /* Out-of-tree builds (DKMS, akmods, RHEL weak-updates, Arch extramodules, VirtualBox/ZFS/NVIDIA) land in these
@@ -330,46 +321,32 @@ bootle_error_t kernel_inspect_lkm_file(const char *ko_path, kernel_scan_result_t
     return inspect_lkm(ko_path, result, &is_signed, sha256);
 }
 
+typedef struct {
+    kernel_lkm_job_t *jobs;
+    int count;
+    atomic_int next;
+    atomic_uint missing_tools; /* bitmask over G_LKM_CODECS of decompressors found absent */
+} lkm_pool_t;
+
 static void *lkm_worker(void *arg) {
-    lkm_walk_t *w = arg;
-    for (int i; (i = atomic_fetch_add(&w->next_job, 1)) < w->job_count;) {
-        lkm_job_t *job = &w->jobs[i];
-        if (atomic_load(&w->missing_tools) & job->codec_bit) {
+    lkm_pool_t *p = arg;
+    for (int i; (i = atomic_fetch_add(&p->next, 1)) < p->count;) {
+        kernel_lkm_job_t *job = &p->jobs[i];
+        job->is_signed = false;
+        job->sha256[0] = '\0';
+        memset(&job->found, 0, sizeof(job->found));
+        const lkm_codec_t *codec;
+        lkm_name(job->path, &codec);
+        unsigned bit = codec ? 1U << (codec - G_LKM_CODECS) : 0;
+        if (atomic_load(&p->missing_tools) & bit) {
             job->err = BOOTLE_ERR_NOT_FOUND;
             continue;
         }
-        job->err = inspect_lkm(job->path, &job->found, &job->is_signed, job->sha256);
-        if (job->codec_bit && job->err == BOOTLE_ERR_NOT_FOUND) atomic_fetch_or(&w->missing_tools, job->codec_bit);
+        job->err = job->data ? kernel_inspect_lkm_buffer(job->path, job->data, job->len, &job->found, &job->is_signed, job->sha256)
+                             : inspect_lkm(job->path, &job->found, &job->is_signed, job->sha256);
+        if (job->err == BOOTLE_ERR_NOT_FOUND) atomic_fetch_or(&p->missing_tools, bit);
     }
     return NULL;
-}
-
-/* Inspect the queued modules on several threads, then merge them in walk order, so the findings do not depend on timing. */
-static void run_jobs(lkm_walk_t *w) {
-    pthread_t tid[LKM_MAX_THREADS];
-    int started = 0;
-    atomic_store(&w->next_job, 0);
-    // This thread works too, so a failed pthread_create only costs speed.
-    while (started < w->threads - 1 && started < w->job_count - 1 &&
-           pthread_create(&tid[started], NULL, lkm_worker, w) == 0) started++;
-    lkm_worker(w);
-    for (int i = 0; i < started; i++) pthread_join(tid[i], NULL);
-
-    kernel_scan_result_t *result = w->result;
-    for (int i = 0; i < w->job_count; i++) {
-        const lkm_job_t *job = &w->jobs[i];
-        result->modules_scanned += job->found.modules_scanned;
-        int stored = job->found.threats_detected < MAX_KERNEL_THREATS ? job->found.threats_detected : MAX_KERNEL_THREATS;
-        for (int f = 0; f < stored; f++) {
-            int slot = FINDING_SLOT(result, job->found.findings[f].severity);
-            if (slot >= 0) result->findings[slot] = job->found.findings[f];
-        }
-        result->threats_detected += job->found.threats_detected - stored;
-        if (job->sha256[0]) note_signature(job);
-        // A missing decompressor fails the scan as a whole, not file by file.
-        if (job->err != BOOTLE_OK && !(job->codec_bit && job->err == BOOTLE_ERR_NOT_FOUND)) result->files_unreadable++;
-    }
-    w->job_count = 0;
 }
 
 /* Each thread can hold a 64 MiB packed and a 256 MiB unpacked module: one thread per GiB leaves room on a RAM-booted USB. */
@@ -378,6 +355,42 @@ static long lkm_threads(void) {
     long gib = page > 0 && pages > 0 ? pages / (1024L * 1024 * 1024 / page) : 1;
     long n = cpus < gib ? cpus : gib;
     return n < 1 ? 1 : n > LKM_MAX_THREADS ? LKM_MAX_THREADS : n;
+}
+
+void kernel_inspect_lkm_jobs(kernel_lkm_job_t *jobs, int count, unsigned *missing_tools) {
+    lkm_pool_t p = { .jobs = jobs, .count = count };
+    atomic_init(&p.next, 0);
+    atomic_init(&p.missing_tools, *missing_tools);
+    pthread_t tid[LKM_MAX_THREADS];
+    const rules_lkm_set_t *rules;
+    // The first call loads the rules without a lock, so it must not happen on two threads. Unusable rules: one thread reports it.
+    long threads = rules_get_lkm(&rules) == BOOTLE_OK ? lkm_threads() : 1;
+    int started = 0;
+    // This thread works too, so a failed pthread_create only costs speed.
+    while (started < threads - 1 && started < count - 1 && pthread_create(&tid[started], NULL, lkm_worker, &p) == 0) started++;
+    lkm_worker(&p);
+    for (int i = 0; i < started; i++) pthread_join(tid[i], NULL);
+    *missing_tools = atomic_load(&p.missing_tools);
+}
+
+/* Inspect the queued modules and merge their results in walk order. */
+static void run_jobs(lkm_walk_t *w) {
+    kernel_inspect_lkm_jobs(w->jobs, w->job_count, &w->missing_tools);
+    kernel_scan_result_t *result = w->result;
+    for (int i = 0; i < w->job_count; i++) {
+        const kernel_lkm_job_t *job = &w->jobs[i];
+        result->modules_scanned += job->found.modules_scanned;
+        int stored = job->found.threats_detected < MAX_KERNEL_THREATS ? job->found.threats_detected : MAX_KERNEL_THREATS;
+        for (int f = 0; f < stored; f++) {
+            int slot = FINDING_SLOT(result, job->found.findings[f].severity);
+            if (slot >= 0) result->findings[slot] = job->found.findings[f];
+        }
+        result->threats_detected += job->found.threats_detected - stored;
+        if (job->sha256[0]) note_signature(&w->queued[i], job);
+        // A missing decompressor fails the scan as a whole, not file by file.
+        if (job->err != BOOTLE_OK && job->err != BOOTLE_ERR_NOT_FOUND) result->files_unreadable++;
+    }
+    w->job_count = 0;
 }
 
 typedef enum { LINK_FOLLOW, LINK_SKIP, LINK_UNREADABLE } lkm_link_t;
@@ -466,15 +479,13 @@ static void scan_dir_recursive(const char *base_path, const char *rel, kernel_sc
             }
             w->group = loose;
         } else if (S_ISREG(st.st_mode)) {
-            const lkm_codec_t *codec;
-            if (!lkm_name(entry->d_name, &codec)) continue;
-            lkm_job_t *job = &w->jobs[w->job_count++];
-            memset(job, 0, sizeof(*job));
-            snprintf(job->path, sizeof(job->path), "%s", full_path);
-            job->group = w->group;
-            job->out_of_tree = rel && lkm_out_of_tree_dir(sub);
-            job->codec_bit = codec ? 1U << (codec - G_LKM_CODECS) : 0;
-            if (w->job_count == LKM_BATCH) run_jobs(w);
+            if (!kernel_is_module_name(entry->d_name)) continue;
+            lkm_queued_t *q = &w->queued[w->job_count];
+            snprintf(q->path, sizeof(q->path), "%s", full_path);
+            q->group = w->group;
+            q->out_of_tree = rel && lkm_out_of_tree_dir(sub);
+            w->jobs[w->job_count++].path = q->path;  // data stays NULL: read from the path
+            if (w->job_count == KERNEL_LKM_BATCH) run_jobs(w);
         }
     }
     if (errno != 0) not_inspected(result, base_path, strerror(errno));
@@ -500,7 +511,6 @@ bootle_error_t kernel_inspect_directory(const char *root, const char *lib_module
     }
     w->group = loose;
     w->result = result;
-    w->threads = lkm_threads();
     // Canonical paths on both sides, so each walked path starts with the root it resolves in.
     char dir[PATH_MAX];
     if (!realpath(lib_modules_dir, dir) || !realpath(root ? root : dir, w->root)) {
@@ -511,7 +521,7 @@ bootle_error_t kernel_inspect_directory(const char *root, const char *lib_module
     scan_dir_recursive(dir, NULL, result, 0, w);
     run_jobs(w);
     flush_unsigned(loose, result);
-    unsigned missing_tools = atomic_load(&w->missing_tools);
+    unsigned missing_tools = w->missing_tools;
     free(loose);
     free(w);
 
