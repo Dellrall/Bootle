@@ -1049,6 +1049,12 @@ static void test_fuzz_task_xml(void) {
     fuzz_seed_t seed16 = {g_seed_b, n, hot16, 2};
     ASSERT_TRUE(fuzz_run(target_task_xml, &seed, 1, 0x9E3779B97F4A7C15ULL), "Task XML fuzz run");
     ASSERT_TRUE(fuzz_run(target_task_xml, &seed16, 1, 0x2545F4914F6CDD1DULL), "UTF-16LE task XML fuzz run");
+    static const char rich[] = "<?xml version=\"1.0\"?><t:Task a=\"x>y\"><!-- <Exec> --><t:Exec><t:Command>power&#115;hell"
+                               "<![CDATA[.exe]]></t:Command><t:Arguments>&quot;-nop&quot; -e&#x6E;c A&amp;</t:Arguments></t:Exec></t:Task>";
+    ASSERT_TRUE(winboot_inspect_task_xml((const uint8_t *)rich, sizeof(rich) - 1, NULL, 0) != NULL, "Rich seed is suspect");
+    static const fuzz_region_t hot_rich[] = {{20, sizeof(rich) - 21}};
+    fuzz_seed_t seed_rich = {(const uint8_t *)rich, sizeof(rich) - 1, hot_rich, 1};
+    ASSERT_TRUE(fuzz_run(target_task_xml, &seed_rich, 1, 0xD1342543DE82EF95ULL), "Entity, CDATA and prefix fuzz run");
     TEST_PASS("test_fuzz_task_xml");
 }
 

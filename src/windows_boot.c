@@ -819,25 +819,6 @@ static void check_evtx(winboot_scan_result_t *res, const char *s32) {
 #define TASK_MAX_DEPTH 6
 #define TASK_MAX_FILES 512
 
-/* Text between <tag ...> and </tag> in lc, searched from p up to end; lc is NUL-terminated and lowercase.
- * Returns the start (and *len) or NULL. */
-static const char *xml_element(const char *p, const char *end, const char *tag, size_t *len) {
-    char open[24], close[24];
-    snprintf(open, sizeof(open), "<%s", tag);
-    snprintf(close, sizeof(close), "</%s>", tag);
-    for (const char *o = strstr(p, open); o && o < end; o = strstr(o + 1, open)) {
-        const char *a = o + strlen(open);
-        if (*a != '>' && !isspace((unsigned char)*a)) continue;  // <command> but not <commandline>
-        const char *gt = strchr(a, '>');
-        if (!gt || gt >= end) return NULL;
-        const char *c = strstr(gt + 1, close);
-        if (!c || c > end) return NULL;
-        *len = (size_t)(c - gt - 1);
-        return gt + 1;
-    }
-    return NULL;
-}
-
 /* word in lc as a whole token: neither side touches a letter or digit ("iex(" and "&quot;iex" count). */
 static bool has_word(const char *lc, const char *word) {
     size_t n = strlen(word);
@@ -852,71 +833,239 @@ static bool any_in(const char *lc, const char *const *list, size_t n) {
     return false;
 }
 
-/* Folders a user or a dropper can write. Defender's own tasks run MpCmdRun.exe from its ProgramData platform folder. */
-static bool user_writable(const char *lc) {
-    static const char *const dirs[] = { "\\temp\\", "\\appdata\\", "\\users\\public\\", "\\programdata\\", "%temp%",
-                                        "%tmp%", "%appdata%", "%public%", "%programdata%" };
-    if (strstr(lc, "\\programdata\\microsoft\\windows defender\\") || strstr(lc, "%programdata%\\microsoft\\windows defender\\"))
-        return false;
-    return any_in(lc, dirs, sizeof(dirs) / sizeof(dirs[0]));
+/* lc as Windows opens it: '/' is a separator and a run of separators is one. out holds strlen(lc) + 1 bytes. */
+static void win_path(const char *lc, char *out) {
+    size_t j = 0;
+    for (; *lc; lc++) {
+        char c = *lc == '/' ? '\\' : *lc;
+        if (c != '\\' || j == 0 || out[j - 1] != '\\') out[j++] = c;
+    }
+    out[j] = '\0';
 }
 
-/* Why one Exec action (lowercase command and arguments) looks hostile, or NULL. */
-static const char *task_exec_reason(const char *cmd, const char *line) {
-    static const char *const ps_flags[] = { "-enc", "-encodedcommand", "-ec", "downloadstring", "downloadfile",
-                                            "invoke-expression", "iex", "frombase64string" };
-    static const char *const lolbins[] = { "mshta", "certutil", "bitsadmin", "regsvr32", "rundll32" };
-    if (program_at(line, line, "powershell") || program_at(line, line, "pwsh")) {
-        for (size_t i = 0; i < sizeof(ps_flags) / sizeof(ps_flags[0]); i++)
-            if (has_word(line, ps_flags[i])) return "runs encoded or downloaded PowerShell";
-        if (strstr(line, "-w hidden") || strstr(line, "-windowstyle hidden") || strstr(line, "-w 1"))
-            return "runs hidden PowerShell";
+/* HIGH when p (see win_path) names a folder droppers use, MEDIUM for a per-user or shared application folder, which
+ * ordinary updaters run from too, INFO for neither. OneDrive and Defender ship tasks that run from the latter. */
+static bootle_severity_t writable_folder(const char *p) {
+    static const char *const high[] = { "\\temp\\", "\\users\\public\\", "%temp%", "%tmp%", "%public%" };
+    static const char *const medium[] = { "\\appdata\\", "\\programdata\\", "%appdata%", "%localappdata%", "%programdata%",
+                                          "%allusersprofile%" };
+    static const char *const stock[] = { "\\appdata\\local\\microsoft\\onedrive\\", "%localappdata%\\microsoft\\onedrive\\",
+                                         "\\programdata\\microsoft\\windows defender\\",
+                                         "%programdata%\\microsoft\\windows defender\\" };
+    if (any_in(p, high, sizeof(high) / sizeof(high[0]))) return SEVERITY_HIGH;
+    bool up = strstr(p, "\\..") != NULL;
+    for (size_t i = 0; i < sizeof(medium) / sizeof(medium[0]); i++)
+        for (const char *m = strstr(p, medium[i]); m; m = strstr(m + 1, medium[i])) {
+            bool known = false;
+            for (size_t k = 0; k < sizeof(stock) / sizeof(stock[0]) && !up; k++)
+                known = known || strncmp(m, stock[k], strlen(stock[k])) == 0;
+            if (!known) return SEVERITY_MEDIUM;
+        }
+    return SEVERITY_INFO;
+}
+
+/* PowerShell takes any unambiguous prefix of a switch, after '-' or '/': why line runs it encoded or hidden, or NULL.
+ * What follows -File belongs to the script. */
+static const char *powershell_switches(const char *line) {
+    static const char sep[] = " \t\r\n\"'";
+    const char *why = NULL;
+    bool ps = false, script = false, command = false, style = false;
+    for (const char *t = line + strspn(line, sep); *t; t += strspn(t, sep)) {
+        size_t n = strcspn(t, sep);
+        const char *base = t;
+        for (const char *c = t; c < t + n; c++)
+            if (*c == '\\' || *c == '/') base = c + 1;
+        size_t bn = (size_t)(t + n - base);
+        if (bn > 4 && strncmp(base + bn - 4, ".exe", 4) == 0) bn -= 4;
+        if ((bn == 10 && strncmp(base, "powershell", 10) == 0) || (bn == 4 && strncmp(base, "pwsh", 4) == 0)) {
+            ps = true;
+            script = command = style = false;
+        } else if (ps && !script && style && ((n <= 6 && strncmp(t, "hidden", n) == 0) || (n == 1 && *t == '1'))) {
+            why = "runs hidden PowerShell";
+            style = false;
+        } else if (ps && !script && n > 1 && (*t == '-' || *t == '/')) {
+            size_t k = n - 1;
+            if ((k <= 14 && strncmp(t + 1, "encodedcommand", k) == 0) || (k == 2 && strncmp(t + 1, "ec", 2) == 0))
+                return "runs encoded or downloaded PowerShell";
+            style = k <= 11 && strncmp(t + 1, "windowstyle", k) == 0;
+            command = command || (k <= 7 && strncmp(t + 1, "command", k) == 0);
+            script = !command && k <= 4 && strncmp(t + 1, "file", k) == 0;
+        } else {
+            style = false;
+        }
+        t += n;
     }
+    return why;
+}
+
+/* Why one Exec action (lowercase command, and command with arguments) looks hostile, or NULL; *sev gets its severity.
+ * tmp holds strlen(line) + 1 bytes. */
+static const char *task_exec_reason(const char *cmd, const char *line, char *tmp, bootle_severity_t *sev) {
+    static const char *const ps_words[] = { "downloadstring", "downloadfile", "invoke-expression", "iex", "frombase64string" };
+    static const char *const lolbins[] = { "mshta", "certutil", "bitsadmin", "regsvr32", "rundll32" };
+    static const char *const hosts[] = { "powershell", "pwsh", "wscript", "cscript", "cmd" };
+    *sev = SEVERITY_HIGH;
+    if (program_at(line, line, "powershell") || program_at(line, line, "pwsh")) {
+        for (size_t i = 0; i < sizeof(ps_words) / sizeof(ps_words[0]); i++)
+            if (has_word(line, ps_words[i])) return "runs encoded or downloaded PowerShell";
+        const char *why = powershell_switches(line);
+        if (why) return why;
+    }
+    win_path(cmd, tmp);
+    bootle_severity_t program = writable_folder(tmp);
+    win_path(line, tmp);
+    bootle_severity_t any = writable_folder(tmp);
     for (size_t i = 0; i < sizeof(lolbins) / sizeof(lolbins[0]); i++)
-        if (program_at(line, line, lolbins[i]) &&
-            (strstr(line, "http://") || strstr(line, "https://") || user_writable(line)))
+        if (program_at(line, line, lolbins[i]) && (strstr(line, "http://") || strstr(line, "https://") || any != SEVERITY_INFO))
             return "runs a script or download through a Windows tool";
-    if (user_writable(cmd)) return "runs a program from a user-writable folder";
-    return NULL;
+    for (size_t i = 0; i < sizeof(hosts) / sizeof(hosts[0]); i++)
+        if (any > program && program_at(line, line, hosts[i])) {
+            *sev = any;
+            return "runs a script from a user-writable folder";
+        }
+    *sev = program;
+    return program != SEVERITY_INFO ? "runs a program from a user-writable folder" : NULL;
+}
+
+/* The character an XML entity at p (up to end) stands for, and *n its length; a '&' that starts none is itself. */
+static char xml_entity(const char *p, const char *end, size_t *n) {
+    static const struct { const char *name; char c; } named[] = {
+        { "&amp;", '&' }, { "&lt;", '<' }, { "&gt;", '>' }, { "&quot;", '"' }, { "&apos;", '\'' } };
+    for (size_t i = 0; i < sizeof(named) / sizeof(named[0]); i++) {
+        *n = strlen(named[i].name);
+        if ((size_t)(end - p) >= *n && memcmp(p, named[i].name, *n) == 0) return named[i].c;
+    }
+    *n = 1;
+    if (end - p < 4 || p[1] != '#') return '&';
+    const char *d = p + 2, *digits = "0123456789abcdef";
+    unsigned base = 10, v = 0;
+    if (*d == 'x') {
+        base = 16;
+        d++;
+    }
+    const char *first = d;
+    for (const char *x; d < end && *d && (x = strchr(digits, tolower((unsigned char)*d))) && x < digits + base; d++)
+        if (v < 0x110000) v = v * base + (unsigned)(x - digits);
+    if (d == first || d == end || *d != ';') return '&';
+    *n = (size_t)(d + 1 - p);
+    return v >= 0x20 && v < 0x7F ? (char)v : v == '\t' || v == '\n' || v == '\r' ? ' ' : '?';
+}
+
+typedef struct {
+    char *cmd, *args, *line, *tmp;
+    size_t clen, alen;
+    char *cmdline;
+    size_t n;
+    const char *why;
+    bootle_severity_t sev;
+} task_exec_t;
+
+/* Judges the Exec action collected in x; the worst action of the task is kept. */
+static void task_exec_done(task_exec_t *x) {
+    x->cmd[x->clen] = x->args[x->alen] = '\0';
+    size_t len = x->clen + 1 + x->alen;
+    memcpy(x->line, x->cmd, x->clen);
+    x->line[x->clen] = ' ';
+    memcpy(x->line + x->clen + 1, x->args, x->alen + 1);
+    for (size_t i = 0; i < len; i++) x->line[i] = (char)tolower((unsigned char)x->line[i]);
+    char *lcmd = x->tmp + len + 1;
+    memcpy(lcmd, x->line, x->clen);
+    lcmd[x->clen] = '\0';
+    bootle_severity_t sev;
+    const char *why = task_exec_reason(lcmd, x->line, x->tmp, &sev);
+    if (why && (!x->why || sev > x->sev)) {
+        x->why = why;
+        x->sev = sev;
+        if (x->cmdline && x->n) snprintf(x->cmdline, x->n, "%s %s", x->cmd, x->args);
+    }
+}
+
+const char *winboot_inspect_task(const uint8_t *buf, size_t len, char *cmdline, size_t n, bootle_severity_t *sev,
+                                 bool *incomplete) {
+    if (cmdline && n) cmdline[0] = '\0';
+    *sev = SEVERITY_INFO;
+    *incomplete = true;
+    if (!buf || len == 0 || len > TASK_FILE_CAP) return NULL;
+    // UTF-16: a BOM, or ASCII with every second byte NUL. Non-ASCII UTF-16 units become '?'.
+    bool le = (len >= 2 && buf[0] == 0xFF && buf[1] == 0xFE) || (len >= 4 && buf[1] == 0 && buf[3] == 0);
+    bool be = !le && ((len >= 2 && buf[0] == 0xFE && buf[1] == 0xFF) || (len >= 4 && buf[0] == 0 && buf[2] == 0));
+    bool wide = le || be;
+    size_t skip = wide && buf[0] >= 0xFE ? 2 : (len >= 3 && memcmp(buf, "\xEF\xBB\xBF", 3) == 0) ? 3 : 0;
+    // Text t, then the command, the arguments and both as one line, none longer than t; tmp holds a line and a command.
+    size_t room = len + 3;
+    char *t = malloc(6 * room);
+    if (!t) return NULL;
+    task_exec_t x = { .cmd = t + room, .args = t + 2 * room, .line = t + 3 * room, .tmp = t + 4 * room,
+                      .cmdline = cmdline, .n = n };
+    size_t m = 0;
+    for (size_t i = skip; wide ? i + 1 < len : i < len; i += wide ? 2 : 1) {
+        char c = !wide ? (char)buf[i] : buf[be ? i : i + 1] ? '?' : (char)buf[be ? i + 1 : i];
+        t[m++] = c ? c : ' ';  // a NUL must not end the search before a later <Exec>
+    }
+    t[m] = '\0';
+    const char *end = t + m, *p = t;
+    char *field = NULL;  // where text goes: x.cmd or x.args inside an Exec, else nowhere
+    size_t *flen = NULL;
+    bool exec = false;
+    while (p < end) {
+        if (*p != '<') {
+            size_t used = 1;
+            char c = *p == '&' ? xml_entity(p, end, &used) : *p;
+            if (field) field[(*flen)++] = c;
+            p += used;
+            continue;
+        }
+        const char *stop;
+        if (strncmp(p, "<!--", 4) == 0) {
+            if (!(stop = strstr(p + 4, "-->"))) break;
+            p = stop + 3;
+            continue;
+        }
+        if (strncmp(p, "<![CDATA[", 9) == 0) {
+            if (!(stop = strstr(p + 9, "]]>"))) break;
+            if (field) {
+                memcpy(field + *flen, p + 9, (size_t)(stop - p - 9));
+                *flen += (size_t)(stop - p - 9);
+            }
+            p = stop + 3;
+            continue;
+        }
+        if (p[1] == '!') break;  // a DOCTYPE could define entities; Task Scheduler writes none
+        char quote = '\0';
+        for (stop = p + 1; stop < end && (quote || *stop != '>'); stop++) {
+            if (quote ? *stop == quote : (*stop == '"' || *stop == '\'')) quote = quote ? '\0' : *stop;
+        }
+        if (stop == end) break;
+        bool closing = p[1] == '/', empty = stop[-1] == '/';
+        const char *name = p + 1 + closing;
+        size_t k = strcspn(name, " \t\r\n/>");
+        const char *colon = memchr(name, ':', k);  // a namespace prefix
+        if (colon) {
+            k -= (size_t)(colon + 1 - name);
+            name = colon + 1;
+        }
+        p = stop + 1;
+        if (k == 4 && strncasecmp(name, "exec", 4) == 0) {
+            if (exec) task_exec_done(&x);
+            exec = !closing && !empty;
+            field = NULL;
+            x.clen = x.alen = 0;
+        } else if (exec && ((k == 7 && strncasecmp(name, "command", 7) == 0) || (k == 9 && strncasecmp(name, "arguments", 9) == 0))) {
+            field = closing || empty ? NULL : k == 7 ? x.cmd : x.args;
+            flen = k == 7 ? &x.clen : &x.alen;
+        }
+    }
+    *incomplete = p < end || exec;
+    if (exec) task_exec_done(&x);
+    free(t);
+    *sev = x.sev;
+    return x.why;
 }
 
 const char *winboot_inspect_task_xml(const uint8_t *buf, size_t len, char *cmdline, size_t n) {
-    if (cmdline && n) cmdline[0] = '\0';
-    if (!buf || len == 0 || len > TASK_FILE_CAP) return NULL;
-    // UTF-16LE: a BOM, or ASCII with every second byte NUL. Non-ASCII UTF-16 units become '?'.
-    bool wide = (len >= 2 && buf[0] == 0xFF && buf[1] == 0xFE) || (len >= 4 && buf[1] == 0 && buf[3] == 0);
-    size_t skip = wide && buf[0] == 0xFF ? 2 : (len >= 3 && memcmp(buf, "\xEF\xBB\xBF", 3) == 0) ? 3 : 0;
-    char *t = malloc(2 * (len + 1));  // t and its lowercase copy lc in one block
-    if (!t) return NULL;
-    char *lc = t + len + 1;
-    size_t m = 0;
-    for (size_t i = skip; wide ? i + 1 < len : i < len; i += wide ? 2 : 1) {
-        char c = wide && buf[i + 1] ? '?' : (char)buf[i];
-        if (c == '\0') c = ' ';  // a NUL must not end the search before a later <Exec>
-        t[m] = c;
-        lc[m++] = (char)tolower((unsigned char)c);
-    }
-    t[m] = lc[m] = '\0';
-    const char *why = NULL, *end = lc + m;
-    size_t elen;
-    for (const char *e = xml_element(lc, end, "exec", &elen); e && !why; e = xml_element(e + elen, end, "exec", &elen)) {
-        size_t clen = 0, alen = 0;
-        const char *c = xml_element(e, e + elen, "command", &clen);
-        const char *a = xml_element(e, e + elen, "arguments", &alen);
-        if (!c) continue;
-        char cmd[512], line[1024];
-        // shortcut: XML entities (&quot;) are not decoded; the checks match around them.
-        snprintf(cmd, sizeof(cmd), "%.*s", (int)(clen < 511 ? clen : 511), c);
-        snprintf(line, sizeof(line), "%s %.*s", cmd, (int)(alen < 511 ? alen : 511), a ? a : "");
-        why = task_exec_reason(cmd, line);
-        if (why && cmdline && n) {
-            size_t cs = (size_t)(c - lc), as = a ? (size_t)(a - lc) : 0;
-            snprintf(cmdline, n, "%.*s %.*s", (int)(clen < 511 ? clen : 511), t + cs, (int)(alen < 511 ? alen : 511),
-                     a ? t + as : "");
-        }
-    }
-    free(t);
-    return why;
+    bootle_severity_t sev;
+    bool incomplete;
+    return winboot_inspect_task(buf, len, cmdline, n, &sev, &incomplete);
 }
 
 /* Every file under System32/Tasks is one scheduled task's XML; folders nest by task path. */
@@ -980,9 +1129,12 @@ static void check_tasks(winboot_scan_result_t *res, const char *dir, int depth, 
             continue;
         }
         char cmd[256];
-        const char *why = winboot_inspect_task_xml(buf, len, cmd, sizeof(cmd));
+        bootle_severity_t sev;
+        bool incomplete;
+        const char *why = winboot_inspect_task(buf, len, cmd, sizeof(cmd), &sev, &incomplete);
         free(buf);
-        if (why) add_findingf(res, path, NULL, SEVERITY_HIGH, "WIN_SCHED_TASK_SUSPICIOUS", "task %s: %.40s", why, cmd);
+        res->not_checked += incomplete;
+        if (why) add_findingf(res, path, NULL, sev, "WIN_SCHED_TASK_SUSPICIOUS", "task %s: %.40s", why, cmd);
     }
     closedir(d);
 }

@@ -936,18 +936,35 @@ that runs at logon. Shortcuts
 are normal there and not reported.
 .TP
 .B WIN_SCHED_TASK_SUSPICIOUS
-(HIGH) A Task Scheduler task under
+(HIGH or MEDIUM) A Task Scheduler task under
 .I Windows/System32/Tasks
-(UTF-8 or UTF-16LE XML) has an
+(UTF-8 or UTF-16 XML) has an
 .B <Exec>
-action that runs encoded or hidden PowerShell
-.RB ( -enc ", " -EncodedCommand ", " "-w hidden" ", " DownloadString ", " IEX ),
+action that is
+.RS
+.TP
+HIGH
+when it runs encoded, downloaded or hidden PowerShell
+.RB ( \-EncodedCommand " or " "\-WindowStyle hidden"
+in any abbreviation,
+.BR DownloadString ", " IEX );
 runs
 .BR mshta ", " certutil ", " bitsadmin ", " regsvr32 " or " rundll32
-with a URL or a user-writable path, or runs a program from
-.IR \eTemp\e ", " \eAppData\e ", " \eUsers\ePublic\e " or " \eProgramData\e .
-Stock tasks (defrag, sc, usoclient) are not reported. At most 512 task files,
-6 folders deep and 256 KiB each are read; the rest count as not checked.
+with a URL or a user-writable path; or runs a program, or a script through
+.BR powershell ", " wscript ", " cscript " or " cmd ,
+from
+.IR \eTemp\e " or " \eUsers\ePublic\e .
+.TP
+MEDIUM
+when it runs a program or such a script from
+.IR \eAppData\e " or " \eProgramData\e ,
+as the updaters of per-user programs also do.
+.RE
+.IP
+The worst action of a task counts. Stock tasks (defrag, sc, usoclient, OneDrive
+and Defender from their own folders) are not reported. At most 512 task files,
+6 folders deep and 256 KiB each are read; the rest, and malformed XML, count as
+not checked.
 .TP
 .B WIN_RANSOM_ENCRYPTED
 (HIGH) At least 10 documents in one folder (Desktop, Documents, Pictures,
