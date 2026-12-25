@@ -14,6 +14,7 @@ usb_attr() {
 capture_usb_id() {
     sys=${BOOTLE_SYS:-/sys} out=${BOOTLE_USB_ID:-/run/bootle-boot-usb.id} src=${BOOTLE_BOOT_DEV:-} disk=
     [ -n "$src" ] || src=$(findmnt -no SOURCE /run/live/medium 2>/dev/null)
+    [ "$src" = /dev/shm ] && src=  # live-boot's toram copy: a tmpfs named after a path that is no disk
     case "$src" in
         /dev/*) disk=$(lsblk -no PKNAME "$src" 2>/dev/null | head -n1); [ -n "$disk" ] || disk=${src#/dev/} ;;
         *) # toram: the medium is unmounted or a RAM copy. Two sticks of one ISO share its UUID and race on

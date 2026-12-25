@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 - **Persistent-memory disks (`/dev/pmem*`) are write-blocked** from the moment they appear, like every other disk.
+- **The boot stick is pinned by its USB hardware in RAM mode again**: with `toram` the pin was never written, so a clone of the stick with the same ISO UUID stayed writable.
 
 ## [1.17.2] - 2026-12-16
 
