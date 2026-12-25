@@ -48,7 +48,7 @@ capture_usb_id() {
 # bootle-ro only ever sets read-only. Same kernel names as 90-bootle-readonly.rules.
 if capture_usb_id; then
     for b in /sys/class/block/sd* /sys/class/block/nvme* /sys/class/block/mmcblk* /sys/class/block/vd* \
-             /sys/class/block/xvd* /sys/class/block/hd* /sys/class/block/md*; do
+             /sys/class/block/xvd* /sys/class/block/hd* /sys/class/block/md* /sys/class/block/pmem*; do
         [ -e "$b" ] && /usr/local/sbin/bootle-ro "/dev/${b##*/}" 2>/dev/null
     done
 fi

@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **EFI partitions could not be mounted in the default boot mode**: the live system froze kernel modules without `nls_ascii`, the character set Debian's FAT driver needs, so every scan since 1.17.0 ended with the UEFI engine in `ERROR`. SD cards (`mmc_block`), linear arrays, cached LVs and integrity-backed volumes inserted after boot open again too.
 
+### Security
+- **Persistent-memory disks (`/dev/pmem*`) are write-blocked** from the moment they appear, like every other disk.
+
 ## [1.17.2] - 2026-12-16
 
 ### Fixed
