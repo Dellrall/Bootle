@@ -172,13 +172,14 @@ static void flush_unsigned(const lkm_group_t *g, kernel_scan_result_t *result) {
     }
 }
 
-/* Signed YARA rules over the module's bytes already in memory. */
-static void yara_lkm(const char *ko_path, const char *sha256, const uint8_t *buf, size_t len, kernel_scan_result_t *result) {
+/* Signed YARA rules over the module's bytes already in memory. An error keeps the matches found before it. */
+static bootle_error_t yara_lkm(const char *ko_path, const char *sha256, const uint8_t *buf, size_t len, kernel_scan_result_t *result) {
     yara_match_t m[YARA_MAX_MATCHES];
     int n = 0;
-    yara_scan_buffer(buf, len, m, YARA_MAX_MATCHES, &n);
+    bootle_error_t err = yara_scan_buffer(buf, len, m, YARA_MAX_MATCHES, &n);
     for (int i = 0; i < n; i++)
         add_threat_finding(result, "YARA Rule Match", ko_path, sha256, m[i].rule, "", 0, m[i].severity, m[i].description);
+    return err;
 }
 
 /* Rule + modinfo checks on a parsed module; frees elf's symbol table. */
@@ -266,7 +267,7 @@ static bootle_error_t inspect_lkm(const char *ko_path, const lkm_codec_t *codec,
     elf_binary_info_t elf;
     err = raw ? elf_parse_buffer(raw, raw_len, &elf) : BOOTLE_ERR_CORRUPT_DATA;
     bool is_signed = raw && lkm_tail_signed(raw, raw_len);
-    if (err == BOOTLE_OK) yara_lkm(ko_path, elf.sha256, raw, raw_len, result);
+    bootle_error_t yara_err = err == BOOTLE_OK ? yara_lkm(ko_path, elf.sha256, raw, raw_len, result) : BOOTLE_OK;
     free(raw);
     if (err != BOOTLE_OK) {
         LOG_WARN("Could not parse %sELF binary '%s' (err: %d)", codec ? "decompressed " : "", ko_path, err);
@@ -275,7 +276,7 @@ static bootle_error_t inspect_lkm(const char *ko_path, const lkm_codec_t *codec,
     snprintf(elf.file_path, sizeof(elf.file_path), "%s", ko_path);
     note_signature(w, ko_path, elf.sha256, is_signed);
     analyze_lkm(ko_path, rules, &elf, result);
-    return BOOTLE_OK;
+    return yara_err;
 }
 
 bootle_error_t kernel_inspect_lkm_file(const char *ko_path, kernel_scan_result_t *result) {

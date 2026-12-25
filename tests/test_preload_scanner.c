@@ -749,6 +749,34 @@ static void test_yara_installed_programs(void) {
     TEST_PASS("test_yara_installed_programs");
 }
 
+/* Padding a program past 64 MiB hides nothing, and one that cannot be read fails the scan instead of passing it. */
+static void test_yara_sweep_gaps(void) {
+    TEST_START("test_yara_sweep_gaps");
+    make_root();
+    write_file("/usr/bin/big", "\x7f" "ELF a large clean program");
+    char p[160];
+    snprintf(p, sizeof(p), "%s/usr/bin/big", g_root);
+    ASSERT_INT_EQ(truncate(p, 65L * 1024 * 1024), 0, "pad");
+    preload_scan_result_t res;
+    ASSERT_INT_EQ(preload_scan_rootfs(g_root, &res), BOOTLE_OK, "A large clean program is scanned");
+    ASSERT_INT_EQ(res.threats_detected, 0, "and is no threat");
+    write_file("/usr/bin/big", "\x7f" "ELF hooks by diamorphine");
+    ASSERT_INT_EQ(truncate(p, 65L * 1024 * 1024), 0, "pad");
+    ASSERT_INT_EQ(preload_scan_rootfs(g_root, &res), BOOTLE_OK, "A large rootkit is scanned");
+    ASSERT_INT_EQ(res.threats_detected, 1, "A padded rootkit is reported");
+    if (geteuid() != 0) {  // root reads past any mode
+        chmod(p, 0);
+        ASSERT_INT_EQ(preload_scan_rootfs(g_root, &res), BOOTLE_ERR_IO, "An unreadable program is a gap");
+        ASSERT_INT_EQ(res.files_unreadable, 1, "counted once");
+        snprintf(p, sizeof(p), "%s/usr/bin", g_root);
+        chmod(p, 0);
+        ASSERT_INT_EQ(preload_scan_rootfs(g_root, &res), BOOTLE_ERR_IO, "An unreadable folder is a gap");
+        chmod(p, 0755);
+    }
+    remove_tree();
+    TEST_PASS("test_yara_sweep_gaps");
+}
+
 static void test_account_triage(void) {
     TEST_START("test_account_triage");
     make_root();
@@ -871,6 +899,7 @@ int main(void) {
     test_clean_linux_hooks_graded();
     test_known_rootkit_files();
     test_yara_installed_programs();
+    test_yara_sweep_gaps();
     test_full_table_keeps_severity();
     test_account_triage();
     test_intermediate_symlinks_in_root();

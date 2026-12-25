@@ -28,7 +28,7 @@ typedef struct {
 
 typedef struct {
     int files_scanned;
-    int files_unreadable; /* config files present but unreadable or over 1 MiB: their hooks are not audited */
+    int files_unreadable; /* config files unreadable or over 1 MiB, folders and ELF files the YARA sweep could not read or finish */
     int threats_detected;
     preload_finding_t findings[MAX_PRELOAD_THREATS];
 } preload_scan_result_t;

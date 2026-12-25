@@ -31,6 +31,7 @@ typedef struct {
     char compression[16];  /**< last decompressor used ("gzip", "zstd", ...) or "none" */
     int files_extracted;
     int scripts_audited;
+    int files_unreadable;  /**< entries a check could not finish on */
     int threats_detected;
     initramfs_finding_t findings[MAX_INITRAMFS_THREATS];
     int images_audited;    /**< set by the scan orchestrator: images merged into this result */
@@ -44,6 +45,7 @@ typedef struct {
  * @param len Buffer length in bytes.
  * @param result Output structure to record findings.
  * @return BOOTLE_OK on success, BOOTLE_ERR_NOT_FOUND if a needed decompressor is missing,
+ *         BOOTLE_ERR_IO when a check could not finish on an entry (files_unreadable, findings kept),
  *         BOOTLE_ERR_CORRUPT_DATA on malformed/unknown data, other negative codes on failure.
  */
 bootle_error_t initramfs_audit_buffer(const uint8_t *buf, size_t len, initramfs_scan_result_t *result);
