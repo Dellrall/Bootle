@@ -1,6 +1,6 @@
 /**
  * @file elf_analyzer.h
- * @brief Defensive 64-bit ELF binary and Linux kernel module (.ko) parser.
+ * @brief Defensive ELF binary and Linux kernel module (.ko) parser.
  */
 #ifndef BOOTLE_ELF_ANALYZER_H
 #define BOOTLE_ELF_ANALYZER_H
@@ -16,7 +16,7 @@ extern "C" {
 #endif
 
 #define MAX_ELF_SECTIONS 128
-#define MAX_ELF_SYMBOLS  65536 /* amdgpu.ko-sized modules; ~10 MB of elf_symbol_info_t at most */
+#define MAX_ELF_SYMBOLS  524288 /* 8x amdgpu.ko-sized modules; ~80 MB of elf_symbol_info_t at most */
 
 typedef struct {
     char name[128];
@@ -79,7 +79,8 @@ bootle_error_t elf_parse_file(const char *path, elf_binary_info_t *info);
  * @param buf Pointer to raw ELF file buffer.
  * @param len Total length of buffer.
  * @param info Output structure to fill.
- * @return BOOTLE_OK on success, negative error code on failure.
+ * @return BOOTLE_OK on success, BOOTLE_ERR_CORRUPT_DATA when the header, symbol or .modinfo table runs past len or
+ *         holds over MAX_ELF_SYMBOLS symbols, other negative codes on failure.
  */
 bootle_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_t *info);
 

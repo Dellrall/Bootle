@@ -225,6 +225,36 @@ static size_t build_elf(uint8_t *b) {
     return ELF_SHOFF + ELF_SHNUM * 64;
 }
 
+/* The same tables as build_elf, as ELF32: symbols and headers rewritten in their 32-bit layout. */
+static size_t build_elf32(uint8_t *b) {
+    static uint8_t e64[FUZZ_MAX_LEN];
+    build_elf(e64);
+    memcpy(b, e64, FUZZ_MAX_LEN);
+    b[4] = 1;                              // ELFCLASS32
+    memset(b + 24, 0, 40);
+    put_le(b + 32, ELF_SHOFF, 4);          // e_shoff
+    put_le(b + 40, 52, 2);                 // e_ehsize
+    put_le(b + 46, 40, 2);                 // e_shentsize
+    put_le(b + 48, ELF_SHNUM, 2);
+    put_le(b + 50, 1, 2);                  // e_shstrndx
+    memset(b + 0x140, 0, 4 * 24);
+    memset(b + ELF_SHOFF, 0, ELF_SHNUM * 64);
+    for (size_t i = 0; i < 4; i++) {
+        memcpy(b + 0x140 + i * 16, e64 + 0x140 + i * 24, 4);       // st_name
+        memcpy(b + 0x140 + i * 16 + 12, e64 + 0x140 + i * 24 + 4, 4); // st_info, st_other, st_shndx
+    }
+    for (size_t i = 0; i < ELF_SHNUM; i++) {
+        const uint8_t *h = e64 + ELF_SHOFF + i * 64;
+        uint8_t *n = b + ELF_SHOFF + i * 40;
+        memcpy(n, h, 8);                   // sh_name, sh_type
+        memcpy(n + 16, h + 24, 4);         // sh_offset
+        memcpy(n + 20, h + 32, 4);         // sh_size
+        memcpy(n + 24, h + 40, 4);         // sh_link
+    }
+    put_le(b + ELF_SHOFF + 2 * 40 + 20, 4 * 16, 4);  // .symtab holds 16-byte symbols
+    return ELF_SHOFF + ELF_SHNUM * 40;
+}
+
 /* PE image: headers 0x200, .text@0x200 and shim's long-named .vendor_cert@0x300 (0x100 each), WIN_CERTIFICATE@0x400
  * (0x80), then the COFF string table that names .vendor_cert. */
 static size_t build_pe(uint8_t *b, bool pe32_plus) {
@@ -646,6 +676,16 @@ static void test_fuzz_elf_parser(void) {
     elf_free_info(&info);
     ASSERT_TRUE(ebpf, "EM_BPF seed is a BPF object");
     ASSERT_TRUE(fuzz_run(target_elf, &seed, 1, 0x2545F4914F6CDD1DULL), "EM_BPF fuzz run");
+
+    size_t len32 = build_elf32(g_seed_b);
+    ASSERT_INT_EQ(elf_parse_buffer(g_seed_b, len32, &info), BOOTLE_OK, "ELF32 seed parses");
+    deep = !info.is_64bit && info.symbol_count == 4 && strcmp(info.modinfo.license, "GPL") == 0 &&
+           elf_find_symbol(&info, "sys_call_table") != NULL;
+    elf_free_info(&info);
+    ASSERT_TRUE(deep, "ELF32 seed reaches symbol and modinfo tables");
+    static const fuzz_region_t hot32[] = {{0x140, 4 * 16}, {ELF_SHOFF, ELF_SHNUM * 40}};
+    fuzz_seed_t seed32 = {g_seed_b, len32, hot32, 2};
+    ASSERT_TRUE(fuzz_run(target_elf, &seed32, 1, 0xD6E8FEB86659FD93ULL), "ELF32 fuzz run");
     TEST_PASS("test_fuzz_elf_parser");
 }
 
