@@ -31,6 +31,9 @@ for f in json.load(open(sys.argv[1]))["findings"]: print(f["severity"], f["rule"
     elif [ "${expect}" = clean ]; then
         clean=$((clean + 1))
         want_rc=0
+        # A clean scan whose report cannot be written must not exit 0.
+        "${BOOTLE}" -c -t "${dir}disk.img" -s "${dir}root" -p "${dir}expect/cases" >/dev/null 2>&1
+        [ $? -eq 2 ] || { echo "${name}: a clean scan without its report did not exit 2"; bad=$((bad + 1)); }
         want=""
         [ -n "${flagged}" ] && alarms=$((alarms + 1))
     else

@@ -126,7 +126,8 @@ static void print_help(const char *prog_name) {
     printf("CLI exit codes:\n");
     printf("  0  CLEAN       every engine that applies ran and found nothing\n");
     printf("  1  THREATS     at least one finding is HIGH or CRITICAL\n");
-    printf("  2  INCOMPLETE  an engine failed or was skipped, nothing ran, or the scan could not start\n");
+    printf("  2  INCOMPLETE  an engine failed or was skipped, nothing ran, the scan could not start,\n");
+    printf("                 or the report could not be saved\n");
     printf("  3  SUSPICIOUS  findings, all MEDIUM or lower: check them against what the owner installed\n\n");
 }
 
@@ -326,8 +327,8 @@ static bool resolve_target(bootle_context_t *ctx) {
     return found;
 }
 
-/* vol: rows from ingest_volatility (-1 unreadable), ignored without --volatility. */
-static void write_reports(const bootle_context_t *ctx, const forensic_scan_report_t *rep, const char *dir, int vol) {
+/* vol: rows from ingest_volatility (-1 unreadable), ignored without --volatility. False when any report was not written. */
+static bool write_reports(const bootle_context_t *ctx, const forensic_scan_report_t *rep, const char *dir, int vol) {
     forensic_case_summary_t sum;
     forensic_scan_fill_case_summary(rep, ctx->case_id[0] ? ctx->case_id : NULL, ctx->examiner[0] ? ctx->examiner : NULL, &sum);
     snprintf(sum.evidence_number, sizeof(sum.evidence_number), "%s", ctx->evidence_number);
@@ -348,12 +349,17 @@ static void write_reports(const bootle_context_t *ctx, const forensic_scan_repor
         {case_report_generate_markdown, "Markdown report: ", "Markdown"},
         {case_report_generate_html, "HTML report:     ", "HTML"},
     };
+    bool ok = true;
     for (size_t i = 0; i < sizeof(REPORTS) / sizeof(REPORTS[0]); i++) {
         char path[512];
         bootle_error_t e = REPORTS[i].gen(&sum, dir, path, sizeof(path));
         if (e == BOOTLE_OK) printf("%s%s\n", REPORTS[i].label, path);
-        else fprintf(stderr, "Failed to write %s report to %s (error %d)\n", REPORTS[i].name, dir, e);
+        else {
+            fprintf(stderr, "Failed to write %s report to %s (error %d)\n", REPORTS[i].name, dir, e);
+            ok = false;
+        }
     }
+    return ok;
 }
 
 #define VOL_MAX_BYTES (64u * 1024u * 1024u)
@@ -594,14 +600,18 @@ static int run_cli(bootle_context_t *ctx) {
 
     if (ctx->expert_firmware) run_expert_firmware(ctx->persistence_dir);
     int v = ctx->volatility_in[0] ? ingest_volatility(ctx->volatility_in) : 0;  // before the reports, which carry it
-    if (ctx->persistence_dir[0]) write_reports(ctx, rep, ctx->persistence_dir, v);
+    bool saved = !ctx->persistence_dir[0] || write_reports(ctx, rep, ctx->persistence_dir, v);
 
     int code = rep->verdict == SCAN_VERDICT_CLEAN ? EXIT_CLEAN
              : rep->verdict == SCAN_VERDICT_THREATS ? EXIT_THREATS
              : rep->verdict == SCAN_VERDICT_SUSPICIOUS ? EXIT_SUSPICIOUS : EXIT_INCOMPLETE;
     free(rep);
     if (v > 0) code = EXIT_THREATS;
-    else if (v < 0 && code == EXIT_CLEAN) code = EXIT_INCOMPLETE;
+    else if ((v < 0 || !saved) && code == EXIT_CLEAN) code = EXIT_INCOMPLETE;
+    if (!saved) {
+        fflush(stdout);
+        fprintf(stderr, "The case report was NOT saved to %s\n", ctx->persistence_dir);
+    }
     return code;
 }
 

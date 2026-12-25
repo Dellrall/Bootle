@@ -72,6 +72,21 @@ class CliJsonTest(unittest.TestCase):
                 self.assertEqual(out.returncode, 1, path)
                 self.assertEqual(out.stdout, b"", path)
 
+    def test_unsaved_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.join(tmp, "root")
+            os.makedirs(os.path.join(root, "etc"))
+            with open(os.path.join(root, "etc", "ld.so.preload"), "w") as f:
+                f.write("/tmp/libevil.so\n")
+            os.makedirs(os.path.join(tmp, "cases"))
+            blocker = os.path.join(tmp, "file")
+            open(blocker, "w").close()
+            for report_dir, saved in ((os.path.join(tmp, "cases"), True), (os.path.join(blocker, "cases"), False)):
+                out = self.run_bootle("-c", "-s", root, "-p", report_dir)
+                last = out.stderr.decode().splitlines()[-1]
+                self.assertEqual("NOT saved to " + report_dir in last, not saved, out.stderr)
+                self.assertEqual(out.returncode, 1)  # findings keep their own exit status
+
     def test_storage_status_schema(self):
         out = self.run_bootle("--storage-status")
         self.assertEqual(out.returncode, 0, out.stderr)
