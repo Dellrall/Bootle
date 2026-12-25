@@ -96,11 +96,14 @@ delete() {
     local part; part=$(existing)
     [ -n "${part}" ] || die "no ${LABEL} partition on ${DISK}."
     lsblk -nro MOUNTPOINT "${part}" | grep -q . && die "${part} is in use; quit Bootle (F10, then Q) so it is locked first."
-    echo "This erases every report on ${part}. They cannot be recovered."
+    local luks=0; cryptsetup isLuks "${part}" && luks=1
+    if [ "${luks}" -eq 1 ]; then echo "This erases every report on ${part}. They cannot be recovered."
+    else echo "This removes every report on ${part}. They have no passphrase: recovery tools may still find them on the stick."; fi
     local ans; read -rp "Type DELETE to confirm: " ans
     [ "${ans}" = DELETE ] || die "cancelled; nothing changed."
     local num=${part##*[!0-9]}
-    wipefs -aq "${part}"  # removes the LUKS header, so the old key slots are gone too
+    [ "${luks}" -eq 0 ] || cryptsetup erase -q "${part}"  # wipefs clears only the magic: the key slots would survive
+    wipefs -aq "${part}"
     partx -d -n "${num}" "${DISK}"
     gpt -d "${num}"
     echo "Done: ${part} deleted; its space is free again."
