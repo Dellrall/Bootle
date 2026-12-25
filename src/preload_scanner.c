@@ -431,25 +431,70 @@ static void first_abs_path(const char *s, char *out, size_t out_len) {
     if (p) first_program(p, out, out_len);
 }
 
+typedef enum { NOT_INTERP, INTERP_SHELL, INTERP_PYTHON, INTERP_PERL, INTERP_SOURCE } interp_t;
+
 typedef struct {
     const char *p;
     bool cmd;   // next word is in command position
-    bool shell; // last command was sh/bash/dash, so its -c argument is a command too
+    interp_t interp; // last command runs a script
+    bool payload; // an -c came: the next argument is a shell command
+    int skip;     // option values before that
+    bool script;  // the word returned is the script an interpreter runs, not a program
 } cmd_iter_t;
 
-// Copies the next word in command position of a shell (or Exec=) command into out: the first word, the first after
-// ; & | ( ) { } or `, after VAR=val and wrappers (nohup, sudo, if, ...), and the -c payload of sh/bash/dash. Quotes are
-// dropped, so "/root/.acme.sh"/acme.sh is one word and sh -c '/tmp/.x' reaches /tmp/.x.
-// shortcut: no real shell quoting (a ';' inside quotes splits) and wrapper options (sudo -u x) are not skipped.
-static bool next_command_word(cmd_iter_t *it, char *out, size_t out_len) {
+static bool is_wrapper(const char *base) {
     static const char *const wrappers[] = { "exec", "nohup", "env", "nice", "setsid", "sudo", "command", "time",
                                             "if", "then", "else", "elif", "do", "while", "until", "!" };
+    for (size_t i = 0; i < sizeof(wrappers) / sizeof(wrappers[0]); i++)
+        if (strcmp(base, wrappers[i]) == 0) return true;
+    return false;
+}
+
+static interp_t interpreter(const char *base) {
+    if (strcmp(base, "sh") == 0 || strcmp(base, "bash") == 0 || strcmp(base, "dash") == 0) return INTERP_SHELL;
+    if (strcmp(base, ".") == 0 || strcmp(base, "source") == 0) return INTERP_SOURCE;
+    if (strncmp(base, "python", 6) == 0 && strspn(base + 6, "0123456789.") == strlen(base + 6)) return INTERP_PYTHON;
+    return strncmp(base, "perl", 4) == 0 && strspn(base + 4, "0123456789.") == strlen(base + 4) ? INTERP_PERL : NOT_INTERP;
+}
+
+// One argument of an interpreter. True when it is the script to run; options that hold the program text (python -c,
+// perl -e) or name a module end the search.
+static bool interpreter_arg(cmd_iter_t *it, const char *arg) {
+    if (it->skip > 0) {
+        it->skip--;
+    } else if (arg[0] == '-' || (arg[0] == '+' && it->interp == INTERP_SHELL)) {
+        if (arg[1] == '-') return false;  // --login, --norc, --
+        if (it->interp == INTERP_SHELL) {
+            it->payload |= strchr(arg, 'c') != NULL;
+            for (const char *o = arg; *o; o++) it->skip += *o == 'o' || *o == 'O';  // -euo pipefail, -O extglob
+        } else if (it->interp == INTERP_PYTHON) {
+            if (strcmp(arg, "-W") == 0 || strcmp(arg, "-X") == 0) it->skip = 1;
+            else if (arg[1] != 'W' && arg[1] != 'X' && strpbrk(arg, "cm")) it->interp = NOT_INTERP;
+        } else if (it->interp == INTERP_PERL) {
+            if (strcmp(arg, "-I") == 0) it->skip = 1;
+            else if (!strchr("IMmix", arg[1]) && strpbrk(arg, "eE")) it->interp = NOT_INTERP;
+        }
+    } else if (arg[0] && strcmp(arg, "<") != 0) {  // "sh < script" reads it from stdin
+        return true;
+    }
+    return false;
+}
+
+// Copies the next word in command position of a shell (or Exec=) command into out: the first word, the first after
+// ; & | ( ) { } or `, after VAR=val and wrappers (nohup, sudo, if, ...), and the -c payload of sh/bash/dash. The
+// script given to a shell, python, perl, "." or source comes too, with it->script set. Quotes are dropped, so
+// "/root/.acme.sh"/acme.sh is one word and sh -c '/tmp/.x' reaches /tmp/.x.
+// shortcut: no real shell quoting (a ';' inside quotes splits) and wrapper options (sudo -u x) are not skipped.
+static bool next_command_word(cmd_iter_t *it, char *out, size_t out_len) {
+    it->script = false;
     for (;;) {
         while (*it->p && (isspace((unsigned char)*it->p) || *it->p == '"' || *it->p == '\'')) it->p++;
         if (!*it->p) return false;
         if (strchr(";&|(){}`", *it->p)) {
             it->cmd = true;
-            it->shell = false;
+            it->interp = NOT_INTERP;
+            it->payload = false;
+            it->skip = 0;
             it->p++;
             continue;
         }
@@ -458,19 +503,24 @@ static bool next_command_word(cmd_iter_t *it, char *out, size_t out_len) {
             if (*it->p != '"' && *it->p != '\'' && n + 1 < out_len) out[n++] = *it->p;
         out[n] = '\0';
         if (!it->cmd) {
-            if (it->shell && strcmp(out, "-c") == 0) it->cmd = true;
-            if (out[0] != '-') it->shell = false;
-            continue;
+            if (it->interp == NOT_INTERP || !interpreter_arg(it, out)) continue;
+            bool payload = it->payload;
+            it->payload = false;
+            if (!payload) {
+                it->script = true;
+                if (out[0] == '<') memmove(out, out + 1, n);
+                it->interp = NOT_INTERP;
+                return true;
+            }
+            it->interp = NOT_INTERP;  // sh -c <command>: this word is in command position
         }
         size_t var = strspn(out, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_");
         if (var > 0 && !isdigit((unsigned char)out[0]) && out[var] == '=') continue;
         const char *slash = strrchr(out, '/');
         const char *base = slash ? slash + 1 : out;
-        bool wrapper = false;
-        for (size_t i = 0; i < sizeof(wrappers) / sizeof(wrappers[0]); i++) wrapper |= strcmp(base, wrappers[i]) == 0;
-        if (wrapper) continue;
-        it->cmd = false;
-        it->shell = strcmp(base, "sh") == 0 || strcmp(base, "bash") == 0 || strcmp(base, "dash") == 0;
+        it->cmd = is_wrapper(base);
+        if (it->cmd) continue;
+        it->interp = interpreter(base);
         return true;
     }
 }
@@ -498,15 +548,18 @@ static bool in_user_tool_dir(const char *w) {
 }
 
 // Reports cmd when a program it runs lives in a temp/hidden path or it pipes fetched code into a shell; MEDIUM when
-// every such program is in a home's tool folder. Only programs are path-checked: units and cron jobs pass /tmp and
-// dot-files as arguments all the time (rm -f /usr/lib/sysimage/rpm/.rebuilddb, find /tmp -delete). True when reported.
+// every such program is in a home's tool folder. Only programs and the scripts interpreters run are path-checked: units
+// and cron jobs pass /tmp and dot-files as arguments all the time (rm -f /usr/lib/sysimage/rpm/.rebuilddb,
+// find /tmp -delete). True when reported.
 static bool check_command(const char *rootfs, const char *file, const char *cmd, const char *threat_name,
                           const char *rule_id, const char *description, preload_scan_result_t *result) {
-    cmd_iter_t it = { cmd, true, false };
+    cmd_iter_t it = { .p = cmd, .cmd = true };
     char word[256], program[256] = "", tool[256] = "";
-    bool hit = false;
+    bool hit = false, sourced = false;
     while (!hit && next_command_word(&it, word, sizeof(word))) {
-        bool suspicious = is_suspicious_program(word);
+        // Jobs source dotfiles (. $HOME/.profile) all the time: only a temp path counts there.
+        bool suspicious = it.script && sourced ? is_temp_prefix(word) : is_suspicious_program(word);
+        sourced = it.interp == INTERP_SOURCE;
         if (suspicious && in_user_tool_dir(word)) {
             if (!tool[0]) snprintf(tool, sizeof(tool), "%s", word);
             continue;
@@ -812,12 +865,12 @@ static void pam_exec_args(const char *rootfs, const char *file, const char *p, p
         }
         if (opt) p += n;
     }
-    cmd_iter_t it = { p, true, false };
+    cmd_iter_t it = { .p = p, .cmd = true };
     char word[256], program[256] = "";
     bool plain = true;
     while (next_command_word(&it, word, sizeof(word))) {
         if (!program[0]) snprintf(program, sizeof(program), "%s", word);
-        plain &= is_system_bin(word) || strcspn(word, "/$`") == strlen(word);
+        plain &= it.script ? !is_suspicious_program(word) : is_system_bin(word) || strcspn(word, "/$`") == strlen(word);
     }
     if (!program[0]) return;
     report_program(rootfs, file, program, "PAM Exec Hook", "PERSIST_PAM_EXEC",
@@ -975,10 +1028,11 @@ static void modprobe_line(const char *rootfs, const char *file, const char *line
     const char *p = line + 7;
     while (*p && isspace((unsigned char)*p)) p++;
     while (*p && !isspace((unsigned char)*p)) p++; // module name
-    cmd_iter_t it = { p, true, false };
+    cmd_iter_t it = { .p = p, .cmd = true };
     char word[256], program[256] = "";
     bool noop = true, sys_only = true;
     while (next_command_word(&it, word, sizeof(word))) {
+        if (it.script) continue;  // a temp or hidden one is caught by is_suspicious_path below
         if (!program[0]) snprintf(program, sizeof(program), "%s", word);
         bool sys = is_system_bin(word);
         const char *slash = strrchr(word, '/');
@@ -1021,11 +1075,11 @@ static void udev_line(const char *rootfs, const char *file, const char *line, pr
         bool bad = is_suspicious_path(value);
         if (bad || (admin_dir && shell && strstr(value, " -c"))) {
             // An admin sh -c that only runs system or PATH commands (backlight, TLP: echo 1 > /sys/...) is MEDIUM.
-            cmd_iter_t it = { value, true, false };
+            cmd_iter_t it = { .p = value, .cmd = true };
             char word[256];
             bool plain = !bad && !runs_hidden_code(value);
             while (plain && next_command_word(&it, word, sizeof(word)))
-                plain = is_system_bin(word) || strcspn(word, "/$`") == strlen(word);
+                plain = it.script || is_system_bin(word) || strcspn(word, "/$`") == strlen(word);
             report_program(rootfs, file, program, "udev Event Execution Hook", "PERSIST_UDEV_RUN",
                            "udev rule runs a shell or a temp/hidden-path program as root on device events",
                            plain ? SEVERITY_MEDIUM : SEVERITY_CRITICAL, result);
