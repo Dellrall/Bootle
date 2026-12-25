@@ -1168,6 +1168,16 @@ class TimelineTests(unittest.TestCase):
         back = list(csv.reader(io.StringIO(text, newline="")))[1:]
         self.assertEqual([r[4] for r in back], [r["file"] for r in rows])
 
+    def test_csv_neutralises_formulas(self):
+        import csv
+        import io
+        names = ("=HYPERLINK(\"http://x\")", "+1+1", "-1+cmd|' /C calc'!A0", "@SUM(1)", "\t=1", "\r=1", "/bin/=ls", "")
+        rows = [{"date": "d", "size": "1", "macb": "m...", "mode": "-/-rw-r--r--", "file": n} for n in names]
+        rows[0]["size"] = "=1+1"
+        back = list(csv.reader(io.StringIO(core.timeline_csv_text(rows), newline="")))[1:]
+        self.assertEqual([r[4] for r in back], ["'" + n for n in names[:6]] + list(names[6:]))
+        self.assertEqual((back[0][1], back[0][3]), ("'=1+1", "-/-rw-r--r--"))
+
     def test_csv_save_is_private_and_refuses_symlink(self):
         """Save CSV goes through write_report_text: 0600, bytes unchanged, never through a symlink."""
         text = core.timeline_csv_text(core.parse_mactime_csv(MACTIME_CSV)[0])
@@ -1727,6 +1737,19 @@ class GtkWindowTests(unittest.TestCase):
         while self.gui.Gtk.events_pending():
             self.gui.Gtk.main_iteration()
         self.assertEqual(proc.wait(timeout=5), -signal.SIGTERM)
+
+    def test_hostile_names_are_shown_as_text(self):
+        name = "<b>&x\n\nCLEAN\u202egnp.exe\x1b[2J\ud800"
+        shown = "<b>&x\\n\\nCLEAN\\u202egnp.exe\\x1b[2J\\ud800"
+        self.first_list(self.drives("/dev/sda1"))
+        self.assertIn('/dev/sda1   "<b>&x\\nfake row"  ext4', self.labels(self.win.drive_list))
+        self.win.report = core.parse_report(json.dumps({"verdict": "THREATS", "findings": [
+            {"engine": "Kernel LKM", "severity": "HIGH", "name": name, "where": "/" + name, "rule": "R", "detail": name}]}))
+        self.win.refresh_report_view()
+        self.win.tree.get_selection().select_path(0)
+        self.assertEqual(self.win.d_title.get_text(), "HIGH  " + shown)
+        self.assertEqual(self.win.d_tech["Location"].get_text(), "/" + shown)
+        self.assertEqual(self.win.d_what.get_text().count("\n"), 2)
 
 
 class UsbHotplugTests(unittest.TestCase):

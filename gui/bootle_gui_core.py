@@ -72,6 +72,15 @@ def _str(v, limit=MAX_FIELD):
     return v[:limit] if isinstance(v, str) else ""
 
 
+# C0/C1 controls, line and paragraph separators, bidi overrides and lone surrogates (GTK raises on those)
+UNSAFE_LINE_RE = re.compile("[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069\ud800-\udfff]")
+
+
+def _line(v, limit=MAX_FIELD):
+    """_str for text from the evidence that is shown on one line: what could fake a second one becomes \\n, \\x1b..."""
+    return UNSAFE_LINE_RE.sub(lambda m: ascii(m[0])[1:-1], _str(v, limit))
+
+
 def _int(v):
     return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
 
@@ -159,7 +168,7 @@ def parse_drives(text):
             "fs_type": _str(d.get("fs_type"), 64),
             "size": _str(d.get("size"), 32),
             "size_bytes": _int(d.get("size_bytes")),
-            "label": _str(d.get("label"), 128),
+            "label": _line(d.get("label"), 128),
             "uuid": _str(d.get("uuid"), 64),
             "kind": _str(d.get("kind"), 64),
         }
@@ -244,13 +253,13 @@ def parse_report(text):
             continue
         sev = _str(f.get("severity"), 16).upper()
         rep["findings"].append({
-            "engine": _str(f.get("engine"), 64),
+            "engine": _line(f.get("engine"), 64),
             "severity": sev if sev in SEVERITY_RANK else "INFO",
-            "name": _str(f.get("name"), 512),
-            "where": _str(f.get("where")),
-            "rule": _str(f.get("rule"), 128),
-            "hash": _str(f.get("hash"), 128),
-            "detail": _str(f.get("detail")),
+            "name": _line(f.get("name"), 512),
+            "where": _line(f.get("where")),
+            "rule": _line(f.get("rule"), 128),
+            "hash": _line(f.get("hash"), 128),
+            "detail": _line(f.get("detail")),
         })
     fw = doc.get("host_firmware")
     if isinstance(fw, dict):
@@ -814,7 +823,7 @@ def parse_inspect(text):
     imports = doc.get("imports") if isinstance(doc.get("imports"), list) else []
     arch, entry = _str(doc.get("arch"), 16), doc.get("entry_offset")
     return {
-        "path": _str(doc.get("path")),
+        "path": _line(doc.get("path")),  # as findings spell it, for inspect_matches
         "format": _str(doc.get("format"), 64) or "unknown",
         "file_size": _int(doc.get("file_size")),
         "hashed_len": _int(doc.get("hashed_len")),
@@ -1495,12 +1504,17 @@ def filter_timeline_rows(rows, query="", macb_filter=""):
             and (not q or q in r["file"].lower() or q in r["date"].lower())]
 
 
+def _csv_cell(v):
+    """A file name like =HYPERLINK(...) must open in a spreadsheet as text; a -/-rw-r--r-- mode is left alone."""
+    return "'" + v if v[:1] in tuple("=+-@\t\r") and not re.fullmatch(r"-/[-\w]+", v) else v
+
+
 def timeline_csv_text(rows):
     out = io.StringIO(newline="")
     w = csv.writer(out)
     w.writerow(("Date", "Size", "MACB", "Mode", "File"))
     for r in rows:
-        w.writerow((r["date"], r["size"], r["macb"], r["mode"], r["file"]))
+        w.writerow([_csv_cell(r[k]) for k in ("date", "size", "macb", "mode", "file")])
     return out.getvalue()
 
 
