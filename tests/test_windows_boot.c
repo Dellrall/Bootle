@@ -431,6 +431,34 @@ static size_t ifeo_hive(const char *exe, const char *debugger) {
     return hv_root(&h, hv_key(&h, "ROOT", &ms, 1, NULL, 0));
 }
 
+/* As ifeo_hive, but the Debugger sits in a filter subkey, as UseFilter = 1 has it; none when debugger is NULL. */
+static size_t ifeo_filter_hive(const char *exe, const char *debugger) {
+    hv_t h;
+    hv_init(&h, g_hive, sizeof(g_hive));
+    uint32_t vals[] = { hv_string(&h, "FilterFullPath", "C:\\Windows\\System32\\sethc.exe"),
+                        debugger ? hv_string(&h, "Debugger", debugger) : 0 };
+    uint32_t f = hv_key(&h, "0", NULL, 0, vals, debugger ? 2 : 1), use = hv_dword(&h, "UseFilter", 1);
+    uint32_t sub = hv_key(&h, exe, &f, 1, &use, 1);
+    uint32_t ifeo = hv_key(&h, "Image File Execution Options", &sub, 1, NULL, 0);
+    uint32_t cv = hv_key(&h, "CurrentVersion", &ifeo, 1, NULL, 0);
+    uint32_t nt = hv_key(&h, "Windows NT", &cv, 1, NULL, 0);
+    uint32_t ms = hv_key(&h, "Microsoft", &nt, 1, NULL, 0);
+    return hv_root(&h, hv_key(&h, "ROOT", &ms, 1, NULL, 0));
+}
+
+static void test_ifeo_filter(void) {
+    TEST_START("test_ifeo_filter");
+    winboot_scan_result_t *r = calloc(1, sizeof(*r));
+    for (int bad = 0; bad < 2; bad++) {
+        put("WINDOWS/system32/config/SOFTWARE", g_hive,
+            ifeo_filter_hive("sethc.exe", bad ? "C:\\Windows\\System32\\cmd.exe" : NULL));
+        ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
+        ASSERT_TRUE(has_rule(r, "WIN_IFEO_ACCESSIBILITY", "sethc.exe") == (bad == 1), "Debugger in a filter subkey");
+    }
+    free(r);
+    TEST_PASS("test_ifeo_filter");
+}
+
 static bootle_severity_t rule_severity(const winboot_scan_result_t *r, const char *rule) {
     for (int i = 0; i < r->threats_detected; i++)
         if (strcmp(r->findings[i].rule_id, rule) == 0) return r->findings[i].severity;
@@ -986,6 +1014,7 @@ int main(void) {
     test_persistence();
     test_winlogon_entries();
     test_ifeo_sample();
+    test_ifeo_filter();
     test_suspect_command();
     test_long_run_name();
     test_long_values();
