@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Report storage**: creating `BOOTLE_DATA` in the default Copy to RAM mode no longer stops after partitioning, before the partition is formatted.
 - **RAID**: read-only assembly works; every attempt failed because mdadm refused one of the options, and on the live USB the array's name never appeared.
 - **Unplug and clone notices**: the GUI and TUI show them again in the default Copy to RAM mode, where the RAM copy's mount name was taken for the USB's.
+- **Unread Windows and EFI files no longer end in `CLEAN`**: missing or damaged registry hives, drivers with very long names, and EFI files or folders that do not open or lie over 32 folders deep make the scan `INCOMPLETE`.
+- **Ordinary Windows updaters no longer give `THREATS`**: a scheduled task that only runs a program under AppData or ProgramData is MEDIUM.
+- **NTFS undelete skips compressed and encrypted files** instead of writing their raw clusters out as the file.
 
 ### Security
 - **Persistent-memory disks (`/dev/pmem*`) are write-blocked** from the moment they appear, like every other disk.
@@ -32,10 +35,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A live system that fails its own integrity check can no longer report `CLEAN`**: a SquashFS mismatch was only written to a file nobody read. Now every engine is set to `ERROR` with a request to write the USB again, also when the reference hash is missing.
 - **An old signed rule pack no longer overrides newer rules**: the highest validly signed version is loaded, with a warning when `/persistence/rules` holds an older copy, and `--import-rules` refuses a pack older than the installed one.
 - **Hostile text stays text**: C1 terminal escapes are removed from Volatility rows, control characters in file names are shown escaped in the GUI, and spreadsheet formulas are neutralised in the timeline CSV.
+- **MBR gap payloads can no longer hide** behind a tiny decoy partition, past sector 2047, or behind a copied GRUB or Syslinux header. A gap over 64 MiB makes the scan `INCOMPLETE`.
+- **Crafted EFI files and registry hives no longer stall a scan**: overlapping PE sections are rejected before hashing, and the work per hive is bounded.
+- **More Windows persistence is recognised**: abbreviated PowerShell switches, script hosts with user-writable paths, UTF-16BE and entity-encoded task XML, commands past 511 characters, and IFEO debuggers behind `UseFilter`.
 
 ### Changed
 - **`setup_usb.sh` writes the ISO as is and adds the report partition after it**: its sticks now boot on legacy BIOS as well as UEFI, are recognised as the boot stick in RAM mode, and need less space. Both `setup_usb.sh` and `F4` start the report partition on a 1 MiB boundary.
 - **Releases are tested before they are published**: the ISO workflow runs `make test` and `make zoo` first.
+
+### Added
+- **`UEFI_LOADER_UNKNOWN_SIGNER`**: a later-stage EFI loader signed by neither Microsoft nor a distro whose shim is on the ESP is reported as MEDIUM (LOW for OEM tools).
 
 ## [1.17.2] - 2026-12-16
 
