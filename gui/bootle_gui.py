@@ -528,6 +528,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         self._foreign_dev = None
         self._pending_drive_refresh = False
         self._keep_dev = None
+        self._drives_gen = 0
         self._hotplug_timer = None
         self._usb_stop = threading.Event()
         self.set_icon_name("security-high")
@@ -957,11 +958,8 @@ class BootleWindow(Gtk.ApplicationWindow):
         return c
 
     def refresh_drives(self):
-        d = self.selected_drive()
-        self._keep_dev = d["dev"] if d else None
-        for r in self.drive_list.get_children():
-            self.drive_list.remove(r)
-        self.drive_list.set_placeholder(label("Looking for drives...", css="muted", wrap=True))
+        self._drives_gen += 1
+        gen = self._drives_gen
 
         def work():
             out = subprocess.run(core.build_list_drives_args(self.bootle, self.mock), capture_output=True,
@@ -971,9 +969,16 @@ class BootleWindow(Gtk.ApplicationWindow):
             except core.BootleDataError:
                 raise core.BootleDataError("this bootle build cannot list drives (--list-drives); "
                                           "use Scan Folder... or the TUI") from None
-        in_thread(work, self.on_drives)
+        in_thread(work, lambda res: self.on_drives(res, gen))
 
-    def on_drives(self, res):
+    def on_drives(self, res, gen):
+        if gen != self._drives_gen:  # a later refresh is on its way
+            return
+        d = self.selected_drive()
+        if d:
+            self._keep_dev = d["dev"]
+        for r in self.drive_list.get_children():
+            self.drive_list.remove(r)
         if isinstance(res, Exception):
             msg = res if isinstance(res, core.BootleDataError) else "could not run bootle: %s" % res
             ph = label("No drives: %s" % msg, css="muted", wrap=True)
@@ -991,7 +996,7 @@ class BootleWindow(Gtk.ApplicationWindow):
                 self._live["live_disk"] = d["dev"]  # toram often leaves /run/live/medium unmounted
         self.drive_list.show_all()
         keep = next((i for i, d in enumerate(res) if d["dev"] == self._keep_dev), None)
-        pick = keep if keep is not None else rec
+        pick = rec if self._keep_dev is None else keep  # a drive that is gone is never swapped for another one
         if pick is not None and not self.scan_dir:
             self.drive_list.select_row(self.drive_list.get_row_at_index(pick))
         self.update_target()
