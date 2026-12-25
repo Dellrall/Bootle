@@ -452,7 +452,8 @@ or
 during boot: swaps in another kernel. MEDIUM: kdump and fast-reboot setups
 load their kernel the same way.
 .PP
-A malformed, truncated or unrecognised image, or one larger than 512 MiB,
+A malformed, truncated or unrecognised image, one with data after a compressed
+archive that could not be read, or one larger than 512 MiB,
 is not a finding: it makes the
 engine
 .B FAILED

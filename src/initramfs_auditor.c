@@ -265,6 +265,22 @@ static bootle_error_t parse_cpio_archive(const uint8_t *buf, size_t len, size_t 
     }
 }
 
+/* bzip2 exits 0 on data after its stream (gzip, zstd, xz and lz4 fail), so its stream is cut out first. The footer magic
+ * sits at any bit offset, a CRC follows, then padding to a byte. A chance match inside a block cuts too early, which bzip2
+ * refuses. */
+size_t initramfs_bzip2_len(const uint8_t *buf, size_t len) {
+    uint64_t w = 0;
+    for (size_t i = 0; i < len; i++) {
+        w = (w << 8) | buf[i];
+        for (unsigned pad = 8; i >= 6 && pad-- > 0;) {
+            if (((w >> pad) & 0xFFFFFFFFFFFFULL) != 0x177245385090ULL) continue;
+            size_t end = i + 1 + 4;  // the CRC keeps the bit offset, so it ends in the 4th byte on
+            return end < len ? end : len;
+        }
+    }
+    return len;
+}
+
 /* Forking a decompressor per module copies the page tables of a 300 MiB image each time (30 ms); the children never read
  * it, so MADV_DONTFORK leaves its whole pages out. MADV_DOFORK before the memory goes back to malloc. */
 static void image_fork_advice(uint8_t *buf, size_t len, int advice) {
@@ -275,6 +291,7 @@ static void image_fork_advice(uint8_t *buf, size_t len, int advice) {
 /* Walk concatenated segments: newc archives, zero padding, and a trailing compressed archive (as the kernel does). */
 static bootle_error_t audit_segments(const uint8_t *buf, size_t len, int depth, lkm_audit_t *mods, initramfs_scan_result_t *result) {
     size_t off = 0;
+    int packed = 0;
     while (off < len) {
         if (buf[off] == 0) {
             off++;
@@ -314,10 +331,16 @@ static bootle_error_t audit_segments(const uint8_t *buf, size_t len, int depth, 
             return BOOTLE_ERR_CORRUPT_DATA;
         }
 
-        // shortcut: the decompressor consumes the whole remainder, so segments after a compressed one are not split out; upgrade if such images appear.
+        if (++packed > CPIO_MAX_SEGMENTS) {
+            LOG_ERROR("Initramfs exceeds %d compressed segments", CPIO_MAX_SEGMENTS);
+            return BOOTLE_ERR_CORRUPT_DATA;
+        }
+
+        // shortcut: only data after a bzip2 stream is audited; after another codec the tool fails and so does the audit.
+        size_t seg = strcmp(codec->name, "bzip2") == 0 ? initramfs_bzip2_len(buf + off, len - off) : len - off;
         uint8_t *plain = NULL;
         size_t plain_len = 0;
-        bootle_error_t err = disk_exec_capture(codec->argv, buf + off, len - off, &plain, &plain_len, INITRD_DECOMP_CAP);
+        bootle_error_t err = disk_exec_capture(codec->argv, buf + off, seg, &plain, &plain_len, INITRD_DECOMP_CAP);
         if (err == BOOTLE_ERR_NOT_FOUND) {
             LOG_ERROR("Decompressor '%s' not available; cannot audit %s-compressed initramfs segment", codec->argv[0], codec->name);
             return err;
@@ -331,7 +354,8 @@ static bootle_error_t audit_segments(const uint8_t *buf, size_t len, int depth, 
         err = audit_segments(plain, plain_len, depth + 1, mods, result);
         image_fork_advice(plain, plain_len, MADV_DOFORK);
         free(plain);
-        return err;
+        if (err != BOOTLE_OK) return err;
+        off += seg;
     }
     return BOOTLE_OK;
 }

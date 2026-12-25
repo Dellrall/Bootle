@@ -207,6 +207,54 @@ static void test_nested_compression_rejected(void) {
     TEST_PASS("test_nested_compression_rejected");
 }
 
+/* Data after a compressed archive is audited (bzip2) or fails the audit (the others), never dropped. */
+static void test_data_after_compressed_segment(void) {
+    TEST_START("test_data_after_compressed_segment");
+    static uint8_t good[CPIO_BUF_CAP], evil[CPIO_BUF_CAP], img[CPIO_BUF_CAP * 4];
+    size_t good_len = cpio_build(good, "init", "#!/bin/sh\nexec /sbin/init\n", 26);
+    size_t evil_len = cpio_build(evil, "init", G_MALICIOUS_INIT, strlen(G_MALICIOUS_INIT));
+    static const char *const tools[] = { "bzip2", "gzip", "xz", "zstd" };
+    for (size_t t = 0; t < sizeof(tools) / sizeof(tools[0]); t++) {
+        if (!tool_available(tools[t])) continue;
+        bool bz = t == 0;
+        uint8_t *a = NULL, *b = NULL;
+        size_t a_len = 0, b_len = 0;
+        ASSERT_INT_EQ(compress_with(tools[t], good, good_len, &a, &a_len), BOOTLE_OK, "compress benign");
+        ASSERT_INT_EQ(compress_with(tools[t], evil, evil_len, &b, &b_len), BOOTLE_OK, "compress evil");
+        initramfs_scan_result_t res;
+        memset(img, 0, sizeof(img));
+        memcpy(img, a, a_len);
+        size_t pad = align4(a_len);
+        if (bz) {
+            ASSERT_INT_EQ((int)initramfs_bzip2_len(img, sizeof(img)), (int)a_len, "Stream end found");
+            ASSERT_INT_EQ(initramfs_audit_buffer(img, pad + 512, &res), BOOTLE_OK, "Zero padding is fine");
+            ASSERT_INT_EQ(res.threats_detected, 0, "Benign image is clean");
+        }
+
+        memcpy(img + pad, evil, evil_len);  // a plain archive after it
+        bootle_error_t err = initramfs_audit_buffer(img, pad + evil_len, &res);
+        ASSERT_INT_EQ(err, bz ? BOOTLE_OK : BOOTLE_ERR_CORRUPT_DATA, tools[t]);
+        if (bz) ASSERT_TRUE(res.segments_parsed == 2 && res.threats_detected > 0, "Archive after bzip2 is audited");
+
+        if (bz) {
+            memcpy(img + a_len, b, b_len);  // a compressed one
+            ASSERT_INT_EQ(initramfs_audit_buffer(img, a_len + b_len, &res), BOOTLE_OK, "Second bzip2 archive");
+            ASSERT_TRUE(res.threats_detected > 0, "Second bzip2 archive is audited");
+        }
+        memcpy(img + a_len, "JUNKJUNK", 8);
+        ASSERT_INT_EQ(initramfs_audit_buffer(img, a_len + 8, &res), BOOTLE_ERR_CORRUPT_DATA, "Junk fails the audit");
+        free(a);
+        free(b);
+    }
+    static const uint8_t empty[14] = { 'B', 'Z', 'h', '9', 0x17, 0x72, 0x45, 0x38, 0x50, 0x90, 0, 0, 0, 0 };
+    if (tool_available("bzip2")) {
+        initramfs_scan_result_t res;
+        for (size_t i = 0; i < 65; i++) memcpy(img + i * 14, empty, 14);
+        ASSERT_INT_EQ(initramfs_audit_buffer(img, 65 * 14, &res), BOOTLE_ERR_CORRUPT_DATA, "Endless tiny streams stop");
+    }
+    TEST_PASS("test_data_after_compressed_segment");
+}
+
 static void test_exec_capture_output_cap(void) {
     TEST_START("test_exec_capture_output_cap");
     if (!tool_available("head")) return;
@@ -509,6 +557,7 @@ int main(void) {
     test_padded_line_detected();
     test_fetch_needs_shell_pipe();
     test_nested_compression_rejected();
+    test_data_after_compressed_segment();
     test_yara_on_elf_entry();
     test_exec_capture_output_cap();
     test_exec_capture_sandboxed();

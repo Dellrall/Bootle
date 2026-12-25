@@ -443,6 +443,11 @@ static void target_initramfs(const uint8_t *buf, size_t len) {
     (void)initramfs_audit_buffer(buf, len, &res);
 }
 
+static void target_bzip2_len(const uint8_t *buf, size_t len) {
+    size_t n = initramfs_bzip2_len(buf, len);
+    if (n > len || (len > 0 && n == 0)) abort();
+}
+
 /* ---- Tests: each asserts its seed parses deeply, then fuzzes it ---- */
 
 static baseline_t g_baseline;
@@ -870,6 +875,13 @@ static void test_fuzz_initramfs_parser(void) {
 
     fuzz_seed_t seed = {g_seed_a, len, hot, nhot};
     ASSERT_TRUE(fuzz_run(target_initramfs, &seed, 1, 0x853C49E6748FEA9BULL), "Initramfs fuzz run");
+
+    // An empty bzip2 stream with a second one after it.
+    static const uint8_t bz[28] = { 'B', 'Z', 'h', '9', 0x17, 0x72, 0x45, 0x38, 0x50, 0x90, 0, 0, 0, 0,
+                                    'B', 'Z', 'h', '9', 0x17, 0x72, 0x45, 0x38, 0x50, 0x90, 0, 0, 0, 0 };
+    ASSERT_INT_EQ((int)initramfs_bzip2_len(bz, sizeof(bz)), 14, "bzip2 seed ends at its footer");
+    fuzz_seed_t bz_seed = {bz, sizeof(bz), NULL, 0};
+    ASSERT_TRUE(fuzz_run(target_bzip2_len, &bz_seed, 1, 0xE7037ED1A0B428DBULL), "bzip2 end fuzz run");
     TEST_PASS("test_fuzz_initramfs_parser");
 }
 
