@@ -1099,8 +1099,7 @@ static bool vol_row(jp_t *p, vol_ctx_t *c) {
     }
     if (r != 0) return false;
     if (handler && !unknown) return true;
-    for (char *s = row.detail; *s; s++)    /* hostile memory: no terminal escapes */
-        if ((unsigned char)*s < 0x20 || *s == 0x7f) *s = '?';
+    str_scrub_controls(row.detail);    /* hostile memory: no terminal escapes */
     c->flagged++;
     if (c->count < c->max) c->out[c->count++] = row;
     return true;

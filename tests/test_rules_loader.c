@@ -304,6 +304,9 @@ static void test_volatility(void) {
     ASSERT_INT_EQ(rules_parse_volatility(json, sizeof(json) - 1, one, 3, &n), BOOTLE_OK, "parsed again");
     ASSERT_TRUE(strchr(one[2].detail, 0x1b) == NULL && strstr(one[2].detail, "diamorphine?[2J") != NULL,
                 "control bytes replaced");
+    static const char c1[] = "[{\"Name\": \"a\\u009b2Jb\x9b" "2Jc\\u00e9\"}]"; /* CSI as an escape and as a bare byte */
+    ASSERT_INT_EQ(rules_parse_volatility(c1, sizeof(c1) - 1, one, 3, &n), BOOTLE_OK, "C1 row parsed");
+    ASSERT_STR_EQ(one[0].detail, "Name=a??2Jb?2Jc\xc3\xa9", "C1 controls replaced, UTF-8 text kept");
     TEST_PASS("test_volatility");
 }
 
