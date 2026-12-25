@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **NTFS undelete skips compressed and encrypted files** instead of writing their raw clusters out as the file.
 - **Unread Linux files no longer end in `CLEAN`**: kernel modules that are too large, damaged or unreadable, `/usr/bin` programs over 64 MiB, symbol tables that are cut short, and a package database that lists no packages.
 - **Stock Arch no longer gives `THREATS`**: its `system-services` PAM stack is MEDIUM.
-- **Faster Linux scans**: kernel modules are inspected on up to 8 CPU cores, config files with very long lines are read in linear time, and packaged files over 1 GiB are compared by size instead of hashed.
+- **Faster Linux scans**: kernel modules, in `/lib/modules` and inside an initramfs, are inspected on up to 8 CPU cores, config files with very long lines are read in linear time, and packaged files over 1 GiB are compared by size instead of hashed.
 
 ### Security
 - **Persistent-memory disks (`/dev/pmem*`) are write-blocked** from the moment they appear, like every other disk.

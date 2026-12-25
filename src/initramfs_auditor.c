@@ -170,22 +170,27 @@ typedef struct {
     int signed_count;
     int unsigned_count;
     char unsigned_paths[MAX_INITRAMFS_THREATS][256];
-    kernel_scan_result_t lkm; /* findings of the module being inspected */
+    unsigned missing_tools;
+    int job_count;
+    kernel_lkm_job_t jobs[KERNEL_LKM_BATCH]; /* modules waiting for inspection; their bytes stay in the image buffer */
 } lkm_audit_t;
 
-static void audit_module(const char *name, const uint8_t *data, size_t len, lkm_audit_t *mods, initramfs_scan_result_t *result) {
-    kernel_scan_result_t *k = &mods->lkm;
-    k->threats_detected = 0;
-    bool is_signed = false;
-    char sha256[65] = "";
-    if (kernel_inspect_lkm_buffer(name, data, len, k, &is_signed, sha256) != BOOTLE_OK) result->files_unreadable++;
-    for (int i = 0; i < k->threats_detected && i < MAX_KERNEL_THREATS; i++)
-        add_initramfs_threat(result, k->findings[i].severity, name, k->findings[i].threat_name, k->findings[i].detection_rule,
-                             0, k->findings[i].description);
-    if (!sha256[0]) return;
-    if (is_signed) mods->signed_count++;
-    else if (mods->unsigned_count++ < MAX_INITRAMFS_THREATS)
-        snprintf(mods->unsigned_paths[mods->unsigned_count - 1], sizeof(mods->unsigned_paths[0]), "%s", name);
+/* Inspect the queued modules. Runs before the image buffer they point into is freed. */
+static void audit_modules(lkm_audit_t *mods, initramfs_scan_result_t *result) {
+    kernel_inspect_lkm_jobs(mods->jobs, mods->job_count, &mods->missing_tools);
+    for (int j = 0; j < mods->job_count; j++) {
+        const kernel_lkm_job_t *job = &mods->jobs[j];
+        const kernel_scan_result_t *k = &job->found;
+        if (job->err != BOOTLE_OK) result->files_unreadable++;
+        for (int i = 0; i < k->threats_detected && i < MAX_KERNEL_THREATS; i++)
+            add_initramfs_threat(result, k->findings[i].severity, job->path, k->findings[i].threat_name,
+                                 k->findings[i].detection_rule, 0, k->findings[i].description);
+        if (!job->sha256[0]) continue;
+        if (job->is_signed) mods->signed_count++;
+        else if (mods->unsigned_count++ < MAX_INITRAMFS_THREATS)
+            snprintf(mods->unsigned_paths[mods->unsigned_count - 1], sizeof(mods->unsigned_paths[0]), "%s", job->path);
+    }
+    mods->job_count = 0;
 }
 
 static void flush_unsigned(const lkm_audit_t *mods, initramfs_scan_result_t *result) {
@@ -250,7 +255,11 @@ static bootle_error_t parse_cpio_archive(const uint8_t *buf, size_t len, size_t 
         int n = 0;
         bool regular = (fields[1] & 0170000U) == 0100000U;
         if (regular && filesize > 0 && kernel_is_module_name(file_name)) {
-            audit_module(file_name, data, filesize, mods, result);  // runs YARA too
+            kernel_lkm_job_t *job = &mods->jobs[mods->job_count++];  // YARA runs on it there
+            job->path = file_name;
+            job->data = data;
+            job->len = filesize;
+            if (mods->job_count == KERNEL_LKM_BATCH) audit_modules(mods, result);
         } else if (filesize >= 4 && memcmp(data, "\x7f" "ELF", 4) == 0 &&
             yara_scan_buffer(data, filesize, m, YARA_MAX_MATCHES, &n) != BOOTLE_OK) {
             result->files_unreadable++;
@@ -321,6 +330,7 @@ static bootle_error_t audit_segments(const uint8_t *buf, size_t len, int depth, 
             }
             size_t consumed = 0;
             bootle_error_t err = parse_cpio_archive(buf + off, len - off, off, mods, result, &consumed);
+            audit_modules(mods, result);
             if (err != BOOTLE_OK) return err;
             result->segments_parsed++;
             off += consumed;

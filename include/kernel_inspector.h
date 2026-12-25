@@ -56,6 +56,26 @@ bool kernel_is_module_name(const char *name);
 bootle_error_t kernel_inspect_lkm_buffer(const char *ko_path, const uint8_t *data, size_t len, kernel_scan_result_t *result,
                                          bool *is_signed, char sha256[65]);
 
+#define KERNEL_LKM_BATCH 64
+
+/** One module of a batch: the caller sets the first three fields, the inspection the others. */
+typedef struct {
+    const char *path;    /**< names the module; its suffix selects the decompressor */
+    const uint8_t *data; /**< the module's bytes, or NULL to read them from path */
+    size_t len;
+
+    bootle_error_t err; /**< as from kernel_inspect_lkm_buffer() */
+    bool is_signed;
+    char sha256[65]; /**< of the unpacked module; empty when it could not be parsed */
+    kernel_scan_result_t found;
+} kernel_lkm_job_t;
+
+/**
+ * @brief Inspect a batch of modules on several CPU cores. Each job has its own result, so nothing depends on timing.
+ * @param missing_tools Decompressors found absent, kept between batches (0 at first): their modules are not tried again.
+ */
+void kernel_inspect_lkm_jobs(kernel_lkm_job_t *jobs, int count, unsigned *missing_tools);
+
 /**
  * @brief Recursively scan a target /lib/modules/ directory.
  * @param root Target root that module symlinks resolve inside; NULL uses @p lib_modules_dir.
