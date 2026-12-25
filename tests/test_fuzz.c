@@ -768,6 +768,23 @@ static void test_fuzz_gap_auditor(void) {
 
     fuzz_seed_t seed = {g_seed_a, len, hot, 4};
     ASSERT_TRUE(fuzz_run(target_gap, &seed, 1, 0xBF58476D1CE4E5B9ULL), "Gap fuzz run");
+
+    // The same gap behind a GRUB diskboot sector (block list at its end) and a Syslinux one (sector counts after the magic).
+    static const char *const heads[] = { "\x52\x56\xBE\x1B\x81\xE8\x39\x01\x5E\xBF\xF4\x81",
+                                         "\r\nSYSLINUX 6.04 \0\r\n\x1a\0\0\0\0\xFE\x02\xB2\x3E" "id#1\x01\0\x01" };
+    static const size_t head_len[] = { 12, 35 };
+    static const fuzz_region_t hot_loader[][1] = {{{0x1DC, 36}}, {{24, 12}}};
+    for (size_t i = 0; i < 2; i++) {
+        (void)build_gap(g_seed_a);
+        memset(g_seed_a, 0, 512);
+        memcpy(g_seed_a, heads[i], head_len[i]);
+        if (i == 0) memcpy(g_seed_a + 0x1F4, "\x02\0\0\0\0\0\0\0\x01\0\x20\x08", 12);
+        memset(&res, 0, sizeof(res));
+        ASSERT_INT_EQ(mbr_audit_gap_buffer(g_seed_a, len, 1, "/dev/fuzz_disk", &res), BOOTLE_OK, "Loader seed audits");
+        ASSERT_TRUE(res.mbr_info.has_mbr_gap_payload, "Code behind the loader is seen");
+        fuzz_seed_t loader = {g_seed_a, len, hot_loader[i], 1};
+        ASSERT_TRUE(fuzz_run(target_gap, &loader, 1, 0x2B992DDFA23249D6ULL + i), "Loader gap fuzz run");
+    }
     TEST_PASS("test_fuzz_gap_auditor");
 }
 

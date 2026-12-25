@@ -20,6 +20,8 @@ extern "C" {
 #define MBR_PARTITION_COUNT 4
 #define MBR_SIGNATURE_OFFSET 510
 #define MBR_BOOT_SIGNATURE 0xAA55 // Little-endian 0x55, 0xAA
+#define MBR_TRACK_SECTORS 2048u   // 1 MiB: where partitioners put the first partition
+#define MBR_GAP_MAX_LBA 131072u   // 64 MiB: a longer gap is audited up to here and reported as incomplete
 
 typedef enum {
     BOOTLOADER_UNKNOWN = 0,
@@ -115,6 +117,7 @@ bootle_error_t mbr_audit_vbr_buffer(const uint8_t *buffer, size_t len, uint64_t 
 
 /**
  * @brief Audit the unpartitioned MBR gap (Track 0 slack space) between sector 1 and first partition.
+ *        The sectors a GRUB core.img or Syslinux stage at its start names as its own are skipped, not what follows.
  * @param gap_data Pointer to buffer containing raw gap sectors.
  * @param gap_len Length of buffer in bytes.
  * @param start_lba First LBA of the gap (normally 1).

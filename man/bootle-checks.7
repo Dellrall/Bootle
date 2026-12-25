@@ -58,10 +58,16 @@ edited by hand or by malware.
 More than one partition is marked bootable. Legal for some old tools, but
 also a way to redirect booting.
 .TP
-.BR MBR_GAP_ANOMALOUS_PAYLOAD " (HIGH; MEDIUM behind a VeraCrypt/TrueCrypt MBR)"
-The sectors between the MBR and the first partition hold data that is neither
-zero nor a known GRUB or Syslinux stage. Bootkits hide their second stage
-here. VeraCrypt and TrueCrypt system encryption keep their loader here too:
+.BR MBR_GAP_ANOMALOUS_PAYLOAD " (HIGH; MEDIUM where a legitimate setup leaves such data)"
+The sectors between the MBR and the first partition hold boot code or packed
+data that is not part of a known GRUB or Syslinux stage. Bootkits hide their
+second stage here. Of GRUB's core.img only the sectors in its own block list
+are trusted, of Syslinux only the sector count in its header. Packed data
+behind them is MEDIUM, as an older, larger core.img leaves its end there; boot
+code behind them is HIGH. Data past LBA 2047 is MEDIUM, as a deleted partition
+leaves it, and is reported once. A partition entry under 1 MiB does not end
+the gap; if all are that small, the largest one does. A gap is read up to 64 MiB; a longer
+one makes the scan INCOMPLETE. VeraCrypt and TrueCrypt system encryption keep their loader here too:
 behind an MBR that carries their boot loader string the finding is MEDIUM;
 confirm the disk is encrypted with them.
 .TP
