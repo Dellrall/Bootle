@@ -2,13 +2,16 @@
  * @file test_forensic_scan.c
  * @brief Unit tests for the scan orchestrator: honest statuses and verdicts.
  */
+#define _GNU_SOURCE
 #include "test_framework.h"
 #include "forensic_scan.h"
 #include "hive_fixture.h"
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <sched.h>
 #include <string.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -752,6 +755,27 @@ static void test_unresolvable_modules_dir(void) {
     TEST_PASS("test_unresolvable_modules_dir");
 }
 
+/* A live system that failed its own integrity check never reports an engine as OK. Root only: needs a private /run. */
+static void test_tampered_live_system(void) {
+    TEST_START("test_tampered_live_system");
+    if (geteuid() != 0 || unshare(CLONE_NEWNS) != 0 || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0 ||
+        mount("t", "/run", "tmpfs", 0, NULL) != 0) {
+        printf("    note: needs root, skipped\n");
+        TEST_PASS("test_tampered_live_system");
+        return;
+    }
+    forensic_scan_report_t *r = calloc(1, sizeof(*r));
+    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTLE_OK, "Scan must run");
+    ASSERT_INT_EQ(r->status[SCAN_MOD_KERNEL], SCAN_STATUS_OK, "Sound live system: OK");
+    ASSERT_INT_EQ(system("touch /run/bootle-squashfs.tampered"), 0, "flag file");
+    ASSERT_INT_EQ(forensic_scan_run(NULL, g_root, NULL, NULL, NULL, NULL, r), BOOTLE_OK, "Scan must run");
+    for (int i = 0; i < SCAN_MOD_COUNT; i++) ASSERT_TRUE(r->status[i] != SCAN_STATUS_OK, "No engine counts as run");
+    ASSERT_TRUE(r->verdict != SCAN_VERDICT_CLEAN, "Never CLEAN");
+    free(r);
+    umount("/run");
+    TEST_PASS("test_tampered_live_system");
+}
+
 int main(void) {
     printf("\n--- Running Forensic Scan Orchestrator Tests ---\n");
     if (!mkdtemp(g_root)) {
@@ -783,6 +807,7 @@ int main(void) {
     test_target_os_linux();
     test_target_os_windows();
     test_host_profile();
+    test_tampered_live_system();
     char cmd[128];
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", g_root);
     if (system(cmd) != 0) fprintf(stderr, "warning: cleanup of %s failed\n", g_root);

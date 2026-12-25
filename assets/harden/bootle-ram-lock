@@ -77,9 +77,10 @@ mount -o remount,bind,noexec,nosuid,nodev /tmp 2>/dev/null || true
 mount -o remount,bind,noexec,nosuid,nodev /dev/shm 2>/dev/null || true
 
 sfs=/run/live/medium/live/filesystem.squashfs
-if mountpoint -q /run/live/medium && [ -f /run/bootle-squashfs.sha256 ] && [ -f "$sfs" ]; then
-    want=$(cut -d ' ' -f 1 /run/bootle-squashfs.sha256)
-    got=$(sha256sum "$sfs" | cut -d ' ' -f 1)
+# No reference hash or no SquashFS is a failed check too: forensic_scan.c reads .tampered and reports no engine as OK.
+if mountpoint -q /run/live/medium; then
+    want=$(cut -d ' ' -f 1 /run/bootle-squashfs.sha256 2>/dev/null)
+    got=$(sha256sum "$sfs" 2>/dev/null | cut -d ' ' -f 1)
     if [ -n "$want" ] && [ "$want" = "$got" ]; then
         echo "$got  $sfs" > /run/bootle-squashfs.verified
     else
