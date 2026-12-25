@@ -422,12 +422,16 @@ static void test_unsigned_flood_keeps_high(void) {
         printf("    [SKIP] objcopy or /bin/true unavailable\n");
         return;
     }
-    static kernel_scan_result_t res;
+    static kernel_scan_result_t res, again;
     snprintf(cmd, sizeof(cmd), "cd %s && mv b.ko 6.1/kernel/evil.ko", dir);
     for (int evil = 0; evil < 2; evil++) {
         memset(&res, 0, sizeof(res));
         ASSERT_INT_EQ(kernel_inspect_directory(dir, dir, &res), BOOTLE_OK, "Walk ok");
         ASSERT_INT_EQ(res.threats_detected, 70 + evil, "Findings past the table are counted");
+        ASSERT_INT_EQ(res.modules_scanned, 72, "Every queued module is inspected");
+        memset(&again, 0, sizeof(again));
+        kernel_inspect_directory(dir, dir, &again);
+        ASSERT_TRUE(memcmp(&res, &again, sizeof(res)) == 0, "Threads do not change the findings or their order");
         int high = 0;
         for (int i = 0; i < MAX_KERNEL_THREATS; i++) high += res.findings[i].severity >= SEVERITY_HIGH;
         ASSERT_INT_EQ(high, evil, "Only the in-tree module is HIGH, and it is kept");
