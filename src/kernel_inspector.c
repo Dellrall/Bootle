@@ -107,28 +107,38 @@ static bootle_error_t read_regular_capped(const char *path, size_t cap, bootle_e
 /* Directory walk state: unsigned modules are held back until we know whether their kernel signs modules at all.
  * Each /lib/modules/<kver>/ is one kernel and is judged alone; files directly under /lib/modules form one more group. */
 typedef struct {
-    char root[PATH_MAX];    /* target root: module symlinks resolve inside it, as the target's own kernel would */
-    unsigned missing_tools; /* bitmask over G_LKM_CODECS of decompressors found absent */
-    bool out_of_tree;       /* the module being inspected sits in an out-of-tree dir of its kver */
     int signed_count;
     int unsigned_count;
     char unsigned_paths[LKM_UNSIGNED_CAP][256];
     char unsigned_sha[LKM_UNSIGNED_CAP][65];
     bool unsigned_oot[LKM_UNSIGNED_CAP];
+} lkm_group_t;
+
+#define LKM_LINKED_DIRS_CAP 64
+
+typedef struct {
+    char root[PATH_MAX];    /* target root: module symlinks resolve inside it, as the target's own kernel would */
+    char base[PATH_MAX];    /* the modules dir itself: links back into it are walked by their real path */
+    unsigned missing_tools; /* bitmask over G_LKM_CODECS of decompressors found absent */
+    bool out_of_tree;       /* the module being inspected sits in an out-of-tree dir of its kver */
+    lkm_group_t *group;     /* the kernel being walked */
+    int linked_count;       /* symlinked dirs already walked: a link cycle ends at the second visit */
+    struct { dev_t dev; ino_t ino; } linked[LKM_LINKED_DIRS_CAP];
 } lkm_walk_t;
 
 static void note_signature(lkm_walk_t *w, const char *path, const char *sha, bool is_signed) {
     if (!w) return;
+    lkm_group_t *g = w->group;
     if (is_signed) {
-        w->signed_count++;
+        g->signed_count++;
         return;
     }
-    if (w->unsigned_count < LKM_UNSIGNED_CAP) {
-        snprintf(w->unsigned_paths[w->unsigned_count], sizeof(w->unsigned_paths[0]), "%s", path);
-        snprintf(w->unsigned_sha[w->unsigned_count], sizeof(w->unsigned_sha[0]), "%s", sha);
-        w->unsigned_oot[w->unsigned_count] = w->out_of_tree;
+    if (g->unsigned_count < LKM_UNSIGNED_CAP) {
+        snprintf(g->unsigned_paths[g->unsigned_count], sizeof(g->unsigned_paths[0]), "%s", path);
+        snprintf(g->unsigned_sha[g->unsigned_count], sizeof(g->unsigned_sha[0]), "%s", sha);
+        g->unsigned_oot[g->unsigned_count] = w->out_of_tree;
     }
-    w->unsigned_count++;
+    g->unsigned_count++;
 }
 
 /* Out-of-tree builds (DKMS, akmods, RHEL weak-updates, Arch extramodules, VirtualBox/ZFS/NVIDIA) land in these
@@ -141,21 +151,19 @@ static bool lkm_out_of_tree_dir(const char *rel) {
 }
 
 /* A kernel that signs its modules (every distro kernel) never ships an unsigned one; a self-built kernel signs none. */
-static void flush_unsigned(lkm_walk_t *w, kernel_scan_result_t *result) {
-    if (w->signed_count > 0) {
-        int shown = w->unsigned_count < LKM_UNSIGNED_CAP ? w->unsigned_count : LKM_UNSIGNED_CAP;
+static void flush_unsigned(const lkm_group_t *g, kernel_scan_result_t *result) {
+    if (g->signed_count > 0) {
+        int shown = g->unsigned_count < LKM_UNSIGNED_CAP ? g->unsigned_count : LKM_UNSIGNED_CAP;
         for (int i = 0; i < shown; i++) {
-            add_threat_finding(result, "Unsigned Kernel Module", w->unsigned_paths[i], w->unsigned_sha[i], "LKM_UNSIGNED",
-                               "", 0, w->unsigned_oot[i] ? SEVERITY_MEDIUM : SEVERITY_HIGH,
+            add_threat_finding(result, "Unsigned Kernel Module", g->unsigned_paths[i], g->unsigned_sha[i], "LKM_UNSIGNED",
+                               "", 0, g->unsigned_oot[i] ? SEVERITY_MEDIUM : SEVERITY_HIGH,
                                "Module has no signature while the kernel's own modules are signed: added after install "
                                "(rootkit, or a DKMS driver built without the MOK key)");
         }
-        if (w->unsigned_count > shown) {
-            LOG_WARN("%d more unsigned kernel modules not listed", w->unsigned_count - shown);
+        if (g->unsigned_count > shown) {
+            LOG_WARN("%d more unsigned kernel modules not listed", g->unsigned_count - shown);
         }
     }
-    w->signed_count = 0;
-    w->unsigned_count = 0;
 }
 
 /* Signed YARA rules over the module's bytes already in memory. */
@@ -269,81 +277,116 @@ bootle_error_t kernel_inspect_lkm_file(const char *ko_path, kernel_scan_result_t
     return inspect_lkm(ko_path, NULL, result, NULL);
 }
 
-/* Swap a symlink at @p path for the regular file it names inside @p root; stat() would follow it on the live system. */
-static bool resolve_link(const char *root, char *path, size_t cap, struct stat *st) {
-    size_t rl = strcmp(root, "/") == 0 ? 0 : strlen(root);
+typedef enum { LINK_FOLLOW, LINK_SKIP, LINK_UNREADABLE } lkm_link_t;
+
+/* Swap a symlink at @p path for what it names inside the target root; stat() would follow it on the live system. */
+static lkm_link_t resolve_link(lkm_walk_t *w, char *path, size_t cap, struct stat *st) {
+    size_t rl = strcmp(w->root, "/") == 0 ? 0 : strlen(w->root), bl = strlen(w->base);
     char real[PATH_MAX];
-    if (strncmp(path, root, rl) != 0 || path[rl] != '/' ||
-        disk_resolve_in_root(root, path + rl, S_IFREG, real, sizeof(real)) != BOOTLE_OK || stat(real, st) != 0)
-        return false;  // dangling or not a file inside the target: its kernel could not load it either
-    if ((size_t)snprintf(path, cap, "%s", real) >= cap) return false;
-    return true;
+    if (strncmp(path, w->root, rl) != 0 || path[rl] != '/' ||
+        disk_resolve_in_root(w->root, path + rl, 0, real, sizeof(real)) != BOOTLE_OK || lstat(real, st) != 0 ||
+        (size_t)snprintf(path, cap, "%s", real) >= cap)
+        return LINK_UNREADABLE;
+    if (!S_ISDIR(st->st_mode)) return LINK_FOLLOW;
+    if (strncmp(real, w->base, bl) == 0 && (real[bl] == '/' || real[bl] == '\0')) return LINK_SKIP;
+    for (int i = 0; i < w->linked_count; i++)
+        if (w->linked[i].dev == st->st_dev && w->linked[i].ino == st->st_ino) return LINK_SKIP;
+    if (w->linked_count >= LKM_LINKED_DIRS_CAP) return LINK_UNREADABLE;
+    w->linked[w->linked_count].dev = st->st_dev;
+    w->linked[w->linked_count++].ino = st->st_ino;
+    return LINK_FOLLOW;
+}
+
+static void not_inspected(kernel_scan_result_t *result, const char *path, const char *why) {
+    result->files_unreadable++;
+    LOG_WARN("Kernel module path '%s' not inspected: %s", path, why);
 }
 
 /* rel: base_path below its kver dir ("" at the kver dir itself, NULL above it), to grade out-of-tree modules. */
 static void scan_dir_recursive(const char *base_path, const char *rel, kernel_scan_result_t *result, int depth,
                                lkm_walk_t *w) {
-    if (depth > 16) return;  // distro modules sit 7-9 levels under /lib/modules/<kver>/; full_path caps the rest
+    if (depth > 16) {  // distro modules sit 7-9 levels under /lib/modules/<kver>/
+        not_inspected(result, base_path, "nested too deep");
+        return;
+    }
 
     DIR *dir = opendir(base_path);
-    if (!dir) return;
+    if (!dir) {
+        if (depth > 0 || errno != ENOENT) not_inspected(result, base_path, strerror(errno));
+        return;
+    }
 
     struct dirent *entry;
-    while ((entry = readdir(dir)) != NULL) {
+    while (errno = 0, (entry = readdir(dir)) != NULL) {
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
             continue;
         }
 
         char full_path[512];
-        snprintf(full_path, sizeof(full_path), "%s/%s", base_path, entry->d_name);
+        if ((size_t)snprintf(full_path, sizeof(full_path), "%s/%s", base_path, entry->d_name) >= sizeof(full_path)) {
+            not_inspected(result, full_path, "path too long");
+            continue;
+        }
 
         // Taken before resolve_link rewrites full_path to the link target.
         char sub[512] = "";
         if (rel) snprintf(sub, sizeof(sub), "%s%s/", rel, entry->d_name);
 
         struct stat st;
-        // lstat first: never descend a symlinked directory, which can point outside the target.
-        if (lstat(full_path, &st) == 0 && (!S_ISLNK(st.st_mode) || resolve_link(w->root, full_path, sizeof(full_path), &st))) {
-            if (S_ISDIR(st.st_mode)) {
-                if (depth > 0) {
-                    scan_dir_recursive(full_path, rel ? sub : NULL, result, depth + 1, w);
-                    continue;
-                }
-                // A kver dir: judge it alone, keeping the loose top-level group's counts aside.
-                lkm_walk_t *kw = malloc(sizeof(*kw));
-                if (!kw) continue;
-                memcpy(kw, w, sizeof(*kw));
-                kw->signed_count = kw->unsigned_count = 0;
-                scan_dir_recursive(full_path, "", result, depth + 1, kw);
-                flush_unsigned(kw, result);
-                w->missing_tools = kw->missing_tools;
-                free(kw);
-            } else if (S_ISREG(st.st_mode)) {
-                w->out_of_tree = rel && lkm_out_of_tree_dir(sub);
-                size_t nlen = strlen(entry->d_name);
-                if (nlen > 3 && strcmp(entry->d_name + nlen - 3, ".ko") == 0) {
-                    inspect_lkm(full_path, NULL, result, w);
-                    continue;
-                }
-                for (size_t c = 0; c < LKM_CODEC_COUNT; c++) {
-                    size_t slen = strlen(G_LKM_CODECS[c].suffix);
-                    if (nlen <= slen || strcmp(entry->d_name + nlen - slen, G_LKM_CODECS[c].suffix) != 0) continue;
-                    if (!(w->missing_tools & (1U << c)) &&
-                        inspect_lkm(full_path, &G_LKM_CODECS[c], result, w) == BOOTLE_ERR_NOT_FOUND) {
-                        w->missing_tools |= 1U << c;
-                    }
-                    break;
-                }
+        // lstat first: a link is only followed inside the target root.
+        if (lstat(full_path, &st) != 0) {
+            not_inspected(result, full_path, strerror(errno));
+            continue;
+        }
+        if (S_ISLNK(st.st_mode)) {
+            // Links to the kernel headers, dangling when those are not installed; depmod ignores them too.
+            if (rel && !*rel && (strcmp(entry->d_name, "build") == 0 || strcmp(entry->d_name, "source") == 0)) continue;
+            lkm_link_t link = resolve_link(w, full_path, sizeof(full_path), &st);
+            if (link == LINK_UNREADABLE) not_inspected(result, full_path, "link does not resolve inside the target");
+            if (link != LINK_FOLLOW) continue;
+        }
+        if (S_ISDIR(st.st_mode)) {
+            if (depth > 0) {
+                scan_dir_recursive(full_path, rel ? sub : NULL, result, depth + 1, w);
+                continue;
+            }
+            // A kver dir: judge it alone, keeping the loose top-level group's counts aside.
+            lkm_group_t *loose = w->group;
+            w->group = calloc(1, sizeof(*w->group));
+            if (w->group) {
+                scan_dir_recursive(full_path, "", result, depth + 1, w);
+                flush_unsigned(w->group, result);
+                free(w->group);
+            } else {
+                not_inspected(result, full_path, "out of memory");
+            }
+            w->group = loose;
+        } else if (S_ISREG(st.st_mode)) {
+            w->out_of_tree = rel && lkm_out_of_tree_dir(sub);
+            size_t nlen = strlen(entry->d_name);
+            if (nlen > 3 && strcmp(entry->d_name + nlen - 3, ".ko") == 0) {
+                if (inspect_lkm(full_path, NULL, result, w) != BOOTLE_OK) result->files_unreadable++;
+                continue;
+            }
+            for (size_t c = 0; c < LKM_CODEC_COUNT; c++) {
+                size_t slen = strlen(G_LKM_CODECS[c].suffix);
+                if (nlen <= slen || strcmp(entry->d_name + nlen - slen, G_LKM_CODECS[c].suffix) != 0) continue;
+                if (w->missing_tools & (1U << c)) break;
+                bootle_error_t err = inspect_lkm(full_path, &G_LKM_CODECS[c], result, w);
+                if (err == BOOTLE_ERR_NOT_FOUND) w->missing_tools |= 1U << c;
+                else if (err != BOOTLE_OK) result->files_unreadable++;
+                break;
             }
         }
     }
+    if (errno != 0) not_inspected(result, base_path, strerror(errno));
     closedir(dir);
 }
 
 bootle_error_t kernel_inspect_directory(const char *root, const char *lib_modules_dir, kernel_scan_result_t *result) {
     if (!lib_modules_dir || !result) return BOOTLE_ERR_INVALID_ARG;
 
-    // Per-file errors are tolerated during the walk; unusable rules or a missing decompressor fail the whole engine.
+    // Per-file errors do not stop the walk, they fail it at the end; unusable rules fail it at once.
     const rules_lkm_set_t *rules;
     bootle_error_t err = rules_get_lkm(&rules);
     if (err == BOOTLE_OK) err = yara_rules_status();
@@ -351,16 +394,24 @@ bootle_error_t kernel_inspect_directory(const char *root, const char *lib_module
 
     LOG_INFO("Scanning kernel modules in directory: %s", lib_modules_dir);
     lkm_walk_t *w = calloc(1, sizeof(*w));
-    if (!w) return BOOTLE_ERR_OUT_OF_MEMORY;
+    lkm_group_t *loose = calloc(1, sizeof(*loose));
+    if (!w || !loose) {
+        free(w);
+        free(loose);
+        return BOOTLE_ERR_OUT_OF_MEMORY;
+    }
+    w->group = loose;
     // Canonical paths on both sides, so each walked path starts with the root it resolves in.
     char dir[PATH_MAX];
     if (!realpath(lib_modules_dir, dir) || !realpath(root ? root : dir, w->root)) {
         snprintf(dir, sizeof(dir), "%s", lib_modules_dir);
         w->root[0] = '\0';  // no link resolves against an empty root
     }
+    snprintf(w->base, sizeof(w->base), "%s", dir);
     scan_dir_recursive(dir, NULL, result, 0, w);
-    flush_unsigned(w, result);
+    flush_unsigned(loose, result);
     unsigned missing_tools = w->missing_tools;
+    free(loose);
     free(w);
 
     LOG_INFO("Kernel module scan complete: %d modules inspected, %d threats flagged",
@@ -368,6 +419,10 @@ bootle_error_t kernel_inspect_directory(const char *root, const char *lib_module
     if (missing_tools != 0) {
         LOG_ERROR("Compressed kernel modules were left uninspected because a decompressor is missing");
         return BOOTLE_ERR_NOT_FOUND;
+    }
+    if (result->files_unreadable > 0) {
+        LOG_ERROR("%d kernel modules or directories could not be inspected", result->files_unreadable);
+        return BOOTLE_ERR_IO;
     }
     return BOOTLE_OK;
 }

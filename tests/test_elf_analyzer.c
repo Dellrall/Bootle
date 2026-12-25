@@ -359,6 +359,55 @@ static void test_lkm_symlink_in_root(void) {
     TEST_PASS("test_lkm_symlink_in_root");
 }
 
+/* Whatever the walk cannot inspect fails the engine and keeps the findings; stock layouts stay OK. A symlinked kver
+ * or module subdirectory is walked inside the target. */
+static void test_lkm_walk_gaps(void) {
+    TEST_START("test_lkm_walk_gaps");
+    char dir[] = "/tmp/bootle_lkm_gap_XXXXXX";
+    ASSERT_TRUE(mkdtemp(dir) != NULL, "mkdtemp");
+    char cmd[1024], mods[96];
+    snprintf(cmd, sizeof(cmd),
+             "cd %s && mkdir -p m/6.1/kernel m/6.2 opt/6.3 && printf 'license=GPL\\0' > mi && "
+             "objcopy --add-section .modinfo=mi /bin/true m/6.1/kernel/ok.ko && printf 'author=x\\0' > mi && "
+             "objcopy --add-section .modinfo=mi /bin/true opt/6.3/rk.ko && gzip -k m/6.1/kernel/ok.ko && "
+             "ln -s /usr/src/linux m/6.1/build && ln -s build m/6.1/source && ln -s ../6.1/kernel m/6.2/kernel", dir);
+    if (system(cmd) != 0) {
+        printf("    [SKIP] objcopy, gzip or /bin/true unavailable\n");
+        return;
+    }
+    snprintf(mods, sizeof(mods), "%s/m", dir);
+    static const struct { const char *cmd; int modules, unreadable, unlicensed; } cases[] = {
+        {"true", 2, 0, 0},                                                     // dangling build and source: stock
+        {"ln -s /opt/6.3 m/6.3", 3, 0, 1},                                     // symlinked kver
+        {"rm m/6.3; ln -s /opt/6.3 m/6.1/extra", 3, 0, 1},                     // symlinked dir inside a kver
+        {"ln -s /opt m/6.1/all && ln -s /opt opt/loop", 4, 0, 2},              // a link cycle ends
+        {"rm opt/loop m/6.1/all m/6.1/extra; ln -s /gone m/6.4", 2, 1, 0},     // dangling kver
+        {"rm m/6.4; ln -s /gone.ko m/6.1/gone.ko", 2, 1, 0},                   // dangling module
+        {"rm m/6.1/gone.ko; ln -s /gone m/build", 2, 1, 0},                    // build is only special inside a kver
+        {"rm m/build; head -c 900 m/6.1/kernel/ok.ko.gz > m/6.1/cut.ko.gz", 3, 1, 0},
+        {"rm m/6.1/cut.ko.gz; cp opt/6.3/rk.ko m/6.1/; truncate -s 101M m/6.1/big.ko", 4, 1, 1},
+        {"rm m/6.1/big.ko; mkdir -p m/6.1/$(printf '%017d' 0 | sed 's,0,d/,g')", 3, 1, 1},
+        {"rm -r m/6.1/d; cd m/6.1; for i in 1 2 3; do n=$(printf '%0200d' $i); mkdir $n; cd $n; done", 3, 1, 1},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        snprintf(cmd, sizeof(cmd), "cd %s && { %s; }", dir, cases[i].cmd);
+        ASSERT_TRUE(system(cmd) == 0, cases[i].cmd);
+        kernel_scan_result_t res;
+        memset(&res, 0, sizeof(res));
+        ASSERT_INT_EQ(kernel_inspect_directory(dir, mods, &res), cases[i].unreadable ? BOOTLE_ERR_IO : BOOTLE_OK, cases[i].cmd);
+        ASSERT_INT_EQ(res.modules_scanned, cases[i].modules, cases[i].cmd);
+        ASSERT_INT_EQ(res.files_unreadable, cases[i].unreadable, cases[i].cmd);
+        ASSERT_INT_EQ(count_rule(&res, "LKM_MISSING_LICENSE"), cases[i].unlicensed, cases[i].cmd);
+    }
+    kernel_scan_result_t res;
+    memset(&res, 0, sizeof(res));
+    ASSERT_INT_EQ(kernel_inspect_directory(dir, "", &res), BOOTLE_OK, "a target without /lib/modules is not a gap");
+
+    snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
+    ASSERT_TRUE(system(cmd) == 0, "cleanup");
+    TEST_PASS("test_lkm_walk_gaps");
+}
+
 /* A target symlink to /dev/zero or a FIFO must be refused, not read forever. */
 static void test_fopen_regular_refuses_special(void) {
     TEST_START("test_fopen_regular_refuses_special");
@@ -517,6 +566,7 @@ int main(void) {
     test_unsigned_lkm_flagged();
     test_unsigned_lkm_per_kver();
     test_lkm_symlink_in_root();
+    test_lkm_walk_gaps();
     test_deep_lkm_scanned();
     test_elf_wrapping_shoff_rejected();
     test_elf_unterminated_shstrtab();
