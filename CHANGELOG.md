@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Report storage works in RAM mode**: with `toram`, the default since 1.17.0, `BOOTLE_DATA` was never found and `F4` could not create it, so reports were lost at power-off. The stick is now found by its ISO UUID and pinned USB hardware; if two sticks match, neither is touched.
 - **A stuck helper no longer blocks a scan for good**: decompressors are stopped after 5 minutes of wall-clock time, other helper programs after 30, and the engine reports an error.
 - **More initramfs layouts are found**: images on a FAT `/boot`, `booster-*` images, and `<machine-id>/<version>/initrd` from systemd `kernel-install`.
+- **Rule import**: the whole pack is staged before anything is replaced, and a partial failure names the files that were installed (CLI and GUI).
+- **CLI exit codes**: a clean scan whose report cannot be saved exits 2 instead of 0, and an unknown option exits 2, no longer the `THREATS` code 1.
+- **GUI drive list**: overlapping refreshes no longer duplicate rows, and unplugging the selected drive no longer selects another one.
+- **GUI cancel**: an early Cancel stops the Health Map, and closing the window stops a running scan.
+- **Network badge**: `NET UNKNOWN` replaces the air-gap badge when the network state cannot be read, and the GUI counts tunnel and modem interfaces as up.
+- **TUI**: an opened RAID or LUKS volume whose device is gone leaves the drive list.
 
 ### Security
 - **Persistent-memory disks (`/dev/pmem*`) are write-blocked** from the moment they appear, like every other disk.
@@ -20,9 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`setup_usb.sh` refuses the disk holding `/boot` or `/boot/efi`**: the check never matched because `lsblk` drew tree lines into the disk name, so with `--force-nonremovable` such a disk could be wiped.
 - **Files planted in the root filesystem no longer hide the real boot partitions**: any EFI file under the root's own `/boot/efi`, or an initramfs in its `/boot`, stopped the ESP and the separate `/boot` partition from being read, and the scan could end `CLEAN`. Both are now always read.
 - **More unread boot files count against `CLEAN`**: a `/lib/modules` or initramfs that cannot be opened, a ninth EFI system partition, and a target spread over several disks (RAID, LVM) now give `INCOMPLETE`.
+- **A live system that fails its own integrity check can no longer report `CLEAN`**: a SquashFS mismatch was only written to a file nobody read. Now every engine is set to `ERROR` with a request to write the USB again, also when the reference hash is missing.
+- **An old signed rule pack no longer overrides newer rules**: the highest validly signed version is loaded, with a warning when `/persistence/rules` holds an older copy, and `--import-rules` refuses a pack older than the installed one.
+- **Hostile text stays text**: C1 terminal escapes are removed from Volatility rows, control characters in file names are shown escaped in the GUI, and spreadsheet formulas are neutralised in the timeline CSV.
 
 ### Changed
 - **`setup_usb.sh` writes the ISO as is and adds the report partition after it**: its sticks now boot on legacy BIOS as well as UEFI, are recognised as the boot stick in RAM mode, and need less space. Both `setup_usb.sh` and `F4` start the report partition on a 1 MiB boundary.
+- **Releases are tested before they are published**: the ISO workflow runs `make test` and `make zoo` first.
 
 ## [1.17.2] - 2026-12-16
 
