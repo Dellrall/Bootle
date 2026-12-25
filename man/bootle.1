@@ -813,8 +813,8 @@ Findings outrank coverage: a scan with findings exits 1 or 3 even when an engine
 or the report could not be saved. The last line on standard error then says that it was not saved.
 .PP
 .B \-u
-exits with the status of the rule generator. The other options exit 0, or 1
-on an unknown option.
+exits with the status of the rule generator. The other options exit 0. An unknown option,
+or one without its argument, exits 2 before anything is scanned.
 .SH DIAGNOSTICS
 Messages go to standard error as
 .BR INFO ,
