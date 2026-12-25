@@ -18,6 +18,8 @@
 #define ATTR_FILE_NAME 0x30u
 #define ATTR_DATA 0x80u
 #define ATTR_END 0xFFFFFFFFu
+#define ATTR_COMPRESSED 0x00FFu
+#define ATTR_ENCRYPTED 0x4000u
 #define COPY_CHUNK (1u << 20)
 
 /* Runlist: header byte = offset size << 4 | length size; offsets are signed and relative to the previous run. */
@@ -80,6 +82,8 @@ bootle_error_t ntfs_parse_record(uint8_t *rec, size_t len, ntfs_record_t *out) {
         if (alen < 24 || alen > used - off) return BOOTLE_ERR_CORRUPT_DATA;
         bool unnamed_data = type == ATTR_DATA && a[9] == 0 && !out->has_data;
         if (type == ATTR_LIST) out->has_attr_list = true;
+        // Compressed clusters (LZNT1) and EFS ciphertext on disk are not the file's bytes; a resident value is plain.
+        if (unnamed_data) out->encoded = (a[8] && rd16_le(a + 0x0C) & ATTR_COMPRESSED) || rd16_le(a + 0x0C) & ATTR_ENCRYPTED;
         if (!a[8]) {  // resident
             uint32_t vlen = rd32_le(a + 0x10), voff = rd16_le(a + 0x14);
             if (voff > alen || vlen > alen - voff) return BOOTLE_ERR_CORRUPT_DATA;
@@ -215,7 +219,7 @@ bootle_error_t ntfs_undelete(const char *dev, const char *out_dir, ntfs_undelete
         res->records++;
         if (ntfs_parse_record(rec, rs, &r) != BOOTLE_OK || r.in_use || r.is_dir || !r.has_data) continue;
         res->deleted++;
-        int w = r.has_attr_list ? 0 : recover(&v, dfd, i, &r, chunk);
+        int w = r.has_attr_list || r.encoded ? 0 : recover(&v, dfd, i, &r, chunk);
         if (w < 0) {
             LOG_ERROR("Writing recovered file %llu to %s failed; stopping", (unsigned long long)i, out_dir);
             err = BOOTLE_ERR_IO;

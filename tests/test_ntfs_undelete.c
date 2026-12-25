@@ -118,6 +118,38 @@ static void build_volume(const char *path) {
     fclose(fp);
 }
 
+/* Clusters of a compressed or encrypted file are not its bytes; a small resident value is, whatever its flags. */
+static void test_encoded_data(void) {
+    TEST_START("test_encoded_data");
+    static const struct { uint16_t flags; bool resident, kept; } cases[] = {
+        {0x0001, false, false}, {0x4000, false, false}, {0x4000, true, false}, {0x0001, true, true}, {0x8000, false, true},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char vol[160], out[160], cmd[200];
+        snprintf(vol, sizeof(vol), "%s/enc.img", g_dir);
+        snprintf(out, sizeof(out), "%s/enc%zu", g_dir, i);
+        build_volume(vol);
+        begin(10, 0), file_name(10, "enc.bin");
+        size_t at = g_off;
+        if (cases[i].resident) resident(10, 0x80, "abc", 3);
+        else nonresident(10, 1, DATA_LCN, 100);
+        put16(rec(10) + at + 0x0C, cases[i].flags);
+        end(10, false);
+        FILE *fp = fopen(vol, "wb");
+        fwrite(g_vol, 1, sizeof(g_vol), fp);
+        fclose(fp);
+        mkdir(out, 0700);
+        ntfs_undelete_result_t r;
+        ASSERT_INT_EQ(ntfs_undelete(vol, out, &r), BOOTLE_OK, "undelete runs");
+        ASSERT_TRUE(r.deleted == 8 && r.recovered == (cases[i].kept ? 6 : 5) && r.skipped == (cases[i].kept ? 2 : 3),
+                    "compressed or encrypted clusters are skipped, not recovered as garbage");
+        snprintf(cmd, sizeof(cmd), "rm -rf '%s'", out);
+        if (system(cmd) != 0) perror("rm");
+        unlink(vol);
+    }
+    TEST_PASS("test_encoded_data");
+}
+
 static size_t slurp(const char *name, uint8_t *buf, size_t n) {
     char p[256];
     snprintf(p, sizeof(p), "%s/out/%s", g_dir, name);
@@ -211,6 +243,7 @@ int main(void) {
     printf("\n--- Running NTFS Undelete Tests ---\n");
     if (!mkdtemp(g_dir)) return 1;
     test_undelete();
+    test_encoded_data();
     test_not_ntfs();
     test_hostile_mft_runs();
     char cmd[128];

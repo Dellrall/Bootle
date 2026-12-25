@@ -21,6 +21,7 @@ typedef struct {
 
 typedef struct {
     bool in_use, is_dir, has_attr_list, has_data, resident;
+    bool encoded;         /**< $DATA is compressed or encrypted: its clusters are not the file's bytes */
     char name[96];        /**< Long name from $FILE_NAME, ASCII-sanitized */
     const uint8_t *data;  /**< Resident $DATA value, inside the record buffer */
     uint32_t data_len;
@@ -33,7 +34,7 @@ typedef struct {
     uint64_t records;   /**< MFT records read */
     uint64_t deleted;   /**< Deleted file records with an unnamed $DATA */
     uint64_t recovered; /**< Written to the output folder */
-    uint64_t skipped;   /**< Too large, attribute list, or runs off the volume */
+    uint64_t skipped;   /**< Too large, attribute list, compressed or encrypted, or runs off the volume */
 } ntfs_undelete_result_t;
 
 /** Apply update-sequence fixups to @p rec in place and parse it. BOOTLE_ERR_CORRUPT_DATA when it is not a valid
