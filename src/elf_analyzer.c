@@ -1,6 +1,6 @@
 /**
  * @file elf_analyzer.c
- * @brief Defensive 64-bit ELF binary and kernel module parser.
+ * @brief Defensive ELF binary and kernel module parser (64-bit, and 32-bit widened to it).
  */
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
@@ -82,31 +82,68 @@ void elf_parse_modinfo(const char *data, size_t size, elf_modinfo_t *out) {
     }
 }
 
+/* ELF32 structs are widened to their ELF64 form on read, so the parser below knows one layout. */
+static Elf64_Ehdr read_ehdr(const uint8_t *p, bool is64) {
+    Elf64_Ehdr e;
+    Elf32_Ehdr n;
+    if (is64) {
+        memcpy(&e, p, sizeof(e));
+        return e;
+    }
+    memcpy(&n, p, sizeof(n));
+    e = (Elf64_Ehdr){ .e_type = n.e_type, .e_machine = n.e_machine, .e_version = n.e_version, .e_entry = n.e_entry,
+                      .e_shoff = n.e_shoff, .e_shentsize = n.e_shentsize, .e_shnum = n.e_shnum,
+                      .e_shstrndx = n.e_shstrndx };
+    memcpy(e.e_ident, n.e_ident, sizeof(e.e_ident));
+    return e;
+}
+
+static Elf64_Shdr read_shdr(const uint8_t *table, size_t i, bool is64) {
+    Elf64_Shdr s;
+    Elf32_Shdr n;
+    if (is64) {
+        memcpy(&s, table + i * sizeof(s), sizeof(s));
+        return s;
+    }
+    memcpy(&n, table + i * sizeof(n), sizeof(n));
+    s = (Elf64_Shdr){ .sh_name = n.sh_name, .sh_type = n.sh_type, .sh_flags = n.sh_flags, .sh_addr = n.sh_addr,
+                      .sh_offset = n.sh_offset, .sh_size = n.sh_size, .sh_link = n.sh_link };
+    return s;
+}
+
+static Elf64_Sym read_sym(const uint8_t *table, size_t i, bool is64) {
+    Elf64_Sym s;
+    Elf32_Sym n;
+    if (is64) {
+        memcpy(&s, table + i * sizeof(s), sizeof(s));
+        return s;
+    }
+    memcpy(&n, table + i * sizeof(n), sizeof(n));
+    s = (Elf64_Sym){ .st_name = n.st_name, .st_info = n.st_info, .st_shndx = n.st_shndx, .st_value = n.st_value,
+                     .st_size = n.st_size }; /* st_info packs type and bind alike in both classes */
+    return s;
+}
+
 bootle_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_t *info) {
     if (!buf || !info) return BOOTLE_ERR_INVALID_ARG;
-    if (len < sizeof(Elf64_Ehdr)) return BOOTLE_ERR_CORRUPT_DATA;
+    if (len < sizeof(Elf32_Ehdr)) return BOOTLE_ERR_CORRUPT_DATA;
 
     memset(info, 0, sizeof(*info));
     sha256_buffer_hex(buf, len, info->sha256);
 
-    // Input offsets are attacker-controlled and need not be aligned: copy structs out with memcpy.
-    Elf64_Ehdr eh;
-    memcpy(&eh, buf, sizeof(eh));
-    const Elf64_Ehdr *ehdr = &eh;
-
     // 1. Verify Magic
-    if (ehdr->e_ident[EI_MAG0] != ELFMAG0 ||
-        ehdr->e_ident[EI_MAG1] != ELFMAG1 ||
-        ehdr->e_ident[EI_MAG2] != ELFMAG2 ||
-        ehdr->e_ident[EI_MAG3] != ELFMAG3) {
+    if (buf[EI_MAG0] != ELFMAG0 || buf[EI_MAG1] != ELFMAG1 || buf[EI_MAG2] != ELFMAG2 || buf[EI_MAG3] != ELFMAG3) {
         return BOOTLE_ERR_CORRUPT_DATA;
     }
 
-    info->is_64bit = (ehdr->e_ident[EI_CLASS] == ELFCLASS64);
-    if (!info->is_64bit) {
-        LOG_WARN("32-bit ELF binary detected (only ELF64 deep parsing supported)");
-        return BOOTLE_OK;
-    }
+    const bool is64 = info->is_64bit = buf[EI_CLASS] == ELFCLASS64;
+    if (is64 && len < sizeof(Elf64_Ehdr)) return BOOTLE_ERR_CORRUPT_DATA;
+
+    // Input offsets are attacker-controlled and need not be aligned: the read_* helpers copy structs out with memcpy.
+    const Elf64_Ehdr eh = read_ehdr(buf, is64);
+    const Elf64_Ehdr *ehdr = &eh;
+    const size_t shdr_size = is64 ? sizeof(Elf64_Shdr) : sizeof(Elf32_Shdr);
+    const size_t sym_size = is64 ? sizeof(Elf64_Sym) : sizeof(Elf32_Sym);
 
     info->is_little_endian = (ehdr->e_ident[EI_DATA] == ELFDATA2LSB);
     info->machine_type = ehdr->e_machine;
@@ -115,11 +152,11 @@ bootle_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_
     info->is_ebpf = ehdr->e_machine == EM_BPF;
 
     // 2. Validate Section Headers Bounds
-    if (ehdr->e_shoff == 0 || ehdr->e_shnum == 0 || ehdr->e_shentsize != sizeof(Elf64_Shdr)) {
+    if (ehdr->e_shoff == 0 || ehdr->e_shnum == 0 || ehdr->e_shentsize != shdr_size) {
         return BOOTLE_OK; // No section headers (stripped)
     }
 
-    uint64_t sh_total_size = (uint64_t)ehdr->e_shnum * (uint64_t)sizeof(Elf64_Shdr);
+    uint64_t sh_total_size = (uint64_t)ehdr->e_shnum * (uint64_t)shdr_size;
     if (!in_bounds(len, ehdr->e_shoff, sh_total_size)) {
         LOG_ERROR("ELF Section headers exceed file bounds");
         return BOOTLE_ERR_CORRUPT_DATA;
@@ -131,8 +168,7 @@ bootle_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_
     const char *shstrtab = NULL;
     size_t shstrtab_size = 0;
     if (ehdr->e_shstrndx < ehdr->e_shnum) {
-        Elf64_Shdr shstr_hdr;
-        memcpy(&shstr_hdr, shdr_base + (size_t)ehdr->e_shstrndx * sizeof(Elf64_Shdr), sizeof(shstr_hdr));
+        Elf64_Shdr shstr_hdr = read_shdr(shdr_base, ehdr->e_shstrndx, is64);
         if (in_bounds(len, shstr_hdr.sh_offset, shstr_hdr.sh_size)) {
             shstrtab = (const char *)(buf + shstr_hdr.sh_offset);
             shstrtab_size = shstr_hdr.sh_size;
@@ -148,8 +184,7 @@ bootle_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_
     const Elf64_Shdr *modinfo_hdr = NULL;
 
     for (int i = 0; i < (int)ehdr->e_shnum; i++) {
-        Elf64_Shdr sh_copy;
-        memcpy(&sh_copy, shdr_base + (size_t)i * sizeof(Elf64_Shdr), sizeof(sh_copy));
+        const Elf64_Shdr sh_copy = read_shdr(shdr_base, (size_t)i, is64);
         const Elf64_Shdr *sh = &sh_copy;
         char name[sizeof(info->sections[0].name)];
 
@@ -185,51 +220,51 @@ bootle_error_t elf_parse_buffer(const uint8_t *buf, size_t len, elf_binary_info_
 
     // The kernel's module loader takes the symbol names from symtab.sh_link, whatever that section is called.
     if (symtab_hdr && symtab_hdr->sh_link != 0 && symtab_hdr->sh_link < ehdr->e_shnum) {
-        Elf64_Shdr linked;
-        memcpy(&linked, shdr_base + (size_t)symtab_hdr->sh_link * sizeof(Elf64_Shdr), sizeof(linked));
+        Elf64_Shdr linked = read_shdr(shdr_base, symtab_hdr->sh_link, is64);
         if (linked.sh_type == SHT_STRTAB) {
             strtab_copy = linked;
             strtab_hdr = &strtab_copy;
         }
     }
 
+    // A table cut off by the end of the file is unread, not empty: the caller must not call the module checked.
+    if ((modinfo_hdr && !in_bounds(len, modinfo_hdr->sh_offset, modinfo_hdr->sh_size)) ||
+        (symtab_hdr && !in_bounds(len, symtab_hdr->sh_offset, symtab_hdr->sh_size)) ||
+        (symtab_hdr && strtab_hdr && !in_bounds(len, strtab_hdr->sh_offset, strtab_hdr->sh_size)) ||
+        (symtab_hdr && symtab_hdr->sh_size / sym_size > MAX_ELF_SYMBOLS)) {
+        LOG_WARN("ELF symbol or modinfo table is truncated or has over %d symbols", MAX_ELF_SYMBOLS);
+        return BOOTLE_ERR_CORRUPT_DATA;
+    }
+
     // 5. Parse .modinfo (for Linux .ko kernel modules)
-    if (modinfo_hdr && in_bounds(len, modinfo_hdr->sh_offset, modinfo_hdr->sh_size)) {
+    if (modinfo_hdr) {
         elf_parse_modinfo((const char *)(buf + modinfo_hdr->sh_offset), modinfo_hdr->sh_size, &info->modinfo);
     }
 
     // 6. Parse Symbol Table (.symtab + .strtab)
-    if (symtab_hdr && strtab_hdr &&
-        in_bounds(len, symtab_hdr->sh_offset, symtab_hdr->sh_size) &&
-        in_bounds(len, strtab_hdr->sh_offset, strtab_hdr->sh_size)) {
-
+    if (symtab_hdr && strtab_hdr && symtab_hdr->sh_size >= sym_size) {
         const uint8_t *syms = buf + symtab_hdr->sh_offset;
         const char *strtab = (const char *)(buf + strtab_hdr->sh_offset);
         size_t strtab_sz = strtab_hdr->sh_size;
-        int total_syms = (int)(symtab_hdr->sh_size / sizeof(Elf64_Sym));
-
-        int want = (total_syms > MAX_ELF_SYMBOLS) ? MAX_ELF_SYMBOLS : total_syms;
+        int want = (int)(symtab_hdr->sh_size / sym_size);
         info->symbols = (elf_symbol_info_t *)calloc((size_t)want, sizeof(elf_symbol_info_t));
+        if (!info->symbols) return BOOTLE_ERR_OUT_OF_MEMORY;
 
-        if (info->symbols) {
-            info->symbol_count = want; // only publish the count once the array exists
-            for (int i = 0; i < info->symbol_count; i++) {
-                Elf64_Sym sym_copy;
-                memcpy(&sym_copy, syms + (size_t)i * sizeof(Elf64_Sym), sizeof(sym_copy));
-                const Elf64_Sym *s = &sym_copy;
-                elf_symbol_info_t *si = &info->symbols[i];
+        info->symbol_count = want; // only publish the count once the array exists
+        for (int i = 0; i < info->symbol_count; i++) {
+            const Elf64_Sym s = read_sym(syms, (size_t)i, is64);
+            elf_symbol_info_t *si = &info->symbols[i];
 
-                si->value = s->st_value;
-                si->size = s->st_size;
-                si->type = ELF64_ST_TYPE(s->st_info);
-                si->bind = ELF64_ST_BIND(s->st_info);
-                si->shndx = s->st_shndx;
+            si->value = s.st_value;
+            si->size = s.st_size;
+            si->type = ELF64_ST_TYPE(s.st_info);
+            si->bind = ELF64_ST_BIND(s.st_info);
+            si->shndx = s.st_shndx;
 
-                if (s->st_name < strtab_sz) {
-                    copy_table_string(si->name, sizeof(si->name), strtab, strtab_sz, s->st_name);
-                } else {
-                    snprintf(si->name, sizeof(si->name), "sym_%d", i);
-                }
+            if (s.st_name < strtab_sz) {
+                copy_table_string(si->name, sizeof(si->name), strtab, strtab_sz, s.st_name);
+            } else {
+                snprintf(si->name, sizeof(si->name), "sym_%d", i);
             }
         }
     }

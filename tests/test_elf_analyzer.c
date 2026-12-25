@@ -8,6 +8,7 @@
 #include "kernel_inspector.h"
 
 #include <elf.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -430,6 +431,7 @@ static void test_elf_tables_not_hidden(void) {
         {200, 16, ".strtab"},     // tables past MAX_ELF_SECTIONS
         {8, 16, ".rodata.x"},     // .strtab renamed: found through symtab.sh_link
         {200, 3000, ".zz"},       // all three, and more symbols than the old 2048 cap
+        {8, 70000, ".strtab"},    // past the old 65536 cap
     };
     for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
         size_t len = 0;
@@ -451,6 +453,61 @@ static void test_elf_tables_not_hidden(void) {
     TEST_PASS("test_elf_tables_not_hidden");
 }
 
+/* An ELF32 module gets the same symbol and modinfo rules as an ELF64 one; a cut or oversized table is an error. */
+static void test_elf32_and_truncated_symbols(void) {
+    TEST_START("test_elf32_and_truncated_symbols");
+    const char *const names[] = {"ext4_fill_super", "sys_call_table"};  // benign, malicious
+    char path[] = "/tmp/bootle_ko32_XXXXXX";
+    int fd = mkstemp(path);
+    ASSERT_TRUE(fd >= 0, "temp file");
+    close(fd);
+    struct { Elf32_Ehdr eh; Elf32_Shdr sh[4]; Elf32_Sym sym[2]; char shstr[24], str[24], mi[12]; } m;
+    for (int c = 0; c < 2; c++) {
+        memset(&m, 0, sizeof(m));
+        memcpy(m.eh.e_ident, ELFMAG, SELFMAG);
+        m.eh.e_ident[EI_CLASS] = ELFCLASS32;
+        m.eh.e_ident[EI_DATA] = ELFDATA2LSB;
+        m.eh.e_type = ET_REL;
+        m.eh.e_machine = EM_386;
+        m.eh.e_shoff = offsetof(__typeof__(m), sh);
+        m.eh.e_shentsize = sizeof(Elf32_Shdr);
+        m.eh.e_shnum = 4;
+        m.eh.e_shstrndx = 1;
+        memcpy(m.shstr, "\0.modinfo", 10);
+        memcpy(m.mi, "license=GPL", 12);
+        snprintf(m.str + 1, sizeof(m.str) - 1, "%s", names[c]);
+        m.sym[1].st_name = 1;
+        m.sh[1] = (Elf32_Shdr){.sh_type = SHT_STRTAB, .sh_offset = offsetof(__typeof__(m), shstr), .sh_size = sizeof(m.shstr)};
+        m.sh[2] = (Elf32_Shdr){.sh_type = SHT_SYMTAB, .sh_offset = offsetof(__typeof__(m), sym), .sh_size = sizeof(m.sym), .sh_link = 3};
+        m.sh[3] = (Elf32_Shdr){.sh_type = SHT_STRTAB, .sh_offset = offsetof(__typeof__(m), str), .sh_size = sizeof(m.str)};
+        m.sh[0] = (Elf32_Shdr){.sh_name = 1, .sh_type = SHT_PROGBITS, .sh_offset = offsetof(__typeof__(m), mi), .sh_size = sizeof(m.mi)};
+        elf_binary_info_t info;
+        ASSERT_INT_EQ(elf_parse_buffer((const uint8_t *)&m, sizeof(m), &info), BOOTLE_OK, "ELF32 module parses");
+        ASSERT_TRUE(!info.is_64bit && info.symbol_count == 2, "both ELF32 symbols read");
+        ASSERT_STR_EQ(info.modinfo.license, "GPL", "ELF32 .modinfo read");
+        elf_free_info(&info);
+
+        FILE *f = fopen(path, "wb");
+        ASSERT_TRUE(f != NULL && fwrite(&m, sizeof(m), 1, f) == 1, "write module");
+        fclose(f);
+        static kernel_scan_result_t res;
+        memset(&res, 0, sizeof(res));
+        ASSERT_INT_EQ(kernel_inspect_lkm_file(path, &res), BOOTLE_OK, "ELF32 module inspected");
+        ASSERT_INT_EQ(res.threats_detected, c, "only the sys_call_table hook is flagged");
+    }
+    unlink(path);
+    elf_binary_info_t info;
+    m.sh[2].sh_size = sizeof(m);
+    ASSERT_INT_EQ(elf_parse_buffer((const uint8_t *)&m, sizeof(m), &info), BOOTLE_ERR_CORRUPT_DATA, "cut symbol table is an error");
+
+    size_t len = 0;
+    uint8_t *b = build_big_ko(8, MAX_ELF_SYMBOLS + 1, ".strtab", &len);
+    ASSERT_TRUE(b != NULL, "alloc");
+    ASSERT_INT_EQ(elf_parse_buffer(b, len, &info), BOOTLE_ERR_CORRUPT_DATA, "symbols past the cap are an error, not dropped");
+    free(b);
+    TEST_PASS("test_elf32_and_truncated_symbols");
+}
+
 int main(void) {
     printf("\n--- Running ELF Parser & Kernel Rootkit Scanner Tests ---\n");
     test_sha256_known_vector();
@@ -465,6 +522,7 @@ int main(void) {
     test_elf_unterminated_shstrtab();
     test_ebpf_hook_sections();
     test_elf_tables_not_hidden();
+    test_elf32_and_truncated_symbols();
     test_fopen_regular_refuses_special();
     TEST_SUMMARY();
     return 0;

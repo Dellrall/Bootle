@@ -168,7 +168,7 @@ cbmc: version | $(BUILDDIR)
 	$(GOTO_INSTRUMENT) --replace-calls elf_parse_modinfo:elf_parse_modinfo_stub \
 		$(BUILDDIR)/cbmc_elf.goto $(BUILDDIR)/cbmc_elf_stubbed.goto > /dev/null && \
 	$(CBMC) $(BUILDDIR)/cbmc_elf_stubbed.goto --function harness $(CBMC_FLAGS) --unwind 4 \
-		--unwindset elf_parse_buffer.1:11,strcmp.0:65 > $(BUILDDIR)/cbmc_elf.log 2>&1; rc=$$?; \
+		--unwindset elf_parse_buffer.0:7,elf_parse_buffer.1:17,strcmp.0:65 > $(BUILDDIR)/cbmc_elf.log 2>&1; rc=$$?; \
 		grep -E '^\*\*|VERIFICATION|FAILURE|Out of memory' $(BUILDDIR)/cbmc_elf.log; [ $$rc -eq 0 ]
 	@echo "--- CBMC: elf_modinfo_entry (.modinfo loop body) on every 128-byte region ---"
 	@$(CBMC) tests/cbmc/modinfo_harness.c src/elf_analyzer.c $(INCLUDES) -D_DEFAULT_SOURCE -D_POSIX_C_SOURCE=200809L \

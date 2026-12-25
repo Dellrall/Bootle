@@ -1,6 +1,6 @@
 /**
  * @file elf_harness.c
- * @brief CBMC proof harness for elf_parse_buffer() (ELF64 headers, section names, symbols).
+ * @brief CBMC proof harness for elf_parse_buffer() (ELF32 and ELF64 headers, section names, symbols).
  *
  * Proves, for every ELF_LEN-byte input with arbitrary contents (all header fields, section and
  * symbol table offsets, sizes and name indices unconstrained): no out-of-bounds access, invalid
