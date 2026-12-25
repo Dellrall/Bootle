@@ -1936,7 +1936,8 @@ def parse_live_medium_source(mounts_text):
     """/proc/mounts -> source device of /run/live/medium (e.g. /dev/sdb1), or None."""
     for line in (mounts_text or "").splitlines():
         f = line.split()
-        if len(f) >= 2 and f[1] == "/run/live/medium" and f[0].startswith("/dev/"):
+        if len(f) >= 2 and f[1] == "/run/live/medium" and f[0].startswith("/dev/") and \
+                f[0] != "/dev/shm":  # live-boot's toram tmpfs, not a disk
             return f[0]
     return None
 

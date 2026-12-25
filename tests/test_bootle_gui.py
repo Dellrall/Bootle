@@ -1791,6 +1791,7 @@ class UsbHotplugTests(unittest.TestCase):
         self.assertEqual(core.parse_live_medium_source(mounts), "/dev/sdb1")
         self.assertEqual(core.parse_live_medium_source("/dev/sr0 /run/live/medium iso9660 ro 0 0"), "/dev/sr0")
         self.assertIsNone(core.parse_live_medium_source("tmpfs /run/live/medium tmpfs rw 0 0\n"))
+        self.assertIsNone(core.parse_live_medium_source("/dev/shm /run/live/medium tmpfs ro,relatime 0 0\n"))
         self.assertIsNone(core.parse_live_medium_source("broken\n\n"))
         for dev, want in (("sdb1", "sdb"), ("/dev/sdb1", "sdb"), ("sdb", "sdb"), ("nvme0n1p2", "nvme0n1"),
                           ("nvme0n1", "nvme0n1"), ("mmcblk0p1", "mmcblk0"), ("mmcblk0", "mmcblk0"),

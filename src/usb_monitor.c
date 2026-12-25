@@ -91,7 +91,8 @@ bool usb_monitor_parse_live_mount(const char *mounts_content, char *dev_out, siz
         while (mp < line + llen && (*mp == ' ' || *mp == '\t')) mp++;
         size_t mlen = strcspn(mp, " \t\n");
         if (mp < line + llen && mlen == strlen(LIVE_MEDIUM_MOUNT) && strncmp(mp, LIVE_MEDIUM_MOUNT, mlen) == 0 &&
-            slen > 5 && strncmp(line, "/dev/", 5) == 0 && slen < dev_len) {
+            slen > 5 && strncmp(line, "/dev/", 5) == 0 && slen < dev_len &&
+            !(slen == 8 && strncmp(line, "/dev/shm", 8) == 0)) { /* live-boot's toram tmpfs, not a disk */
             memcpy(dev_out, line, slen);
             dev_out[slen] = '\0';
             return true;
