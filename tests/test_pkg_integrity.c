@@ -443,6 +443,42 @@ static void test_rpm_file_flags(void) {
     TEST_PASS("test_rpm_file_flags");
 }
 
+/* 40 edited pacman backup files (MEDIUM) before a trojaned binary must not crowd it out of the 32-row table. */
+static void test_flood_keeps_critical(void) {
+    TEST_START("test_flood_keeps_critical");
+    for (int evil = 0; evil < 2; evil++) {
+        make_root();
+        char orig[65], name[64], cmd[400];
+        char *mtree = calloc(1, 8192), *desc = calloc(1, 4096);
+        ASSERT_TRUE(mtree && desc, "alloc");
+        sha256_buffer_hex((const uint8_t *)"original\n", 9, orig);
+        size_t m = (size_t)snprintf(mtree, 8192, "#mtree\n"), d = (size_t)snprintf(desc, 4096, "%%BACKUP%%\n");
+        for (int i = 0; i < 40; i++) {
+            snprintf(name, sizeof(name), "boot/c%d.cfg", i);
+            put(name, "admin edit\n");
+            m += (size_t)snprintf(mtree + m, 8192 - m, "./%s sha256digest=%s\n", name, orig);
+            d += (size_t)snprintf(desc + d, 4096 - d, "%s\t0\n", name);
+        }
+        snprintf(mtree + m, 8192 - m, "./usr/bin/sshd sha256digest=%s\n", orig);
+        put("usr/bin/sshd", evil ? "trojaned\n" : "original\n");
+        put("var/lib/pacman/local/a-1-1/mtree.txt", mtree);
+        put("var/lib/pacman/local/a-1-1/desc", desc);
+        free(mtree);
+        free(desc);
+        snprintf(cmd, sizeof(cmd), "cd '%s/var/lib/pacman/local/a-1-1' && gzip -nc mtree.txt > mtree", g_root);
+        ASSERT_INT_EQ(system(cmd), 0, "gzip mtree");
+        pkg_scan_result_t res;
+        ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, &res), BOOTLE_OK, "Scan succeeds");
+        ASSERT_INT_EQ(res.threats_detected, 40 + evil, "Findings past the table are counted");
+        int critical = 0;
+        for (int i = 0; i < MAX_PKG_THREATS; i++) critical += res.findings[i].severity == SEVERITY_CRITICAL;
+        ASSERT_INT_EQ(critical, evil, "Only the trojaned sshd is CRITICAL, and it is kept");
+        snprintf(cmd, sizeof(cmd), "rm -rf '%s'", g_root);
+        ASSERT_INT_EQ(system(cmd), 0, "cleanup");
+    }
+    TEST_PASS("test_flood_keeps_critical");
+}
+
 /* Planted FIFOs, an overlong md5sums line and an escaping intermediate symlink: no hang, no host DB, no silent pass. */
 static void test_hostile_db_files(void) {
     TEST_START("test_hostile_db_files");
@@ -489,6 +525,7 @@ int main(void) {
     test_pacman_backup();
     test_rpm_sqlite();
     test_rpm_file_flags();
+    test_flood_keeps_critical();
     test_hostile_db_files();
     TEST_SUMMARY();
     return 0;

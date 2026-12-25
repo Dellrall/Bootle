@@ -15,6 +15,7 @@
 #include "initramfs_auditor.h"
 #include "bin_io.h"
 #include "disk_mount.h"
+#include "finding_slot.h"
 #include "logger.h"
 #include "scan_io.h"
 #include "yara_scan.h"
@@ -92,9 +93,10 @@ static void add_initramfs_threat(initramfs_scan_result_t *result,
                                 const char *pattern,
                                 uint32_t line_num,
                                 const char *description) {
-    if (!result || result->threats_detected >= MAX_INITRAMFS_THREATS) return;
+    int slot = result ? FINDING_SLOT(result, severity) : -1;
+    if (slot < 0) return;
 
-    initramfs_finding_t *f = &result->findings[result->threats_detected++];
+    initramfs_finding_t *f = &result->findings[slot];
     f->severity = severity;
     snprintf(f->file_path, sizeof(f->file_path), "%s", file_path ? file_path : "");
     snprintf(f->threat_name, sizeof(f->threat_name), "%s", threat_name ? threat_name : "Initramfs Anomaly");
@@ -304,6 +306,7 @@ bootle_error_t initramfs_audit_buffer(const uint8_t *buf, size_t len, initramfs_
 bootle_error_t initramfs_audit_file(const char *initrd_path, initramfs_scan_result_t *result) {
     if (!initrd_path || !result) return BOOTLE_ERR_INVALID_ARG;
 
+    memset(result, 0, sizeof(*result));  // an unreadable image leaves no findings of an earlier one behind
     LOG_INFO("Auditing in-memory initramfs image: %s", initrd_path);
 
     uint8_t *buf;

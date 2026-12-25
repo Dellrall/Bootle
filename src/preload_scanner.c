@@ -13,6 +13,7 @@
 #include "crypto_utils.h"
 #include "disk_mount.h"
 #include "elf_analyzer.h"
+#include "finding_slot.h"
 #include "logger.h"
 #include "rules_loader.h"
 #include "scan_io.h"
@@ -39,10 +40,10 @@ static void add_preload_threat(preload_scan_result_t *result,
                                const char *rule_id,
                                const char *description,
                                bootle_severity_t severity) {
-    // Count past a full table so the verdict knows a finding, maybe a worse one, was dropped.
-    if (!result || result->threats_detected++ >= MAX_PRELOAD_THREATS) return;
+    int slot = result ? FINDING_SLOT(result, severity) : -1;
+    if (slot < 0) return;
 
-    preload_finding_t *f = &result->findings[result->threats_detected - 1];
+    preload_finding_t *f = &result->findings[slot];
     snprintf(f->file_path, sizeof(f->file_path), "%.255s", file_path ? file_path : "");
     snprintf(f->threat_name, sizeof(f->threat_name), "%.63s", threat_name ? threat_name : "Preload Anomaly");
     snprintf(f->target_library, sizeof(f->target_library), "%.255s", target_lib ? target_lib : "");
