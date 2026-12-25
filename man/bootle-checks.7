@@ -478,7 +478,11 @@ entry adds a library directory in a temporary or hidden path.
 .B PERSIST_SYSTEMD_EXEC
 A systemd unit, or a
 .I *.service.d/*.conf
-drop-in beside it, runs a program from a temporary or hidden path, or code it
+drop-in beside it, in
+.IR /etc/systemd/system ", " /etc/systemd/user ", " /usr/local/lib/systemd/system
+or
+.IR /usr/lib/systemd/system ,
+runs a program from a temporary or hidden path, or code it
 fetched. A trailing
 .B \e
 joins the next line, as systemd does. Only programs are checked (the executable after the
