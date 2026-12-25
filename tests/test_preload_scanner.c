@@ -593,6 +593,37 @@ static void test_bpf_loader(void) {
     TEST_PASS("test_bpf_loader");
 }
 
+/* bpftool's object may be relative, a variable or have no .o suffix; rm and test load nothing. */
+static void test_bpf_loader_words(void) {
+    TEST_START("test_bpf_loader_words");
+    static const struct { const char *text, *want; int severity; } cases[] = {
+        { "bpftool prog load p.o /sys/fs/bpf/p", "p.o", SEVERITY_MEDIUM },
+        { "cd /var/lib/x && bpftool prog loadall ./p.bpf.o /sys/fs/bpf/p", "./p.bpf.o", SEVERITY_MEDIUM },
+        { "bpftool p loada \"$OBJ\" /sys/fs/bpf/p", "$OBJ", SEVERITY_MEDIUM },
+        { "bpftool prog load p.o /sys/fs/bpf/p; bpftool prog load /tmp/q /sys/fs/bpf/q", "/tmp/q", SEVERITY_HIGH },
+        { "/bin/rm -f /opt/x/p.bpf.o; loader /opt/x/p.bpf.o", "/opt/x/p.bpf.o", SEVERITY_HIGH },
+        { "test -f /opt/x/p.bpf.o && loader /opt/x/p.bpf.o", "/opt/x/p.bpf.o", SEVERITY_HIGH },
+        { "/opt/rm /opt/x/p.bpf.o", "/opt/x/p.bpf.o", SEVERITY_HIGH },
+        { "/bin/rm -f /run/x/.../p.bpf.o", NULL, 0 },
+        { "/bin/sh -c 'if [ -f /opt/x/p.bpf.o ]; then rm -f /opt/x/p.bpf.o; fi'", NULL, 0 },
+        { "bpftool prog show; bpftool prog list", NULL, 0 },
+        { "bpftool prog load /usr/lib/bpf/p.o /sys/fs/bpf/p", NULL, 0 },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char buf[256];
+        preload_scan_result_t res;
+        memset(&res, 0, sizeof(res));
+        snprintf(buf, sizeof(buf), "ExecStopPost=%s", cases[i].text);
+        preload_scan_conf_buffer(PRELOAD_CONF_SYSTEMD, "/nonexistent", "/nonexistent/etc/systemd/system/x.service", buf,
+                                 strlen(buf), &res);
+        ASSERT_INT_EQ(res.threats_detected, cases[i].want ? 1 : 0, cases[i].text);
+        if (!cases[i].want) continue;
+        ASSERT_STR_EQ(res.findings[0].target_library, cases[i].want, cases[i].text);
+        ASSERT_INT_EQ((int)res.findings[0].severity, cases[i].severity, cases[i].text);
+    }
+    TEST_PASS("test_bpf_loader_words");
+}
+
 /* A script handed to an interpreter is what runs, so its path is checked; code, modules and dotfiles are not paths. */
 static void test_interpreter_scripts(void) {
     TEST_START("test_interpreter_scripts");
@@ -991,6 +1022,7 @@ int main(void) {
     test_long_lines_linear();
     test_interpreter_scripts();
     test_bpf_loader();
+    test_bpf_loader_words();
     test_clean_linux_hooks_graded();
     test_known_rootkit_files();
     test_yara_installed_programs();
