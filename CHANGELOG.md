@@ -11,12 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **EFI partitions could not be mounted in the default boot mode**: the live system froze kernel modules without `nls_ascii`, the character set Debian's FAT driver needs, so every scan since 1.17.0 ended with the UEFI engine in `ERROR`. SD cards (`mmc_block`), linear arrays, cached LVs and integrity-backed volumes inserted after boot open again too.
 - **Report storage works in RAM mode**: with `toram`, the default since 1.17.0, `BOOTLE_DATA` was never found and `F4` could not create it, so reports were lost at power-off. The stick is now found by its ISO UUID and pinned USB hardware; if two sticks match, neither is touched.
 - **A stuck helper no longer blocks a scan for good**: decompressors are stopped after 5 minutes of wall-clock time, other helper programs after 30, and the engine reports an error.
+- **More initramfs layouts are found**: images on a FAT `/boot`, `booster-*` images, and `<machine-id>/<version>/initrd` from systemd `kernel-install`.
 
 ### Security
 - **Persistent-memory disks (`/dev/pmem*`) are write-blocked** from the moment they appear, like every other disk.
 - **The boot stick is pinned by its USB hardware in RAM mode again**: with `toram` the pin was never written, so a clone of the stick with the same ISO UUID stayed writable.
 - **Deleting encrypted report storage destroys its keys**: `bootle-storage delete` cleared only the LUKS signature, so someone with the old passphrase could restore the volume. For storage without a passphrase it now says that the reports may still be recoverable.
 - **`setup_usb.sh` refuses the disk holding `/boot` or `/boot/efi`**: the check never matched because `lsblk` drew tree lines into the disk name, so with `--force-nonremovable` such a disk could be wiped.
+- **Files planted in the root filesystem no longer hide the real boot partitions**: any EFI file under the root's own `/boot/efi`, or an initramfs in its `/boot`, stopped the ESP and the separate `/boot` partition from being read, and the scan could end `CLEAN`. Both are now always read.
+- **More unread boot files count against `CLEAN`**: a `/lib/modules` or initramfs that cannot be opened, a ninth EFI system partition, and a target spread over several disks (RAID, LVM) now give `INCOMPLETE`.
 
 ### Changed
 - **`setup_usb.sh` writes the ISO as is and adds the report partition after it**: its sticks now boot on legacy BIOS as well as UEFI, are recognised as the boot stick in RAM mode, and need less space. Both `setup_usb.sh` and `F4` start the report partition on a 1 MiB boundary.

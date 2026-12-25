@@ -2,13 +2,17 @@
  * @file test_esp_discovery.c
  * @brief Unit tests for ESP auto-discovery (GPT/MBR parsing and sysfs partition mapping).
  */
+#define _GNU_SOURCE
 #include "test_framework.h"
 #include "disk_mount.h"
 
 #include <dirent.h>
+#include <sched.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static const uint8_t ESP_GUID[16] = {0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11,
@@ -249,6 +253,45 @@ static void test_sysfs_mapping(void) {
     TEST_PASS("test_sysfs_mapping");
 }
 
+/* A tenth ESP is reported, so the caller knows its list is short. */
+static void test_more_esps_than_max(void) {
+    TEST_START("test_more_esps_than_max");
+    uint8_t mbr[512] = {0};
+    for (int i = 0; i < 4; i++) mbr[446 + 16 * i + 4] = 0xEF;
+    mbr[510] = 0x55;
+    mbr[511] = 0xAA;
+    uint32_t nums[2] = {0};
+    int n = -1;
+    ASSERT_INT_EQ(disk_parse_esp_partitions(mbr, sizeof(mbr), 512, nums, 2, &n), BOOTLE_OK, "parse ok");
+    ASSERT_INT_EQ(n, 4, "all four counted");
+    ASSERT_INT_EQ(nums[1], 2, "first two listed");
+    TEST_PASS("test_more_esps_than_max");
+}
+
+/* A fake /sys/class/block in a private mount namespace: root only. */
+static void test_parent_of_stacked_devices(void) {
+    TEST_START("test_parent_of_stacked_devices");
+    if (geteuid() != 0 || unshare(CLONE_NEWNS) != 0 || mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL) != 0 ||
+        mount("t", "/sys/class/block", "tmpfs", 0, NULL) != 0) {
+        printf("    note: needs root, skipped\n");
+        TEST_PASS("test_parent_of_stacked_devices");
+        return;
+    }
+    ASSERT_INT_EQ(system("cd /sys/class/block && mkdir -p xa/xa1 xb/xb1 && echo 1 >xa/xa1/partition && echo 1 >xb/xb1/partition &&"
+                         " ln -s xa/xa1 xa1 && ln -s xb/xb1 xb1 &&"
+                         " mkdir -p crypt/slaves/xa1 raid/slaves/xa1 raid/slaves/xb1 cryptraid/slaves/raid"
+                         " fwraid/fwraid1 fwraid/slaves/xa fwraid/slaves/xb && echo 1 >fwraid/fwraid1/partition"),
+                  0, "fake sysfs");
+    char out[128];
+    ASSERT_INT_EQ(disk_partition_parent("/dev/crypt", out, sizeof(out)), BOOTLE_OK, "LUKS on a partition");
+    ASSERT_STR_EQ(out, "/dev/xa", "LUKS -> its disk");
+    ASSERT_INT_EQ(disk_partition_parent("/dev/raid", out, sizeof(out)), BOOTLE_ERR_GENERIC, "RAID over two disks: no single disk");
+    ASSERT_INT_EQ(disk_partition_parent("/dev/cryptraid", out, sizeof(out)), BOOTLE_ERR_GENERIC, "LUKS on that RAID: same");
+    ASSERT_INT_EQ(disk_partition_parent("/dev/fwraid", out, sizeof(out)), BOOTLE_ERR_NOT_FOUND, "Partitioned array is a disk");
+    ASSERT_INT_EQ(disk_partition_parent("/dev/xa", out, sizeof(out)), BOOTLE_ERR_NOT_FOUND, "Plain disk");
+    TEST_PASS("test_parent_of_stacked_devices");
+}
+
 int main(void) {
     printf("Running ESP discovery tests...\n");
     test_gpt_esp_first();
@@ -261,6 +304,8 @@ int main(void) {
     test_no_table();
     test_hostile_header();
     test_sysfs_mapping();
+    test_more_esps_than_max();
+    test_parent_of_stacked_devices();
     TEST_SUMMARY();
     return 0;
 }
