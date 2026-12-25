@@ -127,8 +127,9 @@ static bootle_error_t scan(const uint8_t *buf, size_t len, const char *path, yar
     if (err != BOOTLE_OK || !rules) return err;
 
     scan_ctx_t ctx = { out, max, 0 };
+    // The buffer is our own memory: libyara's process-wide SIGBUS handler is for mapped files, and would race between threads.
     int rc = path ? yr_rules_scan_file(rules, path, SCAN_FLAGS_FAST_MODE, on_match, &ctx, YARA_SCAN_TIMEOUT_S)
-                  : yr_rules_scan_mem(rules, buf, len, SCAN_FLAGS_FAST_MODE, on_match, &ctx, YARA_SCAN_TIMEOUT_S);
+                  : yr_rules_scan_mem(rules, buf, len, SCAN_FLAGS_FAST_MODE | SCAN_FLAGS_NO_TRYCATCH, on_match, &ctx, YARA_SCAN_TIMEOUT_S);
     *count = ctx.count;
     if (rc != ERROR_SUCCESS && rc != ERROR_CALLBACK_ERROR) {
         LOG_WARN("YARA scan stopped early (libyara error %d)", rc);
