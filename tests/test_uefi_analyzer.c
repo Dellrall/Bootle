@@ -621,6 +621,32 @@ static const uefi_threat_finding_t *rule_finding(const char *name, const uint8_t
     return NULL;
 }
 
+/* A folder below the depth limit, or one that does not open, is counted; ordinary nesting is read. */
+static void test_esp_unread_folders(void) {
+    TEST_START("test_esp_unread_folders");
+    uint8_t b[0x400];
+    size_t len = build_pe(b, sizeof(b), true, false);
+    char dir[] = "/tmp/bootle_deep_XXXXXX", cmd[64], rel[96];
+    ASSERT_TRUE(mkdtemp(dir) != NULL, "mkdtemp");
+    uefi_scan_result_t res;
+    for (int deep = 0; deep < 2; deep++) {
+        size_t n = deep ? 33 : 20;
+        for (size_t i = 0; i < n; i++) memcpy(rel + 2 * i, deep ? "b/" : "a/", 2);
+        snprintf(rel + 2 * n, sizeof(rel) - 2 * n, "x.efi");
+        write_pe(dir, rel, b, len);
+        memset(&res, 0, sizeof(res));
+        uefi_inspect_esp_directory(dir, &res);
+        ASSERT_INT_EQ(res.efi_files_scanned, 1, "Loader 20 folders deep is read");
+        ASSERT_INT_EQ(res.files_unreadable, deep, "Folder 33 deep is counted");
+    }
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
+    if (system(cmd) != 0) perror("rm");
+    memset(&res, 0, sizeof(res));
+    uefi_inspect_esp_directory("/nonexistent/bootle_esp", &res);
+    ASSERT_INT_EQ(res.files_unreadable, 1, "A folder that does not open is counted");
+    TEST_PASS("test_esp_unread_folders");
+}
+
 /* A thousand sections over the same 2 MiB would take seconds to hash; one is an ordinary image. */
 static void test_overlapping_sections(void) {
     TEST_START("test_overlapping_sections");
@@ -759,6 +785,7 @@ int main(void) {
     test_sbat_level();
     test_esp_symlink_slash_and_long_path();
     test_shim_vendor_signer();
+    test_esp_unread_folders();
     test_overlapping_sections();
     test_first_stage_signer();
     TEST_SUMMARY();
