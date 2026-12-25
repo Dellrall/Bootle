@@ -520,11 +520,15 @@ static void check_esp_layout(const char *full_path, const char *rel, uefi_scan_r
     }
 }
 
-static void scan_esp_dir_recursive(const char *base_path, size_t root_len, uefi_scan_result_t *result, int depth) {
-    if (depth > 6) return;
+#define ESP_MAX_DEPTH 32
 
-    DIR *dir = opendir(base_path);
-    if (!dir) return;
+static void scan_esp_dir_recursive(const char *base_path, size_t root_len, uefi_scan_result_t *result, int depth) {
+    DIR *dir = depth <= ESP_MAX_DEPTH ? opendir(base_path) : NULL;
+    if (!dir) {
+        LOG_WARN("ESP: folder %s not read (%s)", base_path, depth > ESP_MAX_DEPTH ? "too deep" : strerror(errno));
+        result->files_unreadable++;
+        return;
+    }
 
     struct dirent *entry;
     while ((entry = readdir(dir)) != NULL) {
@@ -534,11 +538,13 @@ static void scan_esp_dir_recursive(const char *base_path, size_t root_len, uefi_
 
         char full_path[PATH_MAX];
         int w = snprintf(full_path, sizeof(full_path), "%s/%s", base_path, entry->d_name);
-        if (w < 0 || (size_t)w >= sizeof(full_path)) continue;
-
         struct stat st;
         // FAT has no symlinks; one on an ext4 /boot/efi can point outside the target, so none is followed.
-        if (lstat(full_path, &st) != 0) continue;
+        if (w < 0 || (size_t)w >= sizeof(full_path) || lstat(full_path, &st) != 0) {
+            LOG_WARN("ESP: cannot read %s", full_path);
+            result->files_unreadable++;
+            continue;
+        }
         if (S_ISLNK(st.st_mode)) {
             LOG_WARN("ESP: symlink %s not followed", full_path);
         } else if (S_ISDIR(st.st_mode)) {
@@ -547,8 +553,12 @@ static void scan_esp_dir_recursive(const char *base_path, size_t root_len, uefi_
             // By content, not name: a renamed payload (grubx64.bak) or a systemd-boot kernel is still a PE.
             char magic[2] = { 0 };
             FILE *fp = fopen_regular(full_path);
-            if (fp) {
+            if (!fp) {
+                LOG_WARN("ESP: cannot open %s", full_path);
+                result->files_unreadable++;
+            } else {
                 size_t got = fread(magic, 1, sizeof(magic), fp);
+                if (ferror(fp)) result->files_unreadable++;
                 fclose(fp);
                 if (got == 2 && magic[0] == 'M' && magic[1] == 'Z') {
                     uefi_inspect_efi_file(full_path, result);
