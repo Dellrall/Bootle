@@ -25,16 +25,20 @@ static size_t align4(size_t v) {
 }
 
 /* Append one newc entry at off (buf must be zeroed so padding is zero); returns the next aligned offset. */
-static size_t cpio_add(uint8_t *buf, size_t off, const char *name, const char *data, size_t data_len) {
+static size_t cpio_add_mode(uint8_t *buf, size_t off, unsigned mode, const char *name, const char *data, size_t data_len) {
     char hdr[111];
     size_t namesize = strlen(name) + 1;
     snprintf(hdr, sizeof(hdr), "070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X",
-             1U, 0100755U, 0U, 0U, 1U, 0U, (unsigned)data_len, 0U, 0U, 0U, 0U, (unsigned)namesize, 0U);
+             1U, mode, 0U, 0U, 1U, 0U, (unsigned)data_len, 0U, 0U, 0U, 0U, (unsigned)namesize, 0U);
     memcpy(buf + off, hdr, 110);
     memcpy(buf + off + 110, name, namesize);
     off = align4(off + 110 + namesize);
     memcpy(buf + off, data, data_len);
     return align4(off + data_len);
+}
+
+static size_t cpio_add(uint8_t *buf, size_t off, const char *name, const char *data, size_t data_len) {
+    return cpio_add_mode(buf, off, 0100755U, name, data, data_len);
 }
 
 /* Build a single-file archive terminated by TRAILER!!!; returns its length. */
@@ -348,6 +352,81 @@ static void test_flood_keeps_critical(void) {
     TEST_PASS("test_flood_keeps_critical");
 }
 
+#define KO_CAP (512U * 1024U)
+
+typedef struct {
+    const char *name;
+    unsigned mode;
+    const char *file; /* in the work folder; NULL: the text "junk" */
+} ko_entry_t;
+
+/* Packs files of dir into one archive and audits it. */
+static bootle_error_t audit_modules(const char *dir, const ko_entry_t *e, size_t n, initramfs_scan_result_t *res) {
+    static uint8_t img[4 * KO_CAP], data[KO_CAP];
+    memset(img, 0, sizeof(img));
+    size_t off = 0;
+    for (size_t i = 0; i < n; i++) {
+        size_t len = 4;
+        memcpy(data, "junk", 4);
+        if (e[i].file) {
+            char path[128];
+            snprintf(path, sizeof(path), "%s/%s", dir, e[i].file);
+            FILE *f = fopen(path, "rb");
+            len = f ? fread(data, 1, sizeof(data), f) : 0;
+            if (f) fclose(f);
+        }
+        off = cpio_add_mode(img, off, e[i].mode, e[i].name, (const char *)data, len);
+    }
+    off = cpio_add(img, off, "TRAILER!!!", "", 0);
+    return initramfs_audit_buffer(img, off, res);
+}
+
+/* Modules packed in the image get the module rules: hook symbols CRITICAL, an unsigned one beside signed ones MEDIUM. */
+static void test_modules_inspected(void) {
+    TEST_START("test_modules_inspected");
+    char dir[] = "/tmp/bootle_initrd_ko_XXXXXX", cmd[1024];
+    ASSERT_TRUE(mkdtemp(dir) != NULL, "temp dir");
+    snprintf(cmd, sizeof(cmd),
+             "cd %s && printf 'license=GPL\\0' > mi && objcopy --add-section .modinfo=mi /bin/true plain.ko && "
+             "objcopy --add-symbol sys_call_table=0 plain.ko hook.ko && "
+             "{ printf '\\060\\202\\001\\050'; head -c 296 /dev/zero; "
+             "printf '\\000\\000\\002\\000\\000\\000\\000\\000\\000\\000\\001\\054~Module signature appended~\\n'; } > sig && "
+             "cat plain.ko sig > signed.ko && cat hook.ko sig | gzip -c > hook.ko.gz && gzip -c signed.ko > signed.ko.gz", dir);
+    if (system(cmd) != 0) {
+        printf("    [SKIP] objcopy, gzip or /bin/true unavailable\n");
+        return;
+    }
+    const unsigned reg = 0100644U, lnk = 0120777U;
+    const ko_entry_t stock[] = { { "lib/modules/6.1/a.ko", reg, "signed.ko" }, { "lib/modules/6.1/b.ko.gz", reg, "signed.ko.gz" },
+                                 { "lib/modules/6.1/link.ko", lnk, NULL } };
+    const ko_entry_t selfbuilt[] = { { "lib/a.ko", reg, "plain.ko" }, { "lib/b.ko", reg, "plain.ko" } };
+    const ko_entry_t dkms[] = { { "lib/a.ko", reg, "plain.ko" }, { "lib/b.ko", reg, "signed.ko" } };
+    const ko_entry_t hook[] = { { "lib/a.ko", reg, "signed.ko" }, { "lib/h.ko.gz", reg, "hook.ko.gz" } };
+    const ko_entry_t broken[] = { { "lib/a.ko", reg, "hook.ko" }, { "lib/x.ko.xz", reg, NULL } };
+    initramfs_scan_result_t res;
+
+    ASSERT_INT_EQ(audit_modules(dir, stock, 3, &res), BOOTLE_OK, "Stock image audited, link entry skipped");
+    ASSERT_INT_EQ(res.threats_detected, 0, "Signed modules are clean");
+    ASSERT_INT_EQ(audit_modules(dir, selfbuilt, 2, &res), BOOTLE_OK, "Self-built kernel audited");
+    ASSERT_INT_EQ(res.threats_detected, 0, "No module signed: nothing flagged");
+    ASSERT_INT_EQ(audit_modules(dir, dkms, 2, &res), BOOTLE_OK, "DKMS image audited");
+    ASSERT_INT_EQ(res.threats_detected, 1, "The unsigned module is flagged");
+    ASSERT_STR_EQ(res.findings[0].matched_pattern, "LKM_UNSIGNED", "Rule");
+    ASSERT_STR_EQ(res.findings[0].file_path, "lib/a.ko", "Module named");
+    ASSERT_INT_EQ((int)res.findings[0].severity, SEVERITY_MEDIUM, "Unsigned in an image is MEDIUM");
+    ASSERT_INT_EQ(audit_modules(dir, hook, 2, &res), BOOTLE_OK, "Hook image audited");
+    ASSERT_INT_EQ(res.threats_detected, 1, "The compressed hook module is flagged");
+    ASSERT_STR_EQ(res.findings[0].matched_pattern, "LKM_HOOK_SYS_CALL_TABLE", "Hook rule");
+    ASSERT_INT_EQ((int)res.findings[0].severity, SEVERITY_CRITICAL, "Hook is CRITICAL");
+    ASSERT_INT_EQ(audit_modules(dir, broken, 2, &res), BOOTLE_ERR_IO, "A module that cannot be unpacked fails the audit");
+    ASSERT_INT_EQ(res.files_unreadable, 1, "And is counted");
+    ASSERT_INT_EQ(res.threats_detected, 1, "Other findings are kept");
+
+    snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
+    ASSERT_TRUE(system(cmd) == 0, "cleanup");
+    TEST_PASS("test_modules_inspected");
+}
+
 /* Images up to 512 MiB are read; a larger one is refused (engine error), not silently passed. */
 static void test_file_size_cap(void) {
     TEST_START("test_file_size_cap");
@@ -422,6 +501,7 @@ int main(void) {
     test_binary_entries_skipped();
     test_kexec_graded_medium();
     test_flood_keeps_critical();
+    test_modules_inspected();
     test_file_size_cap();
     test_gzip_compressed_initramfs();
     test_microcode_plus_zstd_initramfs();

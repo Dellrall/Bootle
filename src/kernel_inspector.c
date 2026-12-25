@@ -224,10 +224,28 @@ static void analyze_lkm(const char *ko_path, const rules_lkm_set_t *rules, elf_b
     elf_free_info(elf);
 }
 
-/* Run the ELF, signature, YARA and rule checks on one module; codec is NULL for a plain .ko, else the external
- * decompressor for .ko.{xz,zst,gz}. */
-static bootle_error_t inspect_lkm(const char *ko_path, const lkm_codec_t *codec, kernel_scan_result_t *result,
-                                  lkm_walk_t *w) {
+/* The codec a module's name calls for (NULL: plain .ko) in *codec; false when the name is no module's. */
+static bool lkm_name(const char *name, const lkm_codec_t **codec) {
+    size_t n = strlen(name);
+    *codec = NULL;
+    if (n > 3 && strcmp(name + n - 3, ".ko") == 0) return true;
+    for (size_t c = 0; c < LKM_CODEC_COUNT; c++) {
+        size_t m = strlen(G_LKM_CODECS[c].suffix);
+        if (n > m && strcmp(name + n - m, G_LKM_CODECS[c].suffix) == 0) *codec = &G_LKM_CODECS[c];
+    }
+    return *codec != NULL;
+}
+
+bool kernel_is_module_name(const char *name) {
+    const lkm_codec_t *codec;
+    return name && lkm_name(name, &codec);
+}
+
+bootle_error_t kernel_inspect_lkm_buffer(const char *ko_path, const uint8_t *data, size_t len, kernel_scan_result_t *result,
+                                         bool *is_signed, char sha256[65]) {
+    if (!ko_path || !data || !result || !is_signed || !sha256) return BOOTLE_ERR_INVALID_ARG;
+    const lkm_codec_t *codec;
+    lkm_name(ko_path, &codec);
     const rules_lkm_set_t *rules;
     bootle_error_t err = rules_get_lkm(&rules);
     if (err != BOOTLE_OK) return err;
@@ -235,25 +253,10 @@ static bootle_error_t inspect_lkm(const char *ko_path, const lkm_codec_t *codec,
     result->modules_scanned++;
 
     uint8_t *raw = NULL;
-    size_t raw_len = 0;
-    if (!codec) {
-        err = read_regular_capped(ko_path, LKM_RAW_CAP, BOOTLE_ERR_CORRUPT_DATA, &raw, &raw_len);
-        if (err != BOOTLE_OK) {
-            LOG_WARN("Could not read ELF binary '%s' (err: %d)", ko_path, err);
-            return err;
-        }
-    } else {
-        /* Read here and pipe it in: the sandboxed decompressor runs as nobody and could not open a 0600 module. */
-        uint8_t *packed = NULL;
-        size_t packed_len = 0;
-        err = read_regular_capped(ko_path, LKM_PACKED_CAP, BOOTLE_ERR_IO, &packed, &packed_len);
-        if (err != BOOTLE_OK) {
-            LOG_WARN("Could not read kernel module '%s' (missing, unreadable or over %zu bytes)", ko_path, LKM_PACKED_CAP);
-            return err;
-        }
+    if (codec) {
         const char *const argv[] = {codec->tool, "-dc", NULL};
-        err = disk_exec_capture(argv, packed, packed_len, &raw, &raw_len, LKM_DECOMP_CAP);
-        free(packed);
+        size_t raw_len = 0;
+        err = disk_exec_capture(argv, data, len, &raw, &raw_len, LKM_DECOMP_CAP);
         if (err != BOOTLE_OK) {
             if (err == BOOTLE_ERR_NOT_FOUND) {
                 LOG_ERROR("Decompressor '%s' not available; cannot inspect compressed module '%s'", codec->tool, ko_path);
@@ -262,26 +265,49 @@ static bootle_error_t inspect_lkm(const char *ko_path, const lkm_codec_t *codec,
             }
             return err;
         }
+        data = raw;
+        len = raw_len;
     }
 
     elf_binary_info_t elf;
-    err = raw ? elf_parse_buffer(raw, raw_len, &elf) : BOOTLE_ERR_CORRUPT_DATA;
-    bool is_signed = raw && lkm_tail_signed(raw, raw_len);
-    bootle_error_t yara_err = err == BOOTLE_OK ? yara_lkm(ko_path, elf.sha256, raw, raw_len, result) : BOOTLE_OK;
+    err = data ? elf_parse_buffer(data, len, &elf) : BOOTLE_ERR_CORRUPT_DATA;
+    *is_signed = data && lkm_tail_signed(data, len);
+    bootle_error_t yara_err = err == BOOTLE_OK ? yara_lkm(ko_path, elf.sha256, data, len, result) : BOOTLE_OK;
     free(raw);
     if (err != BOOTLE_OK) {
         LOG_WARN("Could not parse %sELF binary '%s' (err: %d)", codec ? "decompressed " : "", ko_path, err);
         return err;
     }
     snprintf(elf.file_path, sizeof(elf.file_path), "%s", ko_path);
-    note_signature(w, ko_path, elf.sha256, is_signed);
+    snprintf(sha256, 65, "%s", elf.sha256);
     analyze_lkm(ko_path, rules, &elf, result);
     return yara_err;
 }
 
+/* One module file. Read here, not by the decompressor: that runs as nobody and could not open a 0600 module. */
+static bootle_error_t inspect_lkm(const char *ko_path, kernel_scan_result_t *result, lkm_walk_t *w) {
+    const lkm_codec_t *codec;
+    lkm_name(ko_path, &codec);
+    uint8_t *data = NULL;
+    size_t len = 0;
+    bootle_error_t err = codec ? read_regular_capped(ko_path, LKM_PACKED_CAP, BOOTLE_ERR_IO, &data, &len)
+                               : read_regular_capped(ko_path, LKM_RAW_CAP, BOOTLE_ERR_CORRUPT_DATA, &data, &len);
+    if (err != BOOTLE_OK) {
+        LOG_WARN("Could not read kernel module '%s' (missing, unreadable or too large, err: %d)", ko_path, err);
+        result->modules_scanned++;
+        return err;
+    }
+    bool is_signed = false;
+    char sha256[65] = "";
+    err = data ? kernel_inspect_lkm_buffer(ko_path, data, len, result, &is_signed, sha256) : BOOTLE_ERR_CORRUPT_DATA;
+    free(data);
+    if (sha256[0]) note_signature(w, ko_path, sha256, is_signed);
+    return err;
+}
+
 bootle_error_t kernel_inspect_lkm_file(const char *ko_path, kernel_scan_result_t *result) {
     if (!ko_path || !result) return BOOTLE_ERR_INVALID_ARG;
-    return inspect_lkm(ko_path, NULL, result, NULL);
+    return inspect_lkm(ko_path, result, NULL);
 }
 
 typedef enum { LINK_FOLLOW, LINK_SKIP, LINK_UNREADABLE } lkm_link_t;
@@ -370,20 +396,13 @@ static void scan_dir_recursive(const char *base_path, const char *rel, kernel_sc
             w->group = loose;
         } else if (S_ISREG(st.st_mode)) {
             w->out_of_tree = rel && lkm_out_of_tree_dir(sub);
-            size_t nlen = strlen(entry->d_name);
-            if (nlen > 3 && strcmp(entry->d_name + nlen - 3, ".ko") == 0) {
-                if (inspect_lkm(full_path, NULL, result, w) != BOOTLE_OK) result->files_unreadable++;
-                continue;
-            }
-            for (size_t c = 0; c < LKM_CODEC_COUNT; c++) {
-                size_t slen = strlen(G_LKM_CODECS[c].suffix);
-                if (nlen <= slen || strcmp(entry->d_name + nlen - slen, G_LKM_CODECS[c].suffix) != 0) continue;
-                if (w->missing_tools & (1U << c)) break;
-                bootle_error_t err = inspect_lkm(full_path, &G_LKM_CODECS[c], result, w);
-                if (err == BOOTLE_ERR_NOT_FOUND) w->missing_tools |= 1U << c;
-                else if (err != BOOTLE_OK) result->files_unreadable++;
-                break;
-            }
+            const lkm_codec_t *codec;
+            if (!lkm_name(entry->d_name, &codec)) continue;
+            unsigned bit = codec ? 1U << (codec - G_LKM_CODECS) : 0;
+            if (w->missing_tools & bit) continue;
+            bootle_error_t err = inspect_lkm(full_path, result, w);
+            if (codec && err == BOOTLE_ERR_NOT_FOUND) w->missing_tools |= bit;
+            else if (err != BOOTLE_OK) result->files_unreadable++;
         }
     }
     if (errno != 0) not_inspected(result, base_path, strerror(errno));

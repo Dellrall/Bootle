@@ -16,6 +16,7 @@
 #include "bin_io.h"
 #include "disk_mount.h"
 #include "finding_slot.h"
+#include "kernel_inspector.h"
 #include "logger.h"
 #include "scan_io.h"
 #include "yara_scan.h"
@@ -25,6 +26,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 typedef struct {
     const char *pattern;
@@ -160,8 +163,43 @@ static size_t align4(size_t v) {
     return (v + 3U) & ~(size_t)3U;
 }
 
+/* Modules seen in one image. As in /lib/modules, an unsigned one counts only beside signed ones; MEDIUM here, as DKMS
+ * drivers (NVIDIA, ZFS) are packed into initramfs images too. */
+typedef struct {
+    int signed_count;
+    int unsigned_count;
+    char unsigned_paths[MAX_INITRAMFS_THREATS][256];
+    kernel_scan_result_t lkm; /* findings of the module being inspected */
+} lkm_audit_t;
+
+static void audit_module(const char *name, const uint8_t *data, size_t len, lkm_audit_t *mods, initramfs_scan_result_t *result) {
+    kernel_scan_result_t *k = &mods->lkm;
+    k->threats_detected = 0;
+    bool is_signed = false;
+    char sha256[65] = "";
+    if (kernel_inspect_lkm_buffer(name, data, len, k, &is_signed, sha256) != BOOTLE_OK) result->files_unreadable++;
+    for (int i = 0; i < k->threats_detected && i < MAX_KERNEL_THREATS; i++)
+        add_initramfs_threat(result, k->findings[i].severity, name, k->findings[i].threat_name, k->findings[i].detection_rule,
+                             0, k->findings[i].description);
+    if (!sha256[0]) return;
+    if (is_signed) mods->signed_count++;
+    else if (mods->unsigned_count++ < MAX_INITRAMFS_THREATS)
+        snprintf(mods->unsigned_paths[mods->unsigned_count - 1], sizeof(mods->unsigned_paths[0]), "%s", name);
+}
+
+static void flush_unsigned(const lkm_audit_t *mods, initramfs_scan_result_t *result) {
+    if (mods->signed_count == 0) return;
+    for (int i = 0; i < mods->unsigned_count && i < MAX_INITRAMFS_THREATS; i++)
+        add_initramfs_threat(result, SEVERITY_MEDIUM, mods->unsigned_paths[i], "Unsigned Kernel Module", "LKM_UNSIGNED", 0,
+                             "Module has no signature while others in this image are signed: a rootkit, or a DKMS driver "
+                             "built without the MOK key");
+    if (mods->unsigned_count > MAX_INITRAMFS_THREATS)
+        result->threats_detected += mods->unsigned_count - MAX_INITRAMFS_THREATS;
+}
+
 /* Parse one newc archive starting at buf up to and including TRAILER!!!; *consumed gets its padded length. */
-static bootle_error_t parse_cpio_archive(const uint8_t *buf, size_t len, size_t base, initramfs_scan_result_t *result, size_t *consumed) {
+static bootle_error_t parse_cpio_archive(const uint8_t *buf, size_t len, size_t base, lkm_audit_t *mods,
+                                         initramfs_scan_result_t *result, size_t *consumed) {
     size_t off = 0;
     for (;;) {
         if (len - off < CPIO_HDR_LEN) {
@@ -209,8 +247,13 @@ static bootle_error_t parse_cpio_archive(const uint8_t *buf, size_t len, size_t 
         const uint8_t *data = buf + data_offset;
         yara_match_t m[YARA_MAX_MATCHES];
         int n = 0;
-        if (filesize >= 4 && memcmp(data, "\x7f" "ELF", 4) == 0 &&
-            yara_scan_buffer(data, filesize, m, YARA_MAX_MATCHES, &n) != BOOTLE_OK) result->files_unreadable++;
+        bool regular = (fields[1] & 0170000U) == 0100000U;
+        if (regular && filesize > 0 && kernel_is_module_name(file_name)) {
+            audit_module(file_name, data, filesize, mods, result);  // runs YARA too
+        } else if (filesize >= 4 && memcmp(data, "\x7f" "ELF", 4) == 0 &&
+            yara_scan_buffer(data, filesize, m, YARA_MAX_MATCHES, &n) != BOOTLE_OK) {
+            result->files_unreadable++;
+        }
         for (int k = 0; k < n; k++) add_initramfs_threat(result, m[k].severity, file_name, "YARA Rule Match", m[k].rule, 0, m[k].description);
 
         if (strstr(file_name, "init") || strstr(file_name, ".sh") ||
@@ -222,8 +265,15 @@ static bootle_error_t parse_cpio_archive(const uint8_t *buf, size_t len, size_t 
     }
 }
 
+/* Forking a decompressor per module copies the page tables of a 300 MiB image each time (30 ms); the children never read
+ * it, so MADV_DONTFORK leaves its whole pages out. MADV_DOFORK before the memory goes back to malloc. */
+static void image_fork_advice(uint8_t *buf, size_t len, int advice) {
+    size_t page = (size_t)sysconf(_SC_PAGESIZE), lead = (page - (uintptr_t)buf % page) % page;
+    if (len > lead + page) madvise(buf + lead, (len - lead) / page * page, advice);
+}
+
 /* Walk concatenated segments: newc archives, zero padding, and a trailing compressed archive (as the kernel does). */
-static bootle_error_t audit_segments(const uint8_t *buf, size_t len, int depth, initramfs_scan_result_t *result) {
+static bootle_error_t audit_segments(const uint8_t *buf, size_t len, int depth, lkm_audit_t *mods, initramfs_scan_result_t *result) {
     size_t off = 0;
     while (off < len) {
         if (buf[off] == 0) {
@@ -241,7 +291,7 @@ static bootle_error_t audit_segments(const uint8_t *buf, size_t len, int depth, 
                 return BOOTLE_ERR_CORRUPT_DATA;
             }
             size_t consumed = 0;
-            bootle_error_t err = parse_cpio_archive(buf + off, len - off, off, result, &consumed);
+            bootle_error_t err = parse_cpio_archive(buf + off, len - off, off, mods, result, &consumed);
             if (err != BOOTLE_OK) return err;
             result->segments_parsed++;
             off += consumed;
@@ -277,7 +327,9 @@ static bootle_error_t audit_segments(const uint8_t *buf, size_t len, int depth, 
             return err;
         }
         snprintf(result->compression, sizeof(result->compression), "%s", codec->name);
-        err = audit_segments(plain, plain_len, depth + 1, result);
+        image_fork_advice(plain, plain_len, MADV_DONTFORK);
+        err = audit_segments(plain, plain_len, depth + 1, mods, result);
+        image_fork_advice(plain, plain_len, MADV_DOFORK);
         free(plain);
         return err;
     }
@@ -292,7 +344,11 @@ bootle_error_t initramfs_audit_buffer(const uint8_t *buf, size_t len, initramfs_
 
     bootle_error_t err = yara_rules_status();
     if (err != BOOTLE_OK) return err;
-    err = audit_segments(buf, len, 0, result);
+    lkm_audit_t *mods = calloc(1, sizeof(*mods));
+    if (!mods) return BOOTLE_ERR_OUT_OF_MEMORY;
+    err = audit_segments(buf, len, 0, mods, result);
+    flush_unsigned(mods, result);
+    free(mods);
     if (err != BOOTLE_OK) return err;
     if (result->segments_parsed == 0) {
         LOG_ERROR("Initramfs image contains no CPIO archive");
