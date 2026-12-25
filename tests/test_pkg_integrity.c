@@ -347,6 +347,54 @@ static void test_rpm_sqlite(void) {
     TEST_PASS("test_rpm_sqlite");
 }
 
+/* Files past 1 GiB are not hashed: a recorded size that differs is a finding, else the scan is incomplete. */
+static void test_oversized_files_not_hashed(void) {
+    TEST_START("test_oversized_files_not_hashed");
+    const long long big = 20LL << 30;
+    char orig[65], text[512], cmd[400], path[160];
+    sha256_buffer_hex((const uint8_t *)"original sudo\n", 14, orig);
+    for (int db = 0; db < 3; db++) {  // pacman, rpm, dpkg
+        for (int same = 0; same < 2; same++) {
+            make_root();
+            put("usr/bin/sudo", "");
+            snprintf(path, sizeof(path), "%s/usr/bin/sudo", g_root);
+            ASSERT_INT_EQ(truncate(path, big), 0, "sparse 20 GiB file");
+            if (db == 0) {
+                snprintf(text, sizeof(text), "#mtree\n./usr/bin/sudo type=file size=%lld sha256digest=%s\n", same ? big : 14LL, orig);
+                put("var/lib/pacman/local/sudo-1-1/mtree.txt", text);
+                snprintf(cmd, sizeof(cmd), "cd '%s/var/lib/pacman/local/sudo-1-1' && gzip -nc mtree.txt > mtree", g_root);
+                ASSERT_INT_EQ(system(cmd), 0, "gzip mtree");
+            } else if (db == 1) {
+                hdr_t h = {0};
+                uint8_t blob[2048], v[4];
+                hdr_add(&h, 1000, 6, 1, "sudo", 5);
+                put32(v, 14);
+                if (!same) hdr_add(&h, 1028, 4, 1, v, 4);  // same: no size recorded, as rpm does past 4 GiB
+                hdr_add(&h, 1035, 8, 1, orig, 65);
+                put32(v, 0);
+                hdr_add(&h, 1116, 4, 1, v, 4);
+                hdr_add(&h, 1117, 8, 1, "sudo", 5);
+                hdr_add(&h, 1118, 8, 1, "/usr/bin/", 10);
+                put32(v, 8);
+                hdr_add(&h, 5011, 4, 1, v, 4);
+                write_rpmdb("usr/lib/sysimage/rpm/rpmdb.sqlite", blob, hdr_blob(&h, blob));
+            } else {
+                put("var/lib/dpkg/info/sudo.md5sums", "00000000000000000000000000000000  usr/bin/sudo\n");
+            }
+            bool finding = db < 2 && !same;  // dpkg records no size
+            pkg_scan_result_t res;
+            ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, &res), finding ? BOOTLE_OK : BOOTLE_ERR_IO, "Scan result");
+            ASSERT_INT_EQ(res.files_checked, 0, "Nothing hashed");
+            ASSERT_INT_EQ(res.files_unreadable, finding ? 0 : 1, "Not hashed counts as unreadable");
+            ASSERT_INT_EQ(res.threats_detected, finding ? 1 : 0, "Another size than recorded is a finding");
+            if (finding) ASSERT_INT_EQ((int)res.findings[0].severity, SEVERITY_CRITICAL, "Changed program is CRITICAL");
+            snprintf(cmd, sizeof(cmd), "rm -rf '%s'", g_root);
+            ASSERT_INT_EQ(system(cmd), 0, "cleanup");
+        }
+    }
+    TEST_PASS("test_oversized_files_not_hashed");
+}
+
 /* Stock Fedora: multilib WRONGCOLOR copies, %ghost, %config, %verify(not md5) caches and alternatives symlinks are
  * not tampering; a trojaned binary and an alternatives link into /tmp or a hidden path still are. */
 static void test_rpm_file_flags(void) {
@@ -524,6 +572,7 @@ int main(void) {
     test_pacman_mtree();
     test_pacman_backup();
     test_rpm_sqlite();
+    test_oversized_files_not_hashed();
     test_rpm_file_flags();
     test_flood_keeps_critical();
     test_hostile_db_files();

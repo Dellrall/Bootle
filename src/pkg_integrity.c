@@ -34,9 +34,11 @@
 #define MTREE_RAW_CAP (128u * 1024u * 1024u)
 #define PACMAN_DESC_CAP (1024u * 1024u)
 #define MD5SUMS_MAX_BYTES (64 * 1024 * 1024)
+#define PKG_HASH_CAP ((off_t)1024 * 1024 * 1024) /* a sparse 20 GiB file would hash for a minute */
 
 /* RPM header tags and types (rpmtag.h) used to rebuild each file's path and digest. */
 #define RPMTAG_NAME 1000u
+#define RPMTAG_FILESIZES 1028u
 #define RPMTAG_FILESTATES 1029u
 #define RPMTAG_FILEFLAGS 1037u
 #define RPMTAG_FILEVERIFYFLAGS 1045u
@@ -181,8 +183,9 @@ static bool is_alternatives_link(int rootfd, const char *rel) {
 }
 
 /* sev grades a changed file; a symlink in place of a file stays CRITICAL. varies: the package declares the content
- * changes at runtime (rpm %verify(not md5)), so only an unexpected symlink is reported. */
-static void check_file(int rootfd, const char *rel, const char *expected, const char *pkg, pkg_scan_result_t *res,
+ * changes at runtime (rpm %verify(not md5)), so only an unexpected symlink is reported. size: as recorded, -1 when the
+ * database has none (dpkg); a file past PKG_HASH_CAP is judged by it alone. */
+static void check_file(int rootfd, const char *rel, const char *expected, int64_t size, const char *pkg, pkg_scan_result_t *res,
                        bootle_severity_t sev, bool varies) {
     int fd = open_in_root(rootfd, rel);
     if (fd < 0) {
@@ -205,6 +208,16 @@ static void check_file(int rootfd, const char *rel, const char *expected, const 
     }
     if (varies) {
         close(fd);
+        return;
+    }
+    if (st.st_size > PKG_HASH_CAP) {
+        close(fd);
+        if (size >= 0 && size != st.st_size) {
+            add_finding(res, rel, pkg, expected, "", "content differs from package", sev);
+        } else {
+            res->files_unreadable++;
+            LOG_WARN("/%s is over 1 GiB; not hashed", rel);
+        }
         return;
     }
     bool sha = strlen(expected) == 64;
@@ -280,7 +293,7 @@ static void check_list(int rootfd, int infofd, const char *name, const char *div
         const char *rel = line + 34;
         while (*rel == '/' || (rel[0] == '.' && rel[1] == '/')) rel += *rel == '/' ? 1 : 2;
         if (!is_system_path(rel) || is_diverted(diversions, rel)) continue;
-        check_file(rootfd, rel, line, pkg, res, SEVERITY_CRITICAL, false);
+        check_file(rootfd, rel, line, -1, pkg, res, SEVERITY_CRITICAL, false);
     }
     fclose(fp);
 }
@@ -372,11 +385,13 @@ static void check_mtree(int rootfd, char *text, const char *desc, const char *pk
         if (!mtree_keyword(kw, "type", type, sizeof(type))) snprintf(type, sizeof(type), "%s", set_type);
         if (strcmp(type, "file") != 0 || !mtree_keyword(kw, "sha256digest", digest, sizeof(digest))) continue;
         if (strlen(digest) != 64) continue;
+        char size[24];
+        int64_t bytes = mtree_keyword(kw, "size", size, sizeof(size)) && isdigit((unsigned char)size[0]) ? strtoll(size, NULL, 10) : -1;
         for (char *d = digest; *d; d++) *d = (char)tolower((unsigned char)*d);
         char *rel = line + 2;
         mtree_unescape(rel);
         if (!is_system_path(rel)) continue;
-        check_file(rootfd, rel, digest, pkg, res, is_backup(backup_sec, rel) ? SEVERITY_MEDIUM : SEVERITY_CRITICAL, false);
+        check_file(rootfd, rel, digest, bytes, pkg, res, is_backup(backup_sec, rel) ? SEVERITY_MEDIUM : SEVERITY_CRITICAL, false);
     }
 }
 
@@ -493,13 +508,15 @@ static void check_rpm_header(int rootfd, const uint8_t *blob, size_t len, pkg_sc
     size_t hex_len = algo_id == RPM_ALGO_SHA256 ? 64 : 32;
 
     /* Optional per-file tags; one that is malformed is ignored, so every file is then verified in full. */
-    rpm_tag_t states, fflags, vflags;
+    rpm_tag_t states, fflags, vflags, sizes;
     bool has_states = rpm_find_tag(blob, len, RPMTAG_FILESTATES, RPM_CHAR_TYPE, &states) &&
                       states.count == base.count && states.avail >= states.count;
     bool has_fflags = rpm_find_tag(blob, len, RPMTAG_FILEFLAGS, RPM_INT32_TYPE, &fflags) &&
                       fflags.count == base.count && fflags.avail / 4 >= fflags.count;
     bool has_vflags = rpm_find_tag(blob, len, RPMTAG_FILEVERIFYFLAGS, RPM_INT32_TYPE, &vflags) &&
                       vflags.count == base.count && vflags.avail / 4 >= vflags.count;
+    bool has_sizes = rpm_find_tag(blob, len, RPMTAG_FILESIZES, RPM_INT32_TYPE, &sizes) &&
+                     sizes.count == base.count && sizes.avail / 4 >= sizes.count;
 
     const char **bases = NULL, **dirnames = NULL, **digests = NULL;
     bool ok = rpm_find_tag(blob, len, RPMTAG_DIRNAMES, RPM_STRING_ARRAY_TYPE, &dirs) &&
@@ -527,7 +544,8 @@ static void check_rpm_header(int rootfd, const uint8_t *blob, size_t len, pkg_sc
         for (char *c = hex; *c; c++) *c = (char)tolower((unsigned char)*c);
         const char *rel = path;
         while (*rel == '/') rel++;
-        if (is_system_path(rel)) check_file(rootfd, rel, hex, pkg, res, sev, varies);
+        int64_t size = has_sizes ? (int64_t)rd32_be(sizes.data + (size_t)i * 4u) : -1;
+        if (is_system_path(rel)) check_file(rootfd, rel, hex, size, pkg, res, sev, varies);
     }
     if (!ok) {
         res->files_unreadable++;
