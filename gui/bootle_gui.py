@@ -710,6 +710,10 @@ class BootleWindow(Gtk.ApplicationWindow):
             self.airgap_label.set_text("AIR-GAPPED")
             self.airgap_label.set_tooltip_text("No network interface other than loopback is up: "
                                                "nothing can leave or reach this machine over the network.")
+        elif st["airgapped"] is None:
+            self.airgap_label.set_text("NET UNKNOWN")
+            self.airgap_label.set_tooltip_text("The state of the network interfaces could not be read. Unplug the "
+                                               "cable and turn off Wi-Fi to keep the examination isolated.")
         else:
             ifaces = ", ".join(st["up_ifaces"])
             self.airgap_label.set_text("NET UP: " + ifaces)
