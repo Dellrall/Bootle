@@ -327,6 +327,27 @@ static void test_kexec_graded_medium(void) {
     TEST_PASS("test_kexec_graded_medium");
 }
 
+/* 40 harmless findings before a reverse shell must not crowd it out of the 32-row table. */
+static void test_flood_keeps_critical(void) {
+    TEST_START("test_flood_keeps_critical");
+    static uint8_t cpio_buf[CPIO_BUF_CAP];
+    char script[2048] = "#!/bin/sh\n";
+    for (int i = 0; i < 40; i++) strcat(script, "kexec -l /k\n");
+    initramfs_scan_result_t res;
+    size_t len = cpio_build(cpio_buf, "init", script, strlen(script));
+    ASSERT_INT_EQ(initramfs_audit_buffer(cpio_buf, len, &res), BOOTLE_OK, "Audit ok");
+    ASSERT_INT_EQ(res.threats_detected, 40, "Findings past the table are counted");
+    for (int i = 0; i < MAX_INITRAMFS_THREATS; i++)
+        ASSERT_INT_EQ(res.findings[i].severity, SEVERITY_MEDIUM, "Harmless flood stays MEDIUM");
+    strcat(script, "bash -i\n");
+    len = cpio_build(cpio_buf, "init", script, strlen(script));
+    ASSERT_INT_EQ(initramfs_audit_buffer(cpio_buf, len, &res), BOOTLE_OK, "Audit ok");
+    int critical = 0;
+    for (int i = 0; i < MAX_INITRAMFS_THREATS; i++) critical += res.findings[i].severity == SEVERITY_CRITICAL;
+    ASSERT_INT_EQ(critical, 1, "The reverse shell takes a harmless finding's row");
+    TEST_PASS("test_flood_keeps_critical");
+}
+
 /* Images up to 512 MiB are read; a larger one is refused (engine error), not silently passed. */
 static void test_file_size_cap(void) {
     TEST_START("test_file_size_cap");
@@ -400,6 +421,7 @@ int main(void) {
     test_cpio_archive_and_script_audit();
     test_binary_entries_skipped();
     test_kexec_graded_medium();
+    test_flood_keeps_critical();
     test_file_size_cap();
     test_gzip_compressed_initramfs();
     test_microcode_plus_zstd_initramfs();

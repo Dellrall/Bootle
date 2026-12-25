@@ -13,6 +13,7 @@
 #include "bin_io.h"
 #include "crypto_utils.h"
 #include "disk_mount.h"
+#include "finding_slot.h"
 #include "logger.h"
 #include "rules_loader.h"
 #include "scan_io.h"
@@ -35,10 +36,10 @@ static void add_threat_finding(kernel_scan_result_t *result,
                                uint64_t offset,
                                bootle_severity_t severity,
                                const char *description) {
-    // Count past a full table so the verdict knows a finding, maybe a worse one, was dropped.
-    if (!result || result->threats_detected++ >= MAX_KERNEL_THREATS) return;
+    int slot = result ? FINDING_SLOT(result, severity) : -1;
+    if (slot < 0) return;
 
-    kernel_threat_finding_t *f = &result->findings[result->threats_detected - 1];
+    kernel_threat_finding_t *f = &result->findings[slot];
     snprintf(f->threat_name, sizeof(f->threat_name), "%s", threat_name ? threat_name : "Kernel Anomaly");
     snprintf(f->file_path, sizeof(f->file_path), "%s", file_path ? file_path : "");
     snprintf(f->sha256, sizeof(f->sha256), "%s", sha256 ? sha256 : "");
@@ -73,7 +74,7 @@ static const lkm_codec_t G_LKM_CODECS[] = {
 /* scripts/sign-file appends the PKCS#7 blob, a module_signature struct, then this marker. */
 #define LKM_SIG_MAGIC "~Module signature appended~\n"
 #define LKM_SIG_MAGIC_LEN (sizeof(LKM_SIG_MAGIC) - 1)
-#define LKM_UNSIGNED_CAP 32
+#define LKM_UNSIGNED_CAP MAX_KERNEL_THREATS /* a group past it fills the result table, so the rest is only counted */
 
 /* The marker alone proves nothing: anyone can append it. Before it must sit a module_signature struct
  * (algo, hash, id_type, signer_len, key_id_len, pad[3], be32 sig_len) and a DER blob of exactly sig_len bytes.
@@ -133,12 +134,16 @@ static void note_signature(lkm_walk_t *w, const char *path, const char *sha, boo
         g->signed_count++;
         return;
     }
-    if (g->unsigned_count < LKM_UNSIGNED_CAP) {
-        snprintf(g->unsigned_paths[g->unsigned_count], sizeof(g->unsigned_paths[0]), "%s", path);
-        snprintf(g->unsigned_sha[g->unsigned_count], sizeof(g->unsigned_sha[0]), "%s", sha);
-        g->unsigned_oot[g->unsigned_count] = w->out_of_tree;
+    int slot = g->unsigned_count++;
+    if (slot >= LKM_UNSIGNED_CAP) {
+        // Full: an in-tree module (HIGH) takes the place of an out-of-tree one (MEDIUM).
+        if (w->out_of_tree) return;
+        for (slot = 0; slot < LKM_UNSIGNED_CAP && !g->unsigned_oot[slot]; slot++) {}
+        if (slot == LKM_UNSIGNED_CAP) return;
     }
-    g->unsigned_count++;
+    snprintf(g->unsigned_paths[slot], sizeof(g->unsigned_paths[0]), "%s", path);
+    snprintf(g->unsigned_sha[slot], sizeof(g->unsigned_sha[0]), "%s", sha);
+    g->unsigned_oot[slot] = w->out_of_tree;
 }
 
 /* Out-of-tree builds (DKMS, akmods, RHEL weak-updates, Arch extramodules, VirtualBox/ZFS/NVIDIA) land in these
@@ -161,6 +166,7 @@ static void flush_unsigned(const lkm_group_t *g, kernel_scan_result_t *result) {
                                "(rootkit, or a DKMS driver built without the MOK key)");
         }
         if (g->unsigned_count > shown) {
+            result->threats_detected += g->unsigned_count - shown;
             LOG_WARN("%d more unsigned kernel modules not listed", g->unsigned_count - shown);
         }
     }

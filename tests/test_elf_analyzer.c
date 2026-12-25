@@ -408,6 +408,36 @@ static void test_lkm_walk_gaps(void) {
     TEST_PASS("test_lkm_walk_gaps");
 }
 
+/* 70 unsigned DKMS modules (MEDIUM) must not crowd an unsigned in-tree module (HIGH) out of the result table. */
+static void test_unsigned_flood_keeps_high(void) {
+    TEST_START("test_unsigned_flood_keeps_high");
+    char dir[] = "/tmp/bootle_lkm_flood_XXXXXX";
+    ASSERT_TRUE(mkdtemp(dir) != NULL, "mkdtemp");
+    char cmd[512];
+    snprintf(cmd, sizeof(cmd),
+             "cd %s && mkdir -p 6.1/kernel 6.1/extra && printf 'license=GPL\\0' > mi && "
+             "objcopy --add-section .modinfo=mi /bin/true b.ko && cp b.ko 6.1/kernel/s.ko && "
+             "for i in $(seq 70); do cp b.ko 6.1/extra/d$i.ko; done", dir);
+    if (system(cmd) != 0 || !append_sig(dir, "6.1/kernel/s.ko")) {
+        printf("    [SKIP] objcopy or /bin/true unavailable\n");
+        return;
+    }
+    static kernel_scan_result_t res;
+    snprintf(cmd, sizeof(cmd), "cd %s && mv b.ko 6.1/kernel/evil.ko", dir);
+    for (int evil = 0; evil < 2; evil++) {
+        memset(&res, 0, sizeof(res));
+        ASSERT_INT_EQ(kernel_inspect_directory(dir, dir, &res), BOOTLE_OK, "Walk ok");
+        ASSERT_INT_EQ(res.threats_detected, 70 + evil, "Findings past the table are counted");
+        int high = 0;
+        for (int i = 0; i < MAX_KERNEL_THREATS; i++) high += res.findings[i].severity >= SEVERITY_HIGH;
+        ASSERT_INT_EQ(high, evil, "Only the in-tree module is HIGH, and it is kept");
+        if (!evil) ASSERT_TRUE(system(cmd) == 0, "plant evil.ko");
+    }
+    snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
+    ASSERT_TRUE(system(cmd) == 0, "cleanup");
+    TEST_PASS("test_unsigned_flood_keeps_high");
+}
+
 /* A target symlink to /dev/zero or a FIFO must be refused, not read forever. */
 static void test_fopen_regular_refuses_special(void) {
     TEST_START("test_fopen_regular_refuses_special");
@@ -567,6 +597,7 @@ int main(void) {
     test_unsigned_lkm_per_kver();
     test_lkm_symlink_in_root();
     test_lkm_walk_gaps();
+    test_unsigned_flood_keeps_high();
     test_deep_lkm_scanned();
     test_elf_wrapping_shoff_rejected();
     test_elf_unterminated_shstrtab();

@@ -11,6 +11,7 @@
 
 #include "forensic_scan.h"
 #include "disk_mount.h"
+#include "finding_slot.h"
 #include "logger.h"
 #include "quarantine.h"
 #include "inspect.h"
@@ -388,21 +389,23 @@ static bootle_error_t audit_initramfs_list(forensic_scan_report_t *out, quaranti
         if (e != BOOTLE_OK) {
             LOG_WARN("Initramfs %s not audited: %s", l->path[i], err_name(e));
             if (first == BOOTLE_OK) first = e;
-            continue;
         }
         const char *base = strrchr(l->path[i], '/');
         base = base ? base + 1 : l->path[i];
-        r->images_audited++;
+        if (e == BOOTLE_OK) r->images_audited++;
         r->segments_parsed += t->segments_parsed;
         r->files_extracted += t->files_extracted;
         r->scripts_audited += t->scripts_audited;
         snprintf(r->compression, sizeof(r->compression), "%s", t->compression);
-        for (int j = 0; j < t->threats_detected; j++, r->threats_detected++) {
-            if (j >= MAX_INITRAMFS_THREATS || r->threats_detected >= MAX_INITRAMFS_THREATS) continue;
-            initramfs_finding_t *f = &r->findings[r->threats_detected];
+        for (int j = 0; j < kept(t->threats_detected, MAX_INITRAMFS_THREATS); j++) {
+            int slot = FINDING_SLOT(r, t->findings[j].severity);
+            if (slot < 0) continue;
+            initramfs_finding_t *f = &r->findings[slot];
             *f = t->findings[j];
             snprintf(f->file_path, sizeof(f->file_path), "%.80s:%.170s", base, t->findings[j].file_path);
         }
+        // Past t's full table there are no rows to merge; r's table is full by now, so they are only counted.
+        if (t->threats_detected > MAX_INITRAMFS_THREATS) r->threats_detected += t->threats_detected - MAX_INITRAMFS_THREATS;
         if (t->threats_detected > 0) export_file(out, q, "initramfs", root, l->path[i], QUARANTINE_MAX_ITEM);
     }
     free(t);
@@ -892,8 +895,9 @@ scan_verdict_t forensic_scan_verdict(const forensic_scan_report_t *out) {
     if (out->winboot.core_unverified > 0) any_gap = true; // nor is an unverified winload or ntoskrnl known clean
     if (out->winboot.not_checked > 0) any_gap = true;     // skipped tasks/hives/BCD leave gaps in Windows triage
     if (out->initramfs.images_skipped > 0) any_gap = true; // past the image cap: not audited
-    // Findings past a full array were not kept, so their severity is unknown: assume the worst.
-    bool overflow = forensic_scan_finding_count(out) < out->total_threats;
+    // These engines drop findings past a full array whatever their severity: assume the worst. The others keep the worst.
+    bool overflow = out->mbr.threats_detected > MAX_MBR_THREATS || out->uefi.bootkits_detected > MAX_UEFI_THREATS ||
+                    out->winboot.threats_detected > MAX_WINBOOT_THREATS;
     if (out->total_threats > 0)
         return overflow || highest_severity(out) >= SEVERITY_HIGH ? SCAN_VERDICT_THREATS : SCAN_VERDICT_SUSPICIOUS;
     return any_gap || !any_ok ? SCAN_VERDICT_INCOMPLETE : SCAN_VERDICT_CLEAN;

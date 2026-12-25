@@ -10,6 +10,7 @@
 #include "bin_io.h"
 #include "crypto_utils.h"
 #include "disk_mount.h"
+#include "finding_slot.h"
 #include "logger.h"
 #include "scan_io.h"
 
@@ -140,8 +141,9 @@ static char *read_diversions(int rootfd) {
 
 static void add_finding(pkg_scan_result_t *res, const char *rel, const char *pkg, const char *expected,
                         const char *actual, const char *reason, bootle_severity_t sev) {
-    if (res->threats_detected >= MAX_PKG_THREATS) return;
-    pkg_finding_t *f = &res->findings[res->threats_detected++];
+    int slot = FINDING_SLOT(res, sev);
+    if (slot < 0) return;
+    pkg_finding_t *f = &res->findings[slot];
     snprintf(f->file_path, sizeof(f->file_path), "/%.254s", rel);
     snprintf(f->package, sizeof(f->package), "%.95s", pkg);
     snprintf(f->expected_hash, sizeof(f->expected_hash), "%.64s", expected);
