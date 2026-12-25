@@ -31,6 +31,8 @@
 #include <time.h>
 #include <unistd.h>
 
+/* Written by assets/harden/bootle-ram-lock when the live system does not match the hash its ISO was built with. */
+#define LIVE_TAMPERED_FILE "/run/bootle-squashfs.tampered"
 #define SCAN_MOUNT_POINT "/tmp/bootle_scan_target"
 #define ESP_MOUNT_POINT "/tmp/bootle_esp_target"
 #define BOOT_MOUNT_POINT "/tmp/bootle_boot_target"
@@ -838,6 +840,15 @@ bootle_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir,
 
     if (g_bodyfile && have_root) out->bodyfile_written = bodyfile_write(root, g_bodyfile) == BOOTLE_OK;
     if (g_hashlist && have_root) out->hashlist_written = hashlist_write(root, g_hashlist) == BOOTLE_OK;
+
+    // Engines on an altered live system prove nothing: their findings stay, but none counts as run.
+    if (access(LIVE_TAMPERED_FILE, F_OK) == 0) {
+        for (int i = 0; i < SCAN_MOD_COUNT; i++)
+            if (out->status[i] == SCAN_STATUS_OK)
+                set_status(out, (scan_module_id_t)i, SCAN_STATUS_ERROR, BOOTLE_ERR_CORRUPT_DATA,
+                           "Bootle USB failed its integrity check: write it again");
+        LOG_ERROR("The Bootle live system failed its integrity check (%s); no engine result can be trusted", LIVE_TAMPERED_FILE);
+    }
 
     if (q) out->quarantined = quarantine_close(q, out->quarantine_zip, sizeof(out->quarantine_zip));
 
