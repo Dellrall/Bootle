@@ -58,7 +58,8 @@ static const size_t G_SCRIPT_RULES_COUNT = sizeof(G_SCRIPT_RULES) / sizeof(G_SCR
 /* The kernel unpacks one compression layer per segment (init/initramfs.c); one layer also caps RAM at one INITRD_DECOMP_CAP. */
 #define CPIO_MAX_DECOMP_DEPTH 1
 #define INITRD_DECOMP_CAP   ((size_t)1024 * 1024 * 1024)
-/* Dracut images with GPU firmware pass 150 MiB; 512 MiB read plus one INITRD_DECOMP_CAP bounds the RAM used. */
+/* Dracut images with GPU firmware pass 150 MiB; 512 MiB read plus one INITRD_DECOMP_CAP, or 3/4 of the free memory when
+ * that is less, bounds the RAM used. */
 #define INITRD_FILE_CAP     ((size_t)512 * 1024 * 1024)
 
 typedef struct {
@@ -265,6 +266,17 @@ static bootle_error_t parse_cpio_archive(const uint8_t *buf, size_t len, size_t 
     }
 }
 
+/* Most bytes an image may unpack to: a live USB runs from RAM, where 1 GiB can be all there is. */
+size_t initramfs_decomp_cap(const char *meminfo_path) {
+    FILE *f = fopen(meminfo_path, "r");
+    char line[128];
+    unsigned long long kib = INITRD_DECOMP_CAP;  // no such line: the fixed cap decides
+    while (f && fgets(line, sizeof(line), f))
+        if (sscanf(line, "MemAvailable: %20llu kB", &kib) == 1) break;
+    if (f) fclose(f);
+    return kib / 4 * 3 < INITRD_DECOMP_CAP / 1024 ? (size_t)(kib / 4 * 3 * 1024) : INITRD_DECOMP_CAP;
+}
+
 /* bzip2 exits 0 on data after its stream (gzip, zstd, xz and lz4 fail), so its stream is cut out first. The footer magic
  * sits at any bit offset, a CRC follows, then padding to a byte. A chance match inside a block cuts too early, which bzip2
  * refuses. */
@@ -340,7 +352,7 @@ static bootle_error_t audit_segments(const uint8_t *buf, size_t len, int depth, 
         size_t seg = strcmp(codec->name, "bzip2") == 0 ? initramfs_bzip2_len(buf + off, len - off) : len - off;
         uint8_t *plain = NULL;
         size_t plain_len = 0;
-        bootle_error_t err = disk_exec_capture(codec->argv, buf + off, seg, &plain, &plain_len, INITRD_DECOMP_CAP);
+        bootle_error_t err = disk_exec_capture(codec->argv, buf + off, seg, &plain, &plain_len, initramfs_decomp_cap("/proc/meminfo"));
         if (err == BOOTLE_ERR_NOT_FOUND) {
             LOG_ERROR("Decompressor '%s' not available; cannot audit %s-compressed initramfs segment", codec->argv[0], codec->name);
             return err;

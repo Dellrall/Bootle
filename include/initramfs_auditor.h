@@ -40,7 +40,8 @@ typedef struct {
 
 /**
  * @brief Parse and audit an in-memory initramfs: concatenated newc CPIO archives, optionally followed by a
- *        gzip/zstd/xz/lzma/lz4/bzip2-compressed archive (decompressed via the external tool, 1 GiB cap). Data after a
+ *        gzip/zstd/xz/lzma/lz4/bzip2-compressed archive (decompressed via the external tool, capped at 1 GiB
+ *        and at 3/4 of the available memory). Data after a
  *        bzip2 archive is audited as further segments, after any other it is an error.
  *        Scripts get the script rules, ELF files YARA, kernel modules the module rules of kernel_inspector.
  * @param buf Pointer to archive buffer.
@@ -51,6 +52,9 @@ typedef struct {
  *         BOOTLE_ERR_CORRUPT_DATA on malformed/unknown data, other negative codes on failure.
  */
 bootle_error_t initramfs_audit_buffer(const uint8_t *buf, size_t len, initramfs_scan_result_t *result);
+
+/** @brief Most bytes an image may unpack to: 3/4 of MemAvailable in meminfo_path (/proc/meminfo), 1 GiB at most. */
+size_t initramfs_decomp_cap(const char *meminfo_path);
 
 /** @brief Length of the bzip2 stream at the start of buf, padding included; len when it has no footer. */
 size_t initramfs_bzip2_len(const uint8_t *buf, size_t len);
