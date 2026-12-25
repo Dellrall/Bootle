@@ -1332,6 +1332,8 @@ static const conf_scan_t CONF_SCANS[] = {
     { "/usr/lib/udev/rules.d", ".rules", udev_vendor_line, JOIN_NONE, false },
     { "/lib/udev/rules.d", ".rules", udev_vendor_line, JOIN_NONE, false },
     { "/etc/systemd/system", ".service", systemd_line, JOIN_SPACE, true },
+    { "/usr/local/lib/systemd/system", ".service", systemd_line, JOIN_SPACE, true },
+    { "/etc/systemd/user", ".service", systemd_line, JOIN_SPACE, true },
     { "/usr/lib/systemd/system", ".service", systemd_line, JOIN_SPACE, true },
     { "/lib/systemd/system", ".service", systemd_line, JOIN_SPACE, true },
     { "/etc/cron.d", "", cron_line, JOIN_NONE, false },

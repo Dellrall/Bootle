@@ -601,6 +601,27 @@ static void test_bpf_loader(void) {
     TEST_PASS("test_bpf_loader");
 }
 
+/* Units in /usr/local/lib and /etc/systemd/user run too, with their drop-ins. */
+static void test_other_unit_folders(void) {
+    TEST_START("test_other_unit_folders");
+    make_root();
+    write_file("/usr/local/lib/systemd/system/a.service", "[Service]\nExecStart=/tmp/.a\n");
+    write_file("/usr/local/lib/systemd/system/ok.service", "[Service]\nExecStart=/usr/local/bin/ok\n");
+    write_file("/etc/systemd/user/b.service", "[Service]\nExecStart=/dev/shm/b\n");
+    write_file("/etc/systemd/user/ok.service.d/o.conf", "[Service]\nExecStartPre=/var/tmp/c\n");
+    write_file("/etc/systemd/user/ok.service", "[Service]\nExecStart=/usr/bin/pipewire\n");
+    preload_scan_result_t res;
+    ASSERT_INT_EQ(preload_scan_rootfs(g_root, &res), BOOTLE_OK, "Scan ok");
+    remove_tree();
+    static const want_t want[] = {
+        { "PERSIST_SYSTEMD_EXEC", "/tmp/.a", SEVERITY_CRITICAL },
+        { "PERSIST_SYSTEMD_EXEC", "/dev/shm/b", SEVERITY_CRITICAL },
+        { "PERSIST_SYSTEMD_EXEC", "/var/tmp/c", SEVERITY_CRITICAL },
+    };
+    expect_findings(&res, want, sizeof(want) / sizeof(want[0]));
+    TEST_PASS("test_other_unit_folders");
+}
+
 /* bpftool's object may be relative, a variable or have no .o suffix; rm and test load nothing. */
 static void test_bpf_loader_words(void) {
     TEST_START("test_bpf_loader_words");
@@ -1031,6 +1052,7 @@ int main(void) {
     test_interpreter_scripts();
     test_bpf_loader();
     test_bpf_loader_words();
+    test_other_unit_folders();
     test_clean_linux_hooks_graded();
     test_known_rootkit_files();
     test_yara_installed_programs();
