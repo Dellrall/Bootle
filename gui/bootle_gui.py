@@ -200,6 +200,7 @@ def make_table(store, cols, min_height=90, wrap=False, mono=False, vexpand=False
         wide = title in ("Note", "Detail")
         cell = Gtk.CellRendererText(ellipsize=Pango.EllipsizeMode.END if wide and not wrap else
                                     Pango.EllipsizeMode.NONE)
+        cell.set_property("single-paragraph-mode", not (wide and wrap))  # a newline in a file name fakes no row
         if mono:
             cell.set_property("family", "monospace")
         if wide and wrap:
