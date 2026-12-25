@@ -255,6 +255,30 @@ static void test_data_after_compressed_segment(void) {
     TEST_PASS("test_data_after_compressed_segment");
 }
 
+/* Unpacking is bounded by free memory, 1 GiB at most. */
+static void test_decomp_cap_follows_memory(void) {
+    TEST_START("test_decomp_cap_follows_memory");
+    char path[] = "/tmp/bootle_meminfo_XXXXXX";
+    int fd = mkstemp(path);
+    ASSERT_TRUE(fd >= 0, "temp meminfo");
+    close(fd);
+    static const struct { const char *text; size_t want; } cases[] = {
+        { "MemTotal:        2000000 kB\nMemFree: 1 kB\nMemAvailable:     400000 kB\n", (size_t)300000 * 1024 },
+        { "MemTotal:       32000000 kB\nMemAvailable:   16000000 kB\n", (size_t)1024 * 1024 * 1024 },
+        { "MemAvailable:   18446744073709551615 kB\n", (size_t)1024 * 1024 * 1024 },
+        { "nothing\n", (size_t)1024 * 1024 * 1024 },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        FILE *f = fopen(path, "w");
+        ASSERT_TRUE(f != NULL, "write meminfo");
+        fputs(cases[i].text, f);
+        fclose(f);
+        ASSERT_TRUE(initramfs_decomp_cap(path) == cases[i].want, cases[i].text);
+    }
+    unlink(path);
+    TEST_PASS("test_decomp_cap_follows_memory");
+}
+
 static void test_exec_capture_output_cap(void) {
     TEST_START("test_exec_capture_output_cap");
     if (!tool_available("head")) return;
@@ -558,6 +582,7 @@ int main(void) {
     test_fetch_needs_shell_pipe();
     test_nested_compression_rejected();
     test_data_after_compressed_segment();
+    test_decomp_cap_follows_memory();
     test_yara_on_elf_entry();
     test_exec_capture_output_cap();
     test_exec_capture_sandboxed();
