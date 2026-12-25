@@ -561,6 +561,8 @@ static void check_software(winboot_scan_result_t *res, const char *win) {
     uint32_t ifeo = reg_hive_subkey(&h, nt, "Image File Execution Options"), sub;
     for (uint32_t i = 0; ifeo && (sub = reg_hive_subkey_at(&h, ifeo, i, name, sizeof(name))) != 0; i++) {
         check_debugger(res, hive, &h, sub, name);
+        for (uint32_t j = 0, filter; (filter = reg_hive_subkey_at(&h, sub, j, NULL, 0)) != 0; j++)  // with UseFilter = 1
+            check_debugger(res, hive, &h, filter, name);
     }
     static const char *const appinit[] = { "Microsoft\\Windows NT\\CurrentVersion\\Windows",
                                            "Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion\\Windows" };
