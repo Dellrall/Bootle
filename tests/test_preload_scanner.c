@@ -244,6 +244,10 @@ static void test_pam_stacks(void) {
                "session     optional      pam_exec.so quiet /usr/bin/logger -t login\n");
     write_file("/etc/pam.d/password-auth", "auth    include  system-auth\naccount substack system-auth\n");
     write_file("/etc/pam.d/anaconda", "auth sufficient pam_permit.so\n");
+    write_file("/etc/pam.d/system-services",  // stock Arch
+               "auth      sufficient  pam_permit.so\n\naccount   include     system-auth\n\n"
+               "session   optional    pam_loginuid.so\nsession   required    pam_limits.so\n"
+               "session   required    pam_unix.so\nsession   optional    pam_permit.so\nsession   required    pam_env.so\n");
     write_file("/usr/lib/x86_64-linux-gnu/security/pam_unix.so", "\x7f" "ELF hooks by diamorphine");
     char lib[96];
     snprintf(lib, sizeof(lib), "%s/lib", g_root);
@@ -268,6 +272,7 @@ static void test_pam_stacks(void) {
     static const want_t want[] = {
         { "PERSIST_PAM_EXEC", "/usr/bin/logger", SEVERITY_MEDIUM },
         { "PERSIST_PAM_PERMIT", "pam_permit.so", SEVERITY_MEDIUM },  // anaconda
+        { "PERSIST_PAM_PERMIT", "pam_permit.so", SEVERITY_MEDIUM },  // Arch system-services
         { "PERSIST_PAM_PERMIT", "pam_permit.so", SEVERITY_HIGH },    // sshd: sufficient, any case
         { "PERSIST_PAM_PERMIT", "pam_permit.so", SEVERITY_HIGH },    // sudo: pam_unix only sufficient
         { "PERSIST_PAM_PERMIT", "pam_permit.so", SEVERITY_HIGH },    // login: split with '\\'
@@ -279,6 +284,9 @@ static void test_pam_stacks(void) {
         { "BOOTO_YARA_LINUX_ROOTKIT_FAMILY", "", SEVERITY_HIGH },  // once, though /lib and /usr/lib both list it
     };
     expect_findings(&res, want, sizeof(want) / sizeof(want[0]));
+    for (int i = 0; i < res.threats_detected; i++)
+        if (strstr(res.findings[i].file_path, "system-services"))
+            ASSERT_INT_EQ((int)res.findings[i].severity, SEVERITY_MEDIUM, "Arch system-services is MEDIUM");
     TEST_PASS("test_pam_stacks");
 }
 

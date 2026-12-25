@@ -948,10 +948,11 @@ static void pam_file(const char *rootfs, const char *file, char *buf, size_t len
         }
         permit = true;
         if (pam_can_skip(ctl)) {
-            // Fedora's anaconda installer stack ships "auth sufficient pam_permit.so".
+            // Fedora's anaconda installer stack ships "auth sufficient pam_permit.so", Arch's system-services too.
+            bool stock = strcmp(service, "anaconda") == 0 || strcmp(service, "system-services") == 0;
             add_preload_threat(result, file, "PAM Authentication Bypass", module, "", "PERSIST_PAM_PERMIT",
                               "pam_permit lets authentication succeed without checking a password",
-                              strcmp(service, "anaconda") == 0 ? SEVERITY_MEDIUM : SEVERITY_HIGH);
+                              stock ? SEVERITY_MEDIUM : SEVERITY_HIGH);
             reported = true;
         }
     }
