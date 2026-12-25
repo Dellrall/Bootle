@@ -193,6 +193,9 @@ bootle_error_t disk_resolve_in_root(const char *root, const char *rel, unsigned 
  */
 const char *disk_format_size(uint64_t bytes, char *buf, size_t buf_size);
 
+/** Wall-clock limit in seconds for one disk_exec_capture child (300); tests shorten it. */
+extern unsigned disk_capture_limit_s;
+
 #define DISK_MAX_ESP 8
 
 /**

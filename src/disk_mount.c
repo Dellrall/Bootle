@@ -78,6 +78,15 @@ static bool exec_sandbox_child(void) {
     return prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) == 0;
 }
 
+unsigned disk_capture_limit_s = 300;
+#define EXEC_LIMIT_S 1800 /* flashrom reads, cryptsetup and vgchange on slow disks */
+
+static int64_t now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 /* Run argv with stdin_data on its stdin. out NULL: stdout goes to /dev/null (no pipe a daemonizing child such as
    ntfs-3g could hold open), a failing exit is
    BOOTLE_ERR_GENERIC; otherwise stdout (at most max_out bytes) is returned and a failing exit is CORRUPT_DATA. */
@@ -95,6 +104,10 @@ static bootle_error_t exec_run(const char *const argv[], const uint8_t *stdin_da
         return BOOTLE_ERR_IO;
     }
 
+    /* Wall clock, not CPU: a child stuck on a bad disk uses none. The child's alarm() survives exec and bounds the
+       waitpid below; the poll deadline covers a grandchild that keeps stdout open. */
+    unsigned limit_s = sandbox ? disk_capture_limit_s : EXEC_LIMIT_S;
+    int64_t deadline = now_ms() + (int64_t)limit_s * 1000;
     pid_t pid = fork();
     if (pid < 0) {
         close(in_pfd[0]); close(in_pfd[1]);
@@ -111,6 +124,7 @@ static bootle_error_t exec_run(const char *const argv[], const uint8_t *stdin_da
             if (devnull > STDERR_FILENO) close(devnull);
         }
         if (sandbox && !exec_sandbox_child()) _exit(126);
+        alarm(limit_s);
         execvp(argv[0], (char *const *)argv);
         _exit(127);
     }
@@ -143,8 +157,11 @@ static bootle_error_t exec_run(const char *const argv[], const uint8_t *stdin_da
         if (rfd >= 0) { pfds[n].fd = rfd; pfds[n].events = POLLIN; pfds[n].revents = 0; n++; }
         if (wfd >= 0) { wi = n; pfds[n].fd = wfd; pfds[n].events = POLLOUT; pfds[n].revents = 0; n++; }
 
-        if (poll(pfds, n, -1) < 0) {
-            if (errno == EINTR) continue;
+        int64_t left = deadline - now_ms();
+        int ready = left > 0 ? poll(pfds, n, (int)left) : 0;
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready <= 0) {
+            if (ready == 0) LOG_ERROR("'%s' did not finish within %u s; stopped", argv[0], limit_s);
             err = BOOTLE_ERR_IO;
             break;
         }

@@ -10,6 +10,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -378,6 +379,22 @@ static void test_yara_on_elf_entry(void) {
     TEST_PASS("test_yara_on_elf_entry");
 }
 
+/* A background process that keeps stdout open must not hold the scan. */
+static void test_capture_time_limit(void) {
+    TEST_START("test_capture_time_limit");
+    const char *const holder[] = {"sh", "-c", "sleep 20 & echo hi", NULL};
+    const char *const hang[] = {"sleep", "20", NULL};
+    uint8_t *out = NULL;
+    size_t out_len = 0;
+    time_t t0 = time(NULL);
+    disk_capture_limit_s = 1;
+    ASSERT_INT_EQ(disk_exec_capture(holder, NULL, 0, &out, &out_len, 4096), BOOTLE_ERR_IO, "Open stdout: stopped");
+    ASSERT_TRUE(disk_exec_capture(hang, NULL, 0, &out, &out_len, 4096) != BOOTLE_OK, "Hung child: stopped");
+    disk_capture_limit_s = 300;
+    ASSERT_TRUE(time(NULL) - t0 < 10, "Both within the limit");
+    TEST_PASS("test_capture_time_limit");
+}
+
 int main(void) {
     printf("\n--- Running Initramfs CPIO Auditor Tests ---\n");
     test_cpio_archive_and_script_audit();
@@ -394,6 +411,7 @@ int main(void) {
     test_exec_capture_output_cap();
     test_exec_capture_sandboxed();
     test_exec_capture_escape_attempts();
+    test_capture_time_limit();
     TEST_SUMMARY();
     return 0;
 }
