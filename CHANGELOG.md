@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Persistent-memory disks (`/dev/pmem*`) are write-blocked** from the moment they appear, like every other disk.
 - **The boot stick is pinned by its USB hardware in RAM mode again**: with `toram` the pin was never written, so a clone of the stick with the same ISO UUID stayed writable.
 - **Deleting encrypted report storage destroys its keys**: `bootle-storage delete` cleared only the LUKS signature, so someone with the old passphrase could restore the volume. For storage without a passphrase it now says that the reports may still be recoverable.
+- **`setup_usb.sh` refuses the disk holding `/boot` or `/boot/efi`**: the check never matched because `lsblk` drew tree lines into the disk name, so with `--force-nonremovable` such a disk could be wiped.
 
 ## [1.17.2] - 2026-12-16
 

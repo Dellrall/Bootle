@@ -80,7 +80,7 @@ done
 for mp in / /boot /boot/efi; do
     src="$(findmnt -nvro SOURCE --target "${mp}" 2>/dev/null || true)"
     [ -n "${src}" ] && [ -b "${src}" ] || continue
-    for parent in $(lsblk -nso NAME,TYPE "${src}" | awk '$2 == "disk" { print $1 }'); do
+    for parent in $(lsblk -nrso NAME,TYPE "${src}" | awk '$2 == "disk" { print $1 }'); do
         [ "/dev/${parent}" -ef "${TARGET_DRIVE}" ] && die "'${TARGET_DRIVE}' backs ${mp}; refusing to wipe the running system disk."
     done
 done
