@@ -600,24 +600,48 @@ static bool ends_with(const char *s, const char *suffix) {
 // bpftool, or any loader given a *.bpf.o, putting a BPF program into the kernel: how eBPF rootkits (TripleCross,
 // ebpfkit, boopkit) persist. HIGH when bpftool runs from a temp/hidden path, when the object sits in a temp, hidden,
 // /etc, /opt or home path, or when it is an EM_BPF object with kernel-hooking programs. Objects in the package
-// folders (/usr/lib, /lib, /usr/share) are not read: distribution tools ship and load them there.
+// folders (/usr/lib, /lib, /usr/share) are not read: distribution tools ship and load them there. An object bpftool
+// loads by a relative path or variable is MEDIUM: which file it is depends on the working directory. rm and test load
+// nothing.
 static void check_bpf_loader(const char *rootfs, const char *file, const char *cmd, preload_scan_result_t *result) {
     static const char *const odd_dirs[] = { "/etc/", "/opt/", "/root/", "/home/" };
     static const char *const pkg_dirs[] = { "/usr/lib/", "/usr/lib64/", "/lib/", "/lib64/", "/usr/share/" };
     static const char sep[] = " \t\"'=;&|()`";
-    bool bpftool = false;
-    char word[256];
-    for (const char *p = cmd + strspn(cmd, sep); *p; p += strspn(p, sep)) {
-        size_t n = strcspn(p, sep);
+    static const char *const harmless[] = { "rm", "unlink", "test", "[" };
+    bool bpftool = false, load = false, lead = true, skip = false;  // lead: the next word names the command
+    char word[256], unresolved[256] = "";
+    for (const char *p = cmd;;) {
+        size_t n = strspn(p, sep);
+        if (strcspn(p, ";&|()`") < n) {
+            lead = true;
+            skip = false;
+        }
+        p += n;
+        if (!*p) break;
+        n = strcspn(p, sep);
         snprintf(word, sizeof(word), "%.*s", (int)(n < sizeof(word) ? n : sizeof(word) - 1), p);
         p += n;
         const char *base = strrchr(word, '/');
         base = base ? base + 1 : word;
         const char *why = NULL;
+        if (lead && word[0] != '-' && !is_wrapper(base) && interpreter(base) != INTERP_SHELL) {
+            lead = false;
+            for (size_t i = 0; i < sizeof(harmless) / sizeof(harmless[0]); i++)
+                skip |= strcmp(base, harmless[i]) == 0 && (base == word || is_system_bin(word));
+        }
+        if (skip) continue;
+        bool object = load;  // the word after load is the object, whatever its name
+        load = bpftool && !object && n >= 2 && strncmp("loadall", word, n) == 0;  // bpftool takes "lo" for "load"
         if (strcmp(base, "bpftool") == 0) {
             bpftool = true;
             if (is_suspicious_program(word)) why = "bpftool runs from a temp or hidden path";
-        } else if (word[0] == '/' && (ends_with(word, ".bpf.o") || (bpftool && ends_with(word, ".o")))) {
+        } else if (object && word[0] != '/') {
+            char abs[sizeof(word) + 1];
+            snprintf(abs, sizeof(abs), "/%s", word);  // units start in /
+            if (is_bpf_hook_object(rootfs, abs, result))
+                why = "loads a BPF object that hooks kernel functions (kprobe, fentry, lsm, tracepoint)";
+            else if (!unresolved[0]) snprintf(unresolved, sizeof(unresolved), "%s", word);
+        } else if (word[0] == '/' && (object || ends_with(word, ".bpf.o") || (bpftool && ends_with(word, ".o")))) {
             bool odd = is_suspicious_program(word) || strstr(word, "/..");
             for (size_t i = 0; i < sizeof(odd_dirs) / sizeof(odd_dirs[0]); i++)
                 odd |= strncmp(word, odd_dirs[i], strlen(odd_dirs[i])) == 0;
@@ -633,6 +657,10 @@ static void check_bpf_loader(const char *rootfs, const char *file, const char *c
             return;
         }
     }
+    if (unresolved[0])
+        report_program(rootfs, file, unresolved, "BPF Loader Hook", "PERSIST_BPF_LOADER",
+                       "bpftool loads a BPF object by a relative path or variable, so it could not be read",
+                       SEVERITY_MEDIUM, result);
 }
 
 static void bpf_line(const char *rootfs, const char *file, const char *line, preload_scan_result_t *result) {

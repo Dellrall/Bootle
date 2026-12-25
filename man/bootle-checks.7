@@ -506,7 +506,7 @@ or
 with nothing hidden below it is MEDIUM; other hidden paths stay CRITICAL.
 .TP
 .B PERSIST_BPF_LOADER
-(HIGH) A systemd unit or drop-in, cron job,
+(HIGH, or MEDIUM) A systemd unit or drop-in, cron job,
 .I rc.local
 or
 .I /etc/init.d
@@ -528,7 +528,12 @@ ELF with a
 program section. Objects under
 .IR /usr/lib ", " /lib " and " /usr/share
 are packaged and not read; an XDP or socket filter hooks no kernel function and
-is not reported.
+is not reported. An object
+.B bpftool prog load
+names by a relative path or a shell variable is MEDIUM, as the file cannot be
+known. Paths given to
+.BR rm ", " unlink " or " test
+are not loads.
 .TP
 .B PERSIST_SHELL_PROFILE
 A shell profile starts by running a temporary-path program, fetched code, or
