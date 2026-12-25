@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **GUI cancel**: an early Cancel stops the Health Map, and closing the window stops a running scan.
 - **Network badge**: `NET UNKNOWN` replaces the air-gap badge when the network state cannot be read, and the GUI counts tunnel and modem interfaces as up.
 - **TUI**: an opened RAID or LUKS volume whose device is gone leaves the drive list.
+- **Report storage**: creating `BOOTLE_DATA` in the default Copy to RAM mode no longer stops after partitioning, before the partition is formatted.
 
 ### Security
 - **Persistent-memory disks (`/dev/pmem*`) are write-blocked** from the moment they appear, like every other disk.

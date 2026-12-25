@@ -67,8 +67,9 @@ create() {
     num=$(sgdisk -p "${DISK}" | awk '$1 ~ /^[0-9]+$/ { n = $1 } END { print n + 1 }')
     type=8309; [ "${enc}" -eq 1 ] || type=8300
     gpt -n "${num}:${first}:+${size}M" -t "${num}:${type}" -c "${num}:${LABEL}"
-    # The live system is mounted from this disk, so the kernel cannot reread the whole table: add just this one.
-    partx -a -n "${num}" "${DISK}"
+    # The kernel cannot reread the whole table while the live system is mounted from this disk; under toram it already
+    # did. -u adds the partition in the first case and accepts it in the second, where -a would fail.
+    partx -u -n "${num}" "${DISK}"
     udevadm settle
     part=$(part_path "${num}")
     [ -b "${part}" ] || die "partition ${part} did not appear."
