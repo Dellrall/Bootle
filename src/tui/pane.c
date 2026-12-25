@@ -22,6 +22,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 /* Modules are listed in scan_module_id_t order, so modules[i] is engine i. */
 static const char *const MODULE_NAMES[] = {
@@ -64,7 +65,8 @@ void pane_refresh_drives(tui_app_state_t *app, const bootle_context_t *ctx) {
     memcpy(old, app->drives, sizeof(old));
     bool had_target = false, has_target = false;
 
-    load_drives(app, ctx ? ctx->mock_drives : false);
+    bool mock = ctx && ctx->mock_drives;
+    load_drives(app, mock);
     int new_n = app->drive_count;
     app->drive_cursor = 0;
     for (int i = 0; i < old_n; i++) {
@@ -74,7 +76,7 @@ void pane_refresh_drives(tui_app_state_t *app, const bootle_context_t *ctx) {
             app->drives[j].is_target = old[i].is_target;
             app->drives[j].is_ro_mounted = old[i].is_ro_mounted;
         } else if ((strncmp(old[i].name, "/dev/mapper/", 12) == 0 || disk_is_md_device(old[i].name)) &&
-                   app->drive_count < MAX_DRIVES) {
+                   (mock || access(old[i].name, F_OK) == 0) && app->drive_count < MAX_DRIVES) {
             j = app->drive_count++;
             app->drives[j] = old[i]; /* unlocked volumes and assembled arrays (F3) may not be in discovery */
         }
