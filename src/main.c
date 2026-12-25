@@ -127,7 +127,7 @@ static void print_help(const char *prog_name) {
     printf("  0  CLEAN       every engine that applies ran and found nothing\n");
     printf("  1  THREATS     at least one finding is HIGH or CRITICAL\n");
     printf("  2  INCOMPLETE  an engine failed or was skipped, nothing ran, the scan could not start,\n");
-    printf("                 or the report could not be saved\n");
+    printf("                 the report could not be saved, or an option is wrong\n");
     printf("  3  SUSPICIOUS  findings, all MEDIUM or lower: check them against what the owner installed\n\n");
 }
 
@@ -800,7 +800,7 @@ int main(int argc, char *argv[]) {
                 break;
             default:
                 print_help(argv[0]);
-                return 1;
+                return EXIT_INCOMPLETE; /* 1 means THREATS */
         }
     }
 

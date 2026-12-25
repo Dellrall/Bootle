@@ -72,6 +72,10 @@ class CliJsonTest(unittest.TestCase):
                 self.assertEqual(out.returncode, 1, path)
                 self.assertEqual(out.stdout, b"", path)
 
+    def test_bad_option_is_not_a_threat_verdict(self):
+        for args in (("-c", "--persistance-dir", "/tmp"), ("-c", "-Z"), ("-c", "-t")):
+            self.assertEqual(self.run_bootle(*args).returncode, 2, args)
+
     def test_unsaved_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = os.path.join(tmp, "root")
