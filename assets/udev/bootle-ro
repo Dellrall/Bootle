@@ -1,8 +1,9 @@
 #!/bin/sh
 # bootle-ro DEVNODE: set a disk or partition read-only unless it is on the Bootle USB.
+# bootle-ro DEVNODE --check: change nothing; exit 0 when it is on the Bootle USB, else 1 (for bootle-storage).
 # A whole disk must be skipped too: BLKROSET on /dev/sdb also makes /dev/sdb2 read-only.
 dev=$1
-[ -b "$dev" ] || exit 0
+[ -b "$dev" ] || { [ "$2" = --check ] && exit 1; exit 0; }
 # The live medium's disk (dd-written ISO); empty with toram or before live-boot mounts it.
 med=$(findmnt -no SOURCE /run/live/medium 2>/dev/null)
 boot=$([ -n "$med" ] && lsblk -no PKNAME "$med" 2>/dev/null | head -n1)
@@ -39,4 +40,5 @@ case " $(cat /proc/cmdline 2>/dev/null) " in *" toram "* | *" toram="*) toram=1 
 # Boot disk unknown (toram, early boot): labels are attacker-forgeable, so match this build's ISO UUID only.
 uuid=$(cat /etc/bootle-live.uuid 2>/dev/null)
 { [ -z "$med" ] || [ -n "$toram" ]; } && [ -n "$uuid" ] && lsblk -nro UUID "/dev/$disk" 2>/dev/null | grep -Fxq -- "$uuid" && hw_ok && exit 0
+[ "$2" = --check ] && exit 1
 exec blockdev --setro "$dev"

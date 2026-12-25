@@ -71,6 +71,48 @@ static void test_find_data_partition_on_boot_disk_only(void) {
     TEST_PASS("test_find_data_partition_on_boot_disk_only");
 }
 
+/* toram: /run/live/medium is a tmpfs, so the stick is found by ISO UUID and pinned USB hardware, never a clone. */
+static void test_find_boot_disk_toram(void) {
+    TEST_START("test_find_boot_disk_toram");
+    char root[] = "/tmp/bootle_toram_XXXXXX";
+    ASSERT_TRUE(mkdtemp(root) != NULL, "mkdtemp");
+    char cmd[2048], sys[64], live[64], dev[128] = "", disk[PATH_MAX];
+    snprintf(sys, sizeof(sys), "%.32s/sys", root);
+    snprintf(live, sizeof(live), "%.32s/live", root);
+    /* sdb and sdc: same ISO UUID, different USB serial; sdd: a suspect disk with a BOOTLE_DATA decoy */
+    snprintf(cmd, sizeof(cmd),
+             "cd %s && mkdir -p etc run/udev/data sys/block && echo ISO-1 > etc/bootle-live.uuid && i=1 && "
+             "for d in sdb sdc sdd; do u=sys/devices/usb$i; mkdir -p $u/host/block/$d/${d}4 && "
+             "echo 0781 > $u/idVendor; echo 5583 > $u/idProduct; echo SER$i > $u/serial; "
+             "ln -s ../../../host $u/host/block/$d/device; ln -s ../devices/usb$i/host/block/$d sys/block/$d; "
+             "echo 8:${i}0 > $u/host/block/$d/dev; echo 8:${i}4 > $u/host/block/$d/${d}4/dev; "
+             "printf 'DEVNAME=%%s4\\nPARTNAME=BOOTLE_DATA\\n' $d > $u/host/block/$d/${d}4/uevent; i=$((i+1)); done; "
+             "for n in 10 20; do echo E:ID_FS_UUID=ISO-1 > run/udev/data/b8:$n; done; echo E:ID_FS_UUID=X > run/udev/data/b8:30",
+             root);
+    ASSERT_TRUE(system(cmd) == 0, "fixture tree");
+    put_file(root, "live", "31 22 0:24 / /run/live/medium ro,relatime - tmpfs /dev/shm ro\n");
+
+    bootle_error_t two = persistence_find_boot_disk(live, sys, disk, sizeof(disk));
+    put_file(root, "run/bootle-boot-usb.id", "vid=0781\npid=5583\nserial=SER2\n");
+    bootle_error_t pinned = persistence_find_data_partition(live, sys, dev, sizeof(dev));
+    put_file(root, "run/bootle-boot-usb.id", "vid=0781\npid=5583\nserial=GONE\n");
+    bootle_error_t gone = persistence_find_boot_disk(live, sys, disk, sizeof(disk));
+    snprintf(cmd, sizeof(cmd), "rm -rf %s/run/bootle-boot-usb.id %s/run/udev/data/b8:20", root, root);
+    ASSERT_TRUE(system(cmd) == 0, "drop pin and clone");
+    char dev1[128] = "";
+    bootle_error_t uuid_only = persistence_find_data_partition(live, sys, dev1, sizeof(dev1));
+    snprintf(cmd, sizeof(cmd), "rm -rf %s", root);
+    if (system(cmd) != 0) perror("rm");
+
+    ASSERT_INT_EQ(two, BOOTLE_ERR_NOT_FOUND, "two sticks of one ISO and no pin: neither is taken");
+    ASSERT_INT_EQ(pinned, BOOTLE_OK, "the pinned stick wins over its clone");
+    ASSERT_STR_EQ(dev, "/dev/sdc4", "report partition of the pinned stick");
+    ASSERT_INT_EQ(gone, BOOTLE_ERR_NOT_FOUND, "boot stick unplugged: a clone is not taken for it");
+    ASSERT_INT_EQ(uuid_only, BOOTLE_OK, "no pin, one disk with the ISO UUID");
+    ASSERT_STR_EQ(dev1, "/dev/sdb4", "its report partition, not the decoy's");
+    TEST_PASS("test_find_boot_disk_toram");
+}
+
 static void test_persistence_init_rejects_non_dev(void) {
     TEST_START("test_persistence_init_rejects_non_dev");
     persistence_mgr_t mgr;
@@ -158,6 +200,7 @@ static void test_status_json(void) {
 
 int main(void) {
     printf("\n--- Running LUKS Persistence Manager Tests ---\n");
+    test_find_boot_disk_toram();
     test_persistence_init_rejects_non_dev();
     test_persistence_nonroot();
     test_find_data_partition_on_boot_disk_only();

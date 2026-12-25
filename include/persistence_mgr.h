@@ -51,6 +51,7 @@ typedef struct {
  */
 /**
  * @brief Find the sysfs directory of the disk Bootle booted from (the one mounted at /run/live/medium).
+ * With toram that mount is a RAM copy: the disk with this build's ISO UUID on the pinned USB hardware is taken instead.
  * @param disk Receives the resolved sysfs path; len must be at least PATH_MAX.
  * @return BOOTLE_OK, or BOOTLE_ERR_NOT_FOUND when not booted from a live medium.
  */

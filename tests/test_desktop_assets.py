@@ -423,6 +423,12 @@ class DesktopAssets(unittest.TestCase):
             self.assertTrue(run("0781", "5583", "OTHER"), "same model, other serial")
             self.assertFalse(run("0781", "5583", "OTHER", pin.replace("ORIG1", "")), "pin without serial: vid/pid")
             self.assertFalse(run("0951", "1666", "CLONE", ""), "no pin (VM disk): UUID check alone")
+            check = ["sh", ro, dev, "--check"]  # bootle-storage: the same answer, nothing set read-only
+            self.assertEqual(subprocess.run(check, env=env).returncode, 0)
+            with open(pin_file, "w") as f:
+                f.write(pin)
+            self.assertEqual(subprocess.run(check, env=env).returncode, 1)
+            self.assertFalse(os.path.exists(log))
 
     def test_iso_writes_bootle_meta(self):
         with open(os.path.join(ROOT, "scripts", "build_iso.sh")) as f:
