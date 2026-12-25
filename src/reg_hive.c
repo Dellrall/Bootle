@@ -8,6 +8,7 @@
 #include "reg_hive.h"
 #include "bin_io.h"
 
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -17,10 +18,30 @@
 #define KEY_COMP_NAME 0x20
 #define VALUE_COMP_NAME 0x01
 #define MAX_NAME 256
+/* Cells read plus bytes copied / 16. A small crafted hive can alias its lists into minutes of lookups; the lookups
+ * a scan makes in a real hive stay under 1% of this whatever its size, as each reads only the keys on its path. */
+#define WORK_BUDGET (1u << 23)
+
+/* Lookups take a const hive; every reg_hive_t is filled in by reg_hive_open, so the object itself is writable. */
+static bool spend(const reg_hive_t *h, uint32_t n) {
+    reg_hive_t *w = (reg_hive_t *)h;
+    if (n > WORK_BUDGET - w->work) {
+        w->work = WORK_BUDGET;
+        w->incomplete = true;
+        return false;
+    }
+    w->work += n;
+    return true;
+}
+
+static bool corrupt(const reg_hive_t *h) {
+    ((reg_hive_t *)h)->incomplete = true;
+    return false;
+}
 
 /* Cell data at off, or NULL; *n gets its length. */
 static const uint8_t *cell(const reg_hive_t *h, uint32_t off, uint32_t *n) {
-    if (!h || off == 0 || off == 0xFFFFFFFFu) return NULL;
+    if (!h || off == 0 || off == 0xFFFFFFFFu || !spend(h, 1)) return NULL;
     size_t abs = (size_t)HBIN_START + off;
     if (abs > h->len || h->len - abs < 4) return NULL;
     int32_t size = (int32_t)rd32_le(h->d + abs);
@@ -41,6 +62,8 @@ bootle_error_t reg_hive_open(const uint8_t *buf, size_t len, reg_hive_t *h) {
     if (len < HBIN_START + 32 || memcmp(buf, "regf", 4) != 0) return BOOTLE_ERR_CORRUPT_DATA;
     h->d = buf;
     h->len = len;
+    h->work = 0;
+    h->incomplete = false;
     return reg_hive_root(h) ? BOOTLE_OK : BOOTLE_ERR_CORRUPT_DATA;
 }
 
@@ -65,7 +88,7 @@ static bool key_name(const reg_hive_t *h, uint32_t key, char *out, size_t n) {
     const uint8_t *k = typed(h, key, "nk", NK_NAME, &cn);
     if (!k) return false;
     uint16_t len = rd16_le(k + 0x48);
-    if (len > cn - NK_NAME) return false;
+    if (len > cn - NK_NAME || !spend(h, len / 16u)) return false;
     copy_name(k + NK_NAME, len, rd16_le(k + 2) & KEY_COMP_NAME, out, n);
     return true;
 }
@@ -99,11 +122,15 @@ static uint32_t list_at(const reg_hive_t *h, uint32_t list, uint32_t i, int dept
 uint32_t reg_hive_subkey_at(const reg_hive_t *h, uint32_t key, uint32_t i, char *name, size_t n) {
     uint32_t cn;
     const uint8_t *k = typed(h, key, "nk", NK_NAME, &cn);
+    if (!k || i >= rd32_le(k + 0x14)) return 0;
     // Each distinct child is an nk cell, so a count above len / cell size is forged: cap it, aliased lists can't loop
-    if (!k || i >= rd32_le(k + 0x14) || i >= h->len / (NK_NAME + 4u)) return 0;
+    if (i >= h->len / (NK_NAME + 4u)) return corrupt(h);
     if (name && n) name[0] = '\0';
     uint32_t child = list_at(h, rd32_le(k + 0x1C), i, 0);
-    if (!child || !key_name(h, child, name ? name : (char[1]){0}, name ? n : 1)) return REG_HIVE_BAD_KEY;
+    if (!child || !key_name(h, child, name ? name : (char[1]){0}, name ? n : 1)) {
+        corrupt(h);
+        return REG_HIVE_BAD_KEY;
+    }
     return child;
 }
 
@@ -125,28 +152,30 @@ bool reg_hive_value(const reg_hive_t *h, uint32_t key, const char *name, uint32_
     uint32_t count = rd32_le(k + 0x24), ln;
     if (count == 0) return false;
     const uint8_t *list = cell(h, rd32_le(k + 0x28), &ln);
-    if (!list || count > ln / 4) return false;
+    if (!list || count > ln / 4) return corrupt(h);
     for (uint32_t i = 0; i < count; i++) {
         uint32_t vn;
         const uint8_t *v = typed(h, rd32_le(list + 4 * i), "vk", VK_NAME, &vn);
-        if (!v) continue;
-        uint16_t nlen = rd16_le(v + 2);
-        if (nlen > vn - VK_NAME) continue;
+        uint16_t nlen = v ? rd16_le(v + 2) : 0;
+        if (!v || nlen > vn - VK_NAME || !spend(h, nlen / 16u)) {
+            corrupt(h);
+            continue;
+        }
         char cur[MAX_NAME];
         copy_name(v + VK_NAME, nlen, rd16_le(v + 0x10) & VALUE_COMP_NAME, cur, sizeof(cur));
         if (strcasecmp(cur, name) != 0) continue;
         uint32_t size = rd32_le(v + 4), off = rd32_le(v + 8);
         if (type) *type = rd32_le(v + 0x0C);
-        if (size & 0x80000000u) {               // data of up to 4 bytes kept in the offset field
+        if (size == 0 || size & 0x80000000u) {  // data of up to 4 bytes kept in the offset field
             size &= 0x7FFFFFFFu;
-            if (size > 4) return false;
+            if (size > 4) return corrupt(h);
             *data = v + 8;
             *len = size;
             return true;
         }
         uint32_t dn;
         const uint8_t *d = cell(h, off, &dn);
-        if (!d || size > dn) return false;      // shortcut: "db" big-data cells (> 16 KiB) are not followed
+        if (!d || size > dn) return corrupt(h);  // shortcut: "db" big-data cells (> 16 KiB) are not followed
         *data = d;
         *len = size;
         return true;
@@ -161,7 +190,7 @@ bool reg_hive_value_name_at(const reg_hive_t *h, uint32_t key, uint32_t i, char 
     uint32_t count = rd32_le(k + 0x24);
     if (i >= count) return false;
     const uint8_t *list = cell(h, rd32_le(k + 0x28), &ln);
-    if (!list || count > ln / 4) return false;
+    if (!list || count > ln / 4) return corrupt(h);
     name[0] = '\0';
     const uint8_t *v = typed(h, rd32_le(list + 4 * i), "vk", VK_NAME, &vn);
     uint16_t nlen = v ? rd16_le(v + 2) : 0;
@@ -178,16 +207,30 @@ bool reg_hive_dword(const reg_hive_t *h, uint32_t key, const char *name, uint32_
 }
 
 bool reg_hive_string(const reg_hive_t *h, uint32_t key, const char *name, char *out, size_t n) {
+    char *s = out && n ? reg_hive_string_dup(h, key, name) : NULL;
+    if (!s) return false;
+    size_t len = strnlen(s, n - 1);
+    memcpy(out, s, len);
+    out[len] = '\0';
+    free(s);
+    return true;
+}
+
+char *reg_hive_string_dup(const reg_hive_t *h, uint32_t key, const char *name) {
     uint32_t type, len;
     const uint8_t *d;
-    if (!out || n == 0 || !reg_hive_value(h, key, name, &type, &d, &len)) return false;
-    if (type != REG_SZ && type != REG_EXPAND_SZ) return false;
+    if (!reg_hive_value(h, key, name, &type, &d, &len) || (type != REG_SZ && type != REG_EXPAND_SZ)) return NULL;
+    char *out = spend(h, len / 16) ? malloc(len / 2 + 1) : NULL;
+    if (!out) {
+        corrupt(h);
+        return NULL;
+    }
     size_t j = 0;
-    for (uint32_t i = 0; i + 1 < len && j + 1 < n; i += 2) {
+    for (uint32_t i = 0; i + 1 < len; i += 2) {
         unsigned ch = rd16_le(d + i);
         if (ch == 0) break;
         out[j++] = (ch >= 0x20 && ch < 0x7F) ? (char)ch : '?';
     }
     out[j] = '\0';
-    return true;
+    return out;
 }
