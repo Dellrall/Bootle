@@ -54,11 +54,12 @@ if capture_usb_id; then
 fi
 
 # Everything a later USB stick, RAID or LUKS volume, filesystem or display may need once loading is frozen.
-# cryptsetup needs the AF_ALG sockets; vfat needs its codepages.
-for mod in msr usb_storage uas sd_mod sr_mod nvme ext4 vfat nls_cp437 nls_iso8859_1 nls_utf8 exfat ntfs3 xfs btrfs \
-           iso9660 isofs fuse loop dm_mod dm_crypt dm_snapshot dm_thin_pool dm_raid dm_mirror aes_x86_64 aesni_intel xts \
+# cryptsetup needs the AF_ALG sockets; vfat needs its codepages, and nls_ascii is Debian's default iocharset:
+# without it no EFI partition mounts.
+for mod in msr usb_storage uas sd_mod sr_mod mmc_block nvme ext4 vfat nls_ascii nls_cp437 nls_iso8859_1 nls_utf8 exfat ntfs3 xfs btrfs \
+           iso9660 isofs fuse loop dm_mod dm_crypt dm_snapshot dm_thin_pool dm_cache dm_cache_smq dm_integrity dm_raid dm_mirror aes_x86_64 aesni_intel xts \
            essiv cbc sha256_generic af_alg algif_skcipher algif_hash \
-           md_mod raid0 raid1 raid10 raid456 hid_generic usbhid vboxguest virtio_gpu qxl vmwgfx bochs; do
+           md_mod linear raid0 raid1 raid10 raid456 hid_generic usbhid vboxguest virtio_gpu qxl vmwgfx bochs; do
     modprobe -q "$mod" 2>/dev/null || true
 done
 
