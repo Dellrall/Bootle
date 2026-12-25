@@ -77,6 +77,8 @@ static void test_parse_live_mount(void) {
                 "Other mount point with the same prefix");
     ASSERT_TRUE(!usb_monitor_parse_live_mount("tmpfs /run/live/medium tmpfs ro 0 0\n", dev, sizeof(dev)),
                 "RAM copy (toram) is not a device");
+    ASSERT_TRUE(!usb_monitor_parse_live_mount("/dev/shm /run/live/medium tmpfs ro 0 0\n", dev, sizeof(dev)),
+                "live-boot names its toram tmpfs /dev/shm");
     ASSERT_TRUE(!usb_monitor_parse_live_mount("/dev/sdb1 /run/live/medium", dev, 5), "Source too long for dev_out");
     ASSERT_TRUE(usb_monitor_parse_live_mount("/dev/sr0 /run/live/medium iso9660 ro 0 0", dev, sizeof(dev)) &&
                     strcmp(dev, "/dev/sr0") == 0, "Last line without newline");

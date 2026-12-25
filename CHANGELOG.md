@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **TUI**: an opened RAID or LUKS volume whose device is gone leaves the drive list.
 - **Report storage**: creating `BOOTLE_DATA` in the default Copy to RAM mode no longer stops after partitioning, before the partition is formatted.
 - **RAID**: read-only assembly works; every attempt failed because mdadm refused one of the options, and on the live USB the array's name never appeared.
+- **Unplug and clone notices**: the GUI and TUI show them again in the default Copy to RAM mode, where the RAM copy's mount name was taken for the USB's.
 
 ### Security
 - **Persistent-memory disks (`/dev/pmem*`) are write-blocked** from the moment they appear, like every other disk.
