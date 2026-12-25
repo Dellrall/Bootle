@@ -480,6 +480,8 @@ static void test_suspect_command(void) {
         { "%TEMP%\\upd.exe", true },
         { "%Public%\\svc.exe", true },
         { "%APPDATA%\\x\\y.exe", true },
+        { "C:/Users/Public/evil.exe", true },
+        { "C:/Program Files/Vendor/tray.exe", false },
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
         ASSERT_TRUE((winboot_suspect_command(cases[i].cmd) != NULL) == cases[i].bad, cases[i].cmd);
@@ -507,6 +509,99 @@ static void test_long_run_name(void) {
     }
     free(r);
     TEST_PASS("test_long_run_name");
+}
+
+/* REG_SZ of any length (hv_string takes 255 characters). */
+static uint32_t long_string(hv_t *h, const char *name, const char *s) {
+    static uint8_t d[8192];
+    return hv_value(h, name, 1, d, hv_utf16(s, d));
+}
+
+/* Text past the 511th character counts: Userinit, Run value, IFEO Debugger and service ImagePath. */
+static void test_long_values(void) {
+    TEST_START("test_long_values");
+    char userinit[800], run[800];
+    winboot_scan_result_t *r = calloc(1, sizeof(*r));
+    for (int bad = 0; bad < 2; bad++) {
+        memset(userinit, ',', 600);
+        memcpy(userinit, "userinit.exe", 12);
+        snprintf(userinit + 600, 200, "%s", bad ? "C:\\ok\\evil.exe" : "userinit.exe");
+        memset(run, ' ', 600);
+        memcpy(run, "\"C:\\ok.exe\"", 11);
+        snprintf(run + 600, 200, "%s", bad ? "& powershell -enc A" : "--tray");
+        hv_t h;
+        hv_init(&h, g_hive, sizeof(g_hive));
+        uint32_t u = long_string(&h, "Userinit", userinit), v = long_string(&h, "Vendor", run);
+        uint32_t wl = hv_key(&h, "Winlogon", NULL, 0, &u, 1), rk = hv_key(&h, "Run", NULL, 0, &v, 1);
+        uint32_t cv[] = { hv_key(&h, "CurrentVersion", &wl, 1, NULL, 0), hv_key(&h, "CurrentVersion", &rk, 1, NULL, 0) };
+        uint32_t ms_sub[] = { hv_key(&h, "Windows NT", &cv[0], 1, NULL, 0), hv_key(&h, "Windows", &cv[1], 1, NULL, 0) };
+        uint32_t ms = hv_key(&h, "Microsoft", ms_sub, 2, NULL, 0);
+        put("WINDOWS/system32/config/SOFTWARE", g_hive, hv_root(&h, hv_key(&h, "ROOT", &ms, 1, NULL, 0)));
+        ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
+        ASSERT_TRUE(has_rule(r, "WIN_WINLOGON_USERINIT", "") == (bad == 1), "Userinit read to its end");
+        ASSERT_TRUE(has_rule(r, "WIN_RUN_KEY", "Vendor") == (bad == 1), "Run value read to its end");
+    }
+    free(r);
+    TEST_PASS("test_long_values");
+}
+
+/* SYSTEM hive with one demand-start service, and extra as a boot-start one when set. */
+static size_t system_hive(const char *extra) {
+    hv_t h;
+    hv_init(&h, g_hive, sizeof(g_hive));
+    uint32_t three = hv_dword(&h, "Start", 3), zero = hv_dword(&h, "Start", 0);
+    uint32_t svc[] = { hv_key(&h, "null", NULL, 0, &three, 1), hv_key(&h, extra ? extra : "x", NULL, 0, &zero, 1) };
+    uint32_t svcs = hv_key(&h, "Services", svc, extra ? 2 : 1, NULL, 0), cur = hv_dword(&h, "Current", 1);
+    uint32_t top[] = { hv_key(&h, "Select", NULL, 0, &cur, 1), hv_key(&h, "ControlSet001", &svcs, 1, NULL, 0) };
+    return hv_root(&h, hv_key(&h, "ROOT", top, 2, NULL, 0));
+}
+
+/* A hive that is missing or damaged, and a driver whose name is long, never pass as checked. */
+static void test_not_checked(void) {
+    TEST_START("test_not_checked");
+    char saved[sizeof(g_root)], cmd[600], rel[400], name[252];
+    memcpy(saved, g_root, sizeof(g_root));
+    snprintf(g_root, sizeof(g_root), "%s", "/tmp/test_bootle_wnc_XXXXXX");
+    ASSERT_TRUE(mkdtemp(g_root) != NULL, "Second root created");
+    static const char *const dirs[] = { "Windows", "Windows/System32", "Windows/System32/config",
+                                        "Windows/System32/drivers", "Users", "Users/bob", "Users/Public" };
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) mk(dirs[i]);
+    winboot_scan_result_t *r = calloc(1, sizeof(*r));
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
+    ASSERT_INT_EQ(r->not_checked, 2, "Missing SYSTEM and SOFTWARE hives counted");
+    put("Windows/System32/config/SYSTEM", g_hive, system_hive(NULL));
+    size_t len = software_hive(false);
+    put("Windows/System32/config/SOFTWARE", g_hive, len);
+    put("Users/bob/NTUSER.DAT", g_hive, len);
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
+    ASSERT_INT_EQ(r->not_checked, 0, "Good hives; Users/Public has no NTUSER.DAT");
+    put("Users/bob/NTUSER.DAT", (const uint8_t *)"not a hive", 10);
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
+    ASSERT_INT_EQ(r->not_checked, 1, "Damaged NTUSER.DAT counted");
+    put("Users/bob/NTUSER.DAT", g_hive, len);
+
+    uint8_t b[0x400];
+    memset(name, 'a', sizeof(name) - 1);
+    name[251] = '\0';
+    snprintf(rel, sizeof(rel), "Windows/System32/drivers/%s.sys", name);  // NAME_MAX, 255 bytes
+    for (int bad = 0; bad < 2; bad++) {
+        put(rel, b, build_pe(b, sizeof(b), bad == 1));
+        ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
+        ASSERT_INT_EQ(r->files_checked, 1, "Driver with a 255-byte name checked");
+        ASSERT_TRUE(has_finding(r, "aaa", "does not verify") == (bad == 1), "Only the broken signature is a finding");
+        ASSERT_INT_EQ(r->not_checked, 0, "Nothing skipped");
+    }
+    put("Windows/System32/config/SYSTEM", g_hive, system_hive(name));
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
+    ASSERT_INT_EQ(r->not_checked, 0, "Boot-start service with a long name finds its driver");
+    put("Windows/System32/config/SYSTEM", g_hive, system_hive("gone"));
+    ASSERT_INT_EQ(winboot_scan_rootfs(g_root, r), BOOTLE_OK, "Scan runs");
+    ASSERT_INT_EQ(r->not_checked, 1, "Boot-start service without a file counted");
+    free(r);
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", g_root);
+    if (system(cmd) != 0) fprintf(stderr, "warning: cleanup of %s failed\n", g_root);
+    memcpy(g_root, saved, sizeof(g_root));
+    TEST_PASS("test_not_checked");
 }
 
 /* A root without System32/drivers still gets the persistence checks. */
@@ -893,6 +988,8 @@ int main(void) {
     test_ifeo_sample();
     test_suspect_command();
     test_long_run_name();
+    test_long_values();
+    test_not_checked();
     test_no_drivers_dir();
     test_ransomware();
     test_catalog();

@@ -846,6 +846,10 @@ outside
 is checked the same way. A path with
 .B ..
 or through a symlink is not followed. Changes still in the hive's transaction logs are not seen.
+.PP
+A missing or damaged SYSTEM or SOFTWARE hive, a damaged NTUSER.DAT or BCD, a
+crafted hive that takes too long to read, and a file or folder that cannot be
+read count as not checked and make the scan INCOMPLETE.
 .SS Persistence and ransomware
 Autostart places and ransomware traces on the Windows system volume, read
 from the SOFTWARE and SYSTEM hives, each NTUSER.DAT, and the Startup folders.
