@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static char g_root[64];
@@ -592,6 +593,44 @@ static void test_bpf_loader(void) {
     TEST_PASS("test_bpf_loader");
 }
 
+/* 1 MiB of backslashes, or of LD_PRELOAD= keys, on one line takes linear time; continuations still join. */
+static void test_long_lines_linear(void) {
+    TEST_START("test_long_lines_linear");
+    static const struct { const char *unit; preload_conf_kind_t kind; } fills[] = {
+        { "\\", PRELOAD_CONF_SHELL }, { "xLD_PRELOAD=", PRELOAD_CONF_SHELL }, { "LD_PRELOAD=", PRELOAD_CONF_SYSTEMD } };
+#ifdef __SANITIZE_ADDRESS__
+    size_t len = 100 * 1000;  // ASan's strstr measures the whole rest of the line on every call
+#else
+    size_t len = 1000 * 1000;
+#endif
+    char *buf = malloc(len + 1);
+    ASSERT_TRUE(buf != NULL, "alloc");
+    preload_scan_result_t res;
+    for (size_t f = 0; f < sizeof(fills) / sizeof(fills[0]); f++) {
+        size_t n = strlen(fills[f].unit), head = f == 2 ? 12 : 0;
+        memcpy(buf, "Environment=", 12);
+        for (size_t i = head; i < len; i++) buf[i] = fills[f].unit[(i - head) % n];
+        buf[len] = '\0';
+        memset(&res, 0, sizeof(res));
+        clock_t start = clock();
+        preload_scan_conf_buffer(fills[f].kind, "/nonexistent",
+                                 "/nonexistent/x", buf, len, &res);
+        ASSERT_TRUE(clock() - start < 5 * CLOCKS_PER_SEC, fills[f].unit);
+    }
+    static const struct { const char *text; int hits; } joins[] = {
+        { "ExecStart=\\\n/tmp/.x\n", 1 }, { "ExecStart=/bin/true \\\\\n/tmp/.x\n", 0 },
+        { "ExecStart=/bin/sh -c \\\r\n/tmp/.x\r\n", 1 },
+    };
+    for (size_t i = 0; i < sizeof(joins) / sizeof(joins[0]); i++) {
+        memset(&res, 0, sizeof(res));
+        snprintf(buf, len, "%s", joins[i].text);
+        preload_scan_conf_buffer(PRELOAD_CONF_SYSTEMD, "/nonexistent", "/nonexistent/x", buf, strlen(buf), &res);
+        ASSERT_INT_EQ(res.threats_detected, joins[i].hits, joins[i].text);
+    }
+    free(buf);
+    TEST_PASS("test_long_lines_linear");
+}
+
 // Only programs are path-checked: stock units and cron jobs pass dot-files and /tmp as arguments.
 static void test_command_word_not_arguments(void) {
     TEST_START("test_command_word_not_arguments");
@@ -895,6 +934,7 @@ int main(void) {
     test_merged_usr_not_doubled();
     test_persistence_sweep();
     test_command_word_not_arguments();
+    test_long_lines_linear();
     test_bpf_loader();
     test_clean_linux_hooks_graded();
     test_known_rootkit_files();
