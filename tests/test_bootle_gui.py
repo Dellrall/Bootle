@@ -1509,6 +1509,14 @@ class DriveActionAndAirgapTests(unittest.TestCase):
         self.assertEqual(core.build_import_rules_args("bootle", "/media/rules", "/persistence"),
                          ["bootle", "--import-rules", "/media/rules", "-p", "/persistence"])
 
+    def test_import_rules_error(self):
+        why = "a.json: cannot replace it; installed 1 of 2 files: b.json"
+        self.assertEqual(core.import_rules_error(1, json.dumps({"ok": False, "error": why}) + "\n", "[ERROR] log"), why)
+        self.assertEqual(core.import_rules_error(1, "", "[ERROR] log\n"), "[ERROR] log")
+        for out in ("[]", '{"error": 3}', "null", "{"):
+            self.assertEqual(core.import_rules_error(1, out), out)
+        self.assertEqual(core.import_rules_error(2, ""), "bootle exited with status 2")
+
     def test_is_raid_member(self):
         self.assertTrue(core.is_raid_member({"fs_type": "linux_raid_member", "kind": "Partition"}))
         self.assertTrue(core.is_raid_member({"fs_type": "", "kind": "RAID member"}))

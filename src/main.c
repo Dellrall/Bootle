@@ -228,7 +228,7 @@ static int run_import_rules(const char *src, const char *persist_dir) {
         snprintf(dst, sizeof(dst), "%s/rules", p.mount_path);
     else snprintf(dst, sizeof(dst), "/tmp/bootle_rules");
     int n = 0;
-    char why[256];
+    char why[640];
     if (rules_import_verified_dir(src, dst, &n, why, sizeof(why)) != BOOTLE_OK) return json_fail(why);
     printf("{\"ok\":true,\"imported\":%d,\"dest\":", n);
     json_write_string(stdout, dst);

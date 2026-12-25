@@ -1802,16 +1802,16 @@ class BootleWindow(Gtk.ApplicationWindow):
         def work():
             r = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=120,
                                cwd=self._bootle_cwd, stdin=subprocess.DEVNULL)
-            return r.returncode, (r.stdout + r.stderr).strip()[-4000:]
+            return r
 
         def done(res):
             if isinstance(res, Exception):
                 self.message("Rule import failed", "Could not run bootle: %s" % res)
-            elif res[0] != 0:
-                self.message("Rule import failed", "Nothing was imported. Unsigned or tampered rule files are "
-                             "rejected.\n\n%s" % (res[1] or "bootle exited with status %d" % res[0]))
+            elif res.returncode != 0:
+                self.message("Rule import failed", core.import_rules_error(res.returncode, res.stdout, res.stderr))
             else:
-                self.message("Rules imported", res[1] or "Ed25519-verified rule files imported.")
+                self.message("Rules imported", (res.stdout + res.stderr).strip()[-4000:]
+                             or "Ed25519-verified rule files imported.")
         in_thread(work, done)
 
     def on_bodyfile_done(self, rc, title, path):

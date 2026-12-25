@@ -201,7 +201,9 @@ Offline rule update: copy the rule files found in
 with their
 .B .sig
 files. Every file present must carry a valid Ed25519 release signature, parse, and meet the minimum
-rules version, and none may be older than the installed copy; if any fails, nothing is copied. The destination is
+rules version, and none may be older than the installed copy; if any fails, nothing is copied. All files
+are written before the first is put in place; if that last step fails, the error names the files installed.
+The destination is
 .IR dir /rules
 with
 .BR \-p ,

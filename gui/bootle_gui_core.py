@@ -648,6 +648,17 @@ def build_import_rules_args(bootle, src_dir, persist_dir=None):
     return [bootle, "--import-rules", src_dir] + (["-p", persist_dir] if persist_dir else [])
 
 
+def import_rules_error(rc, stdout, stderr=""):
+    """Why bootle --import-rules failed and what it installed: its own "error" text, else its raw output."""
+    try:
+        msg = json.loads(stdout)["error"]
+        if isinstance(msg, str) and msg:
+            return msg[:MAX_FIELD]
+    except (ValueError, KeyError, TypeError):
+        pass
+    return (stdout + stderr).strip()[-MAX_FIELD:] or "bootle exited with status %d" % rc
+
+
 def check_airgap_status(sys_net="/sys/class/net"):
     """{"airgapped": bool, "up_ifaces": [...]} from operstate of every interface but lo."""
     try:
