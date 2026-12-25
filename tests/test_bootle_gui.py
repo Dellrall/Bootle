@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import py_compile
+import shutil
 import signal
 import subprocess
 import sys
@@ -1624,6 +1625,85 @@ class ScreenshotTests(unittest.TestCase):
                 core.build_screenshot_args("/dev/sda", which=self.XFCE)
             with self.assertRaisesRegex(ValueError, "folder being scanned"):
                 core.build_screenshot_args(out, scan_dir=d, which=self.XFCE)
+
+
+class GtkWindowTests(unittest.TestCase):
+    """The real window in demo mode on a private Xvfb; skipped where GTK 3 or Xvfb is missing."""
+
+    @classmethod
+    def setUpClass(cls):
+        xvfb = shutil.which("Xvfb")
+        try:
+            import gi
+            gi.require_version("Gtk", "3.0")
+        except (ImportError, ValueError):
+            xvfb = None
+        if not xvfb:
+            raise unittest.SkipTest("needs PyGObject, GTK 3 and Xvfb")
+        r, w = os.pipe()
+        cls.xvfb = subprocess.Popen([xvfb, "-displayfd", str(w), "-nolisten", "tcp", "-screen", "0", "1280x1024x24"],
+                                    pass_fds=[w], stderr=subprocess.DEVNULL)
+        os.close(w)
+        with os.fdopen(r) as f:
+            number = f.readline().strip()
+        if not number:
+            cls.xvfb.wait()
+            raise unittest.SkipTest("Xvfb did not start")
+        env = mock.patch.dict(os.environ, {"DISPLAY": ":" + number, "GDK_BACKEND": "x11", "NO_AT_BRIDGE": "1"})
+        env.start()
+        cls.addClassCleanup(cls.xvfb.wait)
+        cls.addClassCleanup(cls.xvfb.terminate)
+        cls.addClassCleanup(env.stop)
+        import bootle_gui
+        cls.gui = bootle_gui
+
+    def setUp(self):
+        self.jobs = []  # (work, done) of every background job, run by hand
+        patch = mock.patch.object(self.gui, "in_thread", lambda work, done: self.jobs.append((work, done)))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.win = self.gui.BootleWindow(None, self.gui.parse_args(["-m", "--bootle-bin", "/bin/false"]))
+        self.addCleanup(self.win.destroy)
+        self.first_list = self.jobs[0][1]
+        self.jobs.clear()
+
+    @staticmethod
+    def drives(*devs):
+        return core.parse_drives(json.dumps({"drives": [
+            {"dev": d, "kind": "Linux system", "fs_type": "ext4", "label": "<b>&x\nfake row", "is_target": i == 0}
+            for i, d in enumerate(devs)]}))
+
+    def refresh(self):
+        self.win.refresh_drives()
+        return self.jobs.pop()[1]
+
+    def shown(self):
+        return [r.drive["dev"] for r in self.win.drive_list.get_children()]
+
+    def labels(self, widget):
+        if isinstance(widget, self.gui.Gtk.Label):
+            return [widget.get_text()]
+        return [t for c in widget.get_children() for t in self.labels(c)] if hasattr(widget, "get_children") else []
+
+    def test_overlapping_drive_refreshes(self):
+        self.first_list(self.drives("/dev/sda1", "/dev/sdb1"))
+        self.assertEqual(self.win.selected_drive()["dev"], "/dev/sda1")
+        self.win.drive_list.select_row(self.win.drive_list.get_row_at_index(1))
+        older, newer = self.refresh(), self.refresh()
+        newer(self.drives("/dev/sda1", "/dev/sdb1", "/dev/sdc1"))
+        older(self.drives("/dev/sda1", "/dev/sdb1"))
+        self.assertEqual(self.shown(), ["/dev/sda1", "/dev/sdb1", "/dev/sdc1"])
+        self.assertEqual(self.win.selected_drive()["dev"], "/dev/sdb1")
+
+    def test_unplugged_drive_is_not_swapped_for_another(self):
+        self.first_list(self.drives("/dev/sda1", "/dev/sdb1"))
+        self.win.drive_list.select_row(self.win.drive_list.get_row_at_index(1))
+        for _ in range(2):  # hotplug refreshes come in bursts
+            self.refresh()(self.drives("/dev/sda1"))
+            self.assertIsNone(self.win.selected_drive())
+            self.assertFalse(self.win.scan_btn.get_sensitive())
+        self.refresh()(self.drives("/dev/sda1", "/dev/sdb1"))
+        self.assertEqual(self.win.selected_drive()["dev"], "/dev/sdb1")
 
 
 class UsbHotplugTests(unittest.TestCase):
