@@ -1705,6 +1705,29 @@ class GtkWindowTests(unittest.TestCase):
         self.refresh()(self.drives("/dev/sda1", "/dev/sdb1"))
         self.assertEqual(self.win.selected_drive()["dev"], "/dev/sdb1")
 
+    def test_health_map_cancel_before_the_process_exists(self):
+        panel = self.gui.HealthMapPanel(self.win, "ram")
+        real, started = subprocess.Popen, []
+
+        def slow_popen(*args, **kwargs):
+            panel.cancel()  # the user clicks Cancel while the process is being created
+            started.append(real(*args, **kwargs))
+            return started[0]
+        begin = time.monotonic()
+        with mock.patch.object(self.gui.subprocess, "Popen", slow_popen), self.assertRaises(core.BootleDataError):
+            panel.run_bootle(["sleep", "10"])
+        self.assertLess(time.monotonic() - begin, 5)
+        self.assertEqual(started[0].returncode, -signal.SIGKILL)
+
+    def test_closing_the_window_stops_the_scan(self):
+        self.assertIsNone(self.win.start_bootle(["sleep", "30"], lambda rc: False))
+        proc = self.win.proc
+        self.addCleanup(proc.kill)
+        self.win.close()
+        while self.gui.Gtk.events_pending():
+            self.gui.Gtk.main_iteration()
+        self.assertEqual(proc.wait(timeout=5), -signal.SIGTERM)
+
 
 class UsbHotplugTests(unittest.TestCase):
     KERNEL_ADD = b"add@/devices/pci0000:00/usb1/1-1/block/sdc/sdc1\0ACTION=add\0DEVPATH=/devices/x/sdc1\0" \

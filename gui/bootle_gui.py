@@ -446,6 +446,8 @@ class HealthMapPanel(Gtk.Box):
         with tempfile.TemporaryFile() as err:
             self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
                                          cwd=self.win._bootle_cwd)
+            if self.cancelled:  # Cancel came before there was a process to kill
+                self.proc.kill()
             out = self.proc.stdout.read(core.HEALTH_MAP_MAX_BYTES + 1)
             if len(out) > core.HEALTH_MAP_MAX_BYTES:
                 self.proc.kill()
@@ -462,8 +464,9 @@ class HealthMapPanel(Gtk.Box):
 
     def cancel(self):
         self.cancelled = True
-        if self.proc:
-            self.proc.kill()
+        proc = self.proc  # the worker thread clears it
+        if proc:
+            proc.kill()
 
     def close(self):
         self.closed = True
@@ -563,6 +566,7 @@ class BootleWindow(Gtk.ApplicationWindow):
         for sig in ("key-press-event", "button-press-event", "motion-notify-event"):
             self.connect(sig, self._note_activity)
         self.connect("destroy", self._stop_screensaver)
+        self.connect("destroy", lambda *_: self.on_cancel())  # a running bootle must not outlive the window
         self.connect("destroy", lambda *_: self._usb_stop.set())
         self.connect("destroy", lambda *_: self._toram_poll_timer and GLib.source_remove(self._toram_poll_timer))
         GLib.timeout_add_seconds(5, self._check_screensaver_idle)
