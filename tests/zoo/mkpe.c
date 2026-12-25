@@ -2,6 +2,7 @@
  * @file mkpe.c
  * @brief Zoo fixture writer: mkpe <mode> <out>. Harmless look-alikes of boot files, never real boot code.
  *   signed|tampered|unsigned  1 KiB PE; tampered patches one byte after signing
+ *   resource                  unsigned PE that is no EFI program, as Windows' bootres.dll.mui
  *   garbage                   PE with a junk certificate table, as an OEM capsule (.cap, .rcv) looks to bootle
  *   stub                      unsigned Linux EFI-stub kernel ("HdrS" at 0x202) with an 8 KiB high-entropy section
  *   software                  SOFTWARE hive: Windows' sample IFEO key and a Run value naming a powershell_notes folder
@@ -25,6 +26,11 @@ static uint32_t bcd_loader(hv_t *h, const char *guid, const char *app) {
 static size_t build(const char *mode) {
     uint8_t *b = g_buf;
     if (strcmp(mode, "unsigned") == 0) return build_pe(b, sizeof(g_buf), true, false);
+    if (strcmp(mode, "resource") == 0) {
+        size_t len = build_pe(b, sizeof(g_buf), true, false);
+        b[0x84 + 20 + 68] = 2;                     // IMAGE_SUBSYSTEM_WINDOWS_GUI
+        return len;
+    }
     if (strcmp(mode, "garbage") == 0) return build_pe(b, sizeof(g_buf), true, true);
     if (strcmp(mode, "signed") == 0 || strcmp(mode, "tampered") == 0) {
         size_t len = sign_pe(b, 0x1000);
@@ -86,7 +92,7 @@ static size_t build(const char *mode) {
 
 int main(int argc, char **argv) {
     if (argc != 3) {
-        fprintf(stderr, "usage: %s signed|tampered|unsigned|garbage|stub|software|bcd|evtx <out>\n", argv[0]);
+        fprintf(stderr, "usage: %s signed|tampered|unsigned|resource|garbage|stub|software|bcd|evtx <out>\n", argv[0]);
         return 2;
     }
     size_t len = build(argv[1]);

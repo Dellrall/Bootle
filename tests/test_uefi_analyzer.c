@@ -621,6 +621,41 @@ static const uefi_threat_finding_t *rule_finding(const char *name, const uint8_t
     return NULL;
 }
 
+/* A valid signature by a key that is neither Microsoft's nor a distro's whose shim is on the ESP. */
+static void test_unknown_signer(void) {
+    static const char rule[] = "UEFI_LOADER_UNKNOWN_SIGNER";
+    TEST_START("test_unknown_signer");
+    static uint8_t shim[0x1000], kernel[0x1000], rogue[0x1000];
+    EVP_PKEY *distro = EVP_RSA_gen(2048), *other = EVP_RSA_gen(2048);
+    X509 *ca = fixture_cert(distro), *other_cert = fixture_cert(other);
+    size_t shim_len = build_shim(shim, sizeof(shim), ca), kernel_len = sign_pe_with(kernel, sizeof(kernel), distro, ca);
+    size_t rogue_len = sign_pe_with(rogue, sizeof(rogue), other, other_cert);
+    X509_free(ca);
+    X509_free(other_cert);
+    EVP_PKEY_free(distro);
+    EVP_PKEY_free(other);
+    char dir[] = "/tmp/bootle_signer_XXXXXX", cmd[64];
+    ASSERT_TRUE(shim_len && kernel_len && rogue_len && mkdtemp(dir) != NULL, "fixtures and mkdtemp");
+    write_pe(dir, "EFI/fedora/shimx64.efi", shim, shim_len);
+    write_pe(dir, "EFI/fedora/grubx64.efi", kernel, kernel_len);
+    write_pe(dir, "EFI/Linux/fedora.efi", kernel, kernel_len);
+    uefi_scan_result_t res;
+    memset(&res, 0, sizeof(res));
+    uefi_inspect_esp_directory(dir, &res);
+    ASSERT_INT_EQ(count_rule(&res, rule), 0, "Distro loaders, beside the shim or not, are no finding");
+    write_pe(dir, "EFI/Linux/evil.efi", rogue, rogue_len);
+    memset(&res, 0, sizeof(res));
+    uefi_inspect_esp_directory(dir, &res);
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
+    if (system(cmd) != 0) perror("rm");
+    ASSERT_INT_EQ(count_rule(&res, rule), 1, "A stranger's kernel is, though the ESP has a shim");
+    ASSERT_TRUE(rule_finding("EFI/arch/grubx64.efi", rogue, rogue_len, rule, &res) &&
+                res.findings[0].severity == SEVERITY_MEDIUM, "Own-key loader without any shim is MEDIUM");
+    ASSERT_TRUE(rule_finding("EFI/HP/BIOSUpdate/CryptRSA.efi", rogue, rogue_len, rule, &res) &&
+                res.findings[0].severity == SEVERITY_LOW, "OEM tool is LOW");
+    TEST_PASS("test_unknown_signer");
+}
+
 /* A folder below the depth limit, or one that does not open, is counted; ordinary nesting is read. */
 static void test_esp_unread_folders(void) {
     TEST_START("test_esp_unread_folders");
@@ -785,6 +820,7 @@ int main(void) {
     test_sbat_level();
     test_esp_symlink_slash_and_long_path();
     test_shim_vendor_signer();
+    test_unknown_signer();
     test_esp_unread_folders();
     test_overlapping_sections();
     test_first_stage_signer();
