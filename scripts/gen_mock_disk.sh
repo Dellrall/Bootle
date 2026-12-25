@@ -163,9 +163,9 @@ new_case() {
     dd if=/dev/zero of="${CASE}/disk.img" bs=1M count=0 seek=5 status=none   # sparse; holds the partition's VBR
     plant_mbr "${CASE}/disk.img"
     [ "${3:-}" = none ] && return
-    # The test key stands for a distro key, so the clean loader is a second stage. A first stage must chain to
-    # Microsoft, which no fixture can; checked by hand against Debian's shim-signed 1.51+16.1-2.
-    pe signed "${ROOT}/boot/efi/EFI/debian/grubx64.efi"
+    # A clean loader needs a shim signed by Microsoft on the ESP, which no fixture can have (checked by hand against
+    # Debian's shim-signed 1.51+16.1-2). A PE that firmware never runs makes this an ESP without a finding.
+    pe resource "${ROOT}/boot/efi/EFI/debian/resource.mui"
     module "${ROOT}" e1000
     module "${ROOT}" loop
     plant_initramfs "${ROOT}"

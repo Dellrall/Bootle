@@ -231,7 +231,18 @@ a valid signature that does not chain to the distro CA built into that shim
 .B .vendor_cert
 section). Shim refuses such a loader unless the owner enrolled its key as a
 MOK, so it is a replaced GRUB or a self-signed build. Loaders with no shim in
-their folder are not checked this way.
+their folder are judged by
+.B UEFI_LOADER_UNKNOWN_SIGNER
+instead.
+.TP
+.BR UEFI_LOADER_UNKNOWN_SIGNER " (MEDIUM; LOW for OEM tools)"
+A later-stage loader with no shim beside it has a valid signature that chains
+neither to a Microsoft root nor to the distro CA of any shim under
+.I EFI/
+on this ESP. Expected if the owner enrolled their own Secure Boot keys (sbctl,
+a self-signed systemd-boot or Unified Kernel Image). OEM tools under
+.IR EFI/HP ", " EFI/Dell ", " EFI/Lenovo " and " EFI/APPLE
+are signed by the OEM and are LOW.
 .TP
 .BR UEFI_SBAT_REVOKED " (MEDIUM)"
 The loader's SBAT generation is below shim's SbatLevel 2025051000

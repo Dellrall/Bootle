@@ -297,53 +297,101 @@ static void add_uefi_threat(uefi_scan_result_t *result,
                  f->threat_name, f->file_path, f->rule_id, bootle_severity_str(f->severity));
 }
 
+// The first shim with a built-in distro CA in dir, read and parsed: the caller frees *shim. False when there is none.
+static bool load_shim(const char *dir, uint8_t **shim, pe_efi_info_t *sh) {
+    static const char *const names[] = { "shimx64.efi", "shim.efi", "bootx64.efi", "shimaa64.efi", "bootaa64.efi",
+                                         "shimia32.efi", "bootia32.efi" };
+    DIR *dp = opendir(dir);
+    if (!dp) return false;
+    bool found = false;
+    struct dirent *de;
+    while (!found && (de = readdir(dp)) != NULL) {
+        bool named = false;
+        for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) named = named || strcasecmp(de->d_name, names[i]) == 0;
+        char path[PATH_MAX];
+        if (!named || (size_t)snprintf(path, sizeof(path), "%s/%s", dir, de->d_name) >= sizeof(path)) continue;
+        // A symlinked shim on a non-FAT ESP or --scan-dir target could point at a host or live-USB file.
+        struct stat st;
+        long len = 0;
+        if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        if (read_efi(path, shim, &len) != BOOTLE_OK) continue;
+        found = uefi_parse_pe_buffer(*shim, (size_t)len, sh) == BOOTLE_OK && sh->vendor_cert_size;
+        if (!found) free(*shim);
+    }
+    closedir(dp);
+    return found;
+}
+
+// Whether a shim in any EFI/<vendor> folder of the ESP trusts the image (a kernel or UKI in EFI/Linux has none beside it).
+static bool other_shim_trusts(const char *efi_path, const uint8_t *img, size_t img_len, const pe_efi_info_t *pe) {
+    char efi[PATH_MAX], dir[PATH_MAX];
+    if ((size_t)snprintf(efi, sizeof(efi), "%s", efi_path) >= sizeof(efi)) return false;
+    char *last = NULL;
+    for (char *p = efi; (p = strcasestr(p, "/EFI/")) != NULL; p += 4) last = p;
+    if (!last) return false;
+    last[4] = '\0';
+    DIR *dp = opendir(efi);
+    if (!dp) return false;
+    bool ok = false;
+    struct dirent *de;
+    struct stat st;
+    while (!ok && (de = readdir(dp)) != NULL) {
+        uint8_t *shim;
+        pe_efi_info_t sh;
+        if (de->d_name[0] == '.' || (size_t)snprintf(dir, sizeof(dir), "%s/%s", efi, de->d_name) >= sizeof(dir) ||
+            lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode) || !load_shim(dir, &shim, &sh))
+            continue;
+        ok = authenticode_chains_to(img, img_len, pe, shim + sh.vendor_cert_ptr, sh.vendor_cert_size);
+        free(shim);
+    }
+    closedir(dp);
+    return ok;
+}
+
+// OEM tools (BIOS update, diagnostics) are signed by the OEM, whose key only its own firmware knows.
+static bool oem_folder(const char *path) {
+    static const char *const vendors[] = { "EFI/HP/", "EFI/Dell/", "EFI/Lenovo/", "EFI/APPLE/" };
+    for (size_t i = 0; i < sizeof(vendors) / sizeof(vendors[0]); i++)
+        if (strcasestr(path, vendors[i])) return true;
+    return false;
+}
+
 // A later-stage loader next to a shim (grubx64.efi, mmx64.efi, a kernel) must be signed by the distro CA built into
 // that shim, or shim refuses it unless the owner enrolled the key as a MOK. Shim's own signer is judged separately.
+// With no shim beside it only the firmware's own keys count, and the signer is not one a stock machine has.
 // shortcut: the shim's deauthorized (vendor dbx) list is not checked, add it if a revoked distro build shows up.
-static void check_shim_vendor(const char *efi_path, const pe_efi_info_t *pe, uefi_scan_result_t *result) {
-    char dir[512];
+static void check_later_stage_signer(const char *efi_path, const pe_efi_info_t *pe, uefi_scan_result_t *result) {
+    char dir[PATH_MAX];
     snprintf(dir, sizeof(dir), "%s", efi_path);
     char *slash = strrchr(dir, '/');
     if (!slash) return;
     *slash = '\0';
-    DIR *dp = opendir(dir);
-    if (!dp) return;
-    uint8_t *shim = NULL;
-    long shim_len = 0;
-    pe_efi_info_t sh;
-    struct dirent *de;
-    while (!shim && (de = readdir(dp)) != NULL) {
-        if (strcasecmp(de->d_name, "shimx64.efi") != 0 && strcasecmp(de->d_name, "shim.efi") != 0 &&
-            strcasecmp(de->d_name, "bootx64.efi") != 0) continue;
-        char path[800];
-        snprintf(path, sizeof(path), "%s/%s", dir, de->d_name);
-        // A symlinked shim on a non-FAT ESP or --scan-dir target could point at a host or live-USB file.
-        struct stat st;
-        if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) continue;
-        if (read_efi(path, &shim, &shim_len) != BOOTLE_OK) continue;
-        if (uefi_parse_pe_buffer(shim, (size_t)shim_len, &sh) != BOOTLE_OK || !sh.vendor_cert_size) {
-            free(shim);
-            shim = NULL;
-        }
-    }
-    closedir(dp);
-    if (!shim) return; // no shim here: the loader is judged by db, which the firmware audit covers
-    uint8_t *img = NULL;
+    uint8_t *img = NULL, *shim = NULL;
     long img_len = 0;
-    pe_efi_info_t now; // parsed from this read: the file may have changed since pe was filled
+    pe_efi_info_t now, sh; // now is parsed from this read: the file may have changed since pe was filled
     bool valid = false;
     if (read_efi(efi_path, &img, &img_len) == BOOTLE_OK && uefi_parse_pe_buffer(img, (size_t)img_len, &now) == BOOTLE_OK) {
         authenticode_verify(img, (size_t)img_len, &now);
         valid = now.authenticode_state == AUTHENTICODE_VALID;
     }
-    if (valid && !authenticode_chains_to(img, (size_t)img_len, &now, shim + sh.vendor_cert_ptr, sh.vendor_cert_size)) {
-        add_uefi_threat(result, "Loader Not Signed By Its Shim's Distro", efi_path, pe->sha256,
-                        "UEFI_LOADER_NOT_SHIM_VENDOR", SEVERITY_MEDIUM,
-                        "Validly signed, but not by the distro CA built into the shim beside it: expected only if the "
-                        "owner signed it with an enrolled MOK key");
+    if (valid && load_shim(dir, &shim, &sh)) {
+        if (!authenticode_chains_to(img, (size_t)img_len, &now, shim + sh.vendor_cert_ptr, sh.vendor_cert_size))
+            add_uefi_threat(result, "Loader Not Signed By Its Shim's Distro", efi_path, pe->sha256,
+                            "UEFI_LOADER_NOT_SHIM_VENDOR", SEVERITY_MEDIUM,
+                            "Validly signed, but not by the distro CA built into the shim beside it: expected only if the "
+                            "owner signed it with an enrolled MOK key");
+        free(shim);
+    } else if (valid && pe->subsystem >= 10 && pe->subsystem <= 13 &&
+               !other_shim_trusts(efi_path, img, (size_t)img_len, &now)) {
+        bool oem = oem_folder(efi_path);
+        add_uefi_threat(result, "Loader Signed By An Unknown Key", efi_path, pe->sha256, "UEFI_LOADER_UNKNOWN_SIGNER",
+                        oem ? SEVERITY_LOW : SEVERITY_MEDIUM,
+                        oem ? "OEM tool signed by neither Microsoft nor a distro whose shim is on this ESP: normally the "
+                              "OEM's own key"
+                            : "Validly signed, but by neither Microsoft nor a distro whose shim is on this ESP: expected only "
+                              "if the owner enrolled their own Secure Boot keys (sbctl)");
     }
     free(img);
-    free(shim);
 }
 
 static bool has_ext(const char *name, const char *ext) {
@@ -359,11 +407,7 @@ static bool fallback_loader(const char *path, const char *base) {
 }
 
 static bool oem_loader(const char *path, const char *base) {
-    static const char *const vendors[] = { "EFI/HP/", "EFI/Dell/", "EFI/Lenovo/", "EFI/APPLE/" };
-    if (strncasecmp(base, "boot", 4) != 0) return false;
-    for (size_t i = 0; i < sizeof(vendors) / sizeof(vendors[0]); i++)
-        if (strcasestr(path, vendors[i])) return true;
-    return false;
+    return strncasecmp(base, "boot", 4) == 0 && oem_folder(path);
 }
 
 bootle_error_t uefi_inspect_efi_file(const char *efi_path, uefi_scan_result_t *result) {
@@ -457,7 +501,7 @@ bootle_error_t uefi_inspect_efi_file(const char *efi_path, uefi_scan_result_t *r
                         "Validly signed, but not by a Microsoft key: expected only if the owner enrolled their own Secure Boot keys");
     }
     if (pe.authenticode_state == AUTHENTICODE_VALID && !pe.authenticode_microsoft && !first_stage)
-        check_shim_vendor(efi_path, &pe, result);
+        check_later_stage_signer(efi_path, &pe, result);
 
     // 3. Heuristic: compressed or encrypted code (packer / loader stub). Normal x86-64 code is about 6 bits/byte.
     // A Linux EFI-stub kernel or UKI holds a compressed kernel by design.
