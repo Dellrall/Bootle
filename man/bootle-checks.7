@@ -790,7 +790,7 @@ for a config file.
 A file over 1 GiB is not hashed: it is changed when its size is not the one
 the package recorded, else it counts as unreadable (dpkg records no sizes).
 Missing and unreadable files are counted in the log but are not findings; an
-unreadable one makes the engine
+unreadable one, or a database that lists no package, makes the engine
 .BR FAILED .
 .PP
 rpm files that the package never installed (file state other than normal,
