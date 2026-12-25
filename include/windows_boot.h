@@ -67,10 +67,15 @@ int winboot_evtx_scan(const uint8_t *buf, size_t len, uint64_t *records);
 /* Why a Run value or service ImagePath looks hostile ("runs a script host", "runs from a user-writable folder"),
  * or NULL. Script hosts count only as a whole program name, so a folder named powershell_notes does not. */
 const char *winboot_suspect_command(const char *cmd);
-/* One Task Scheduler XML file (UTF-8, or UTF-16LE with or without a BOM, at most 256 KiB): why an <Exec> action
+/* One Task Scheduler XML file (UTF-8, or UTF-16 with or without a BOM, at most 256 KiB): why an <Exec> action
  * looks hostile (encoded or hidden PowerShell, mshta/certutil/bitsadmin/regsvr32/rundll32 with a URL or a
- * user-writable path, a program in Temp, AppData, Users\Public or ProgramData), or NULL. cmdline gets that action's
- * Command and Arguments. buf need not be NUL-terminated. */
+ * user-writable path, a script host with a user-writable path, a program in Temp, AppData, Users\Public or
+ * ProgramData), or NULL. The worst action counts: *sev gets its severity (MEDIUM for AppData or ProgramData alone),
+ * cmdline its Command and Arguments. *incomplete: malformed XML, so an action may have been missed. buf need not be
+ * NUL-terminated. */
+const char *winboot_inspect_task(const uint8_t *buf, size_t len, char *cmdline, size_t n, bootle_severity_t *sev,
+                                 bool *incomplete);
+/* As winboot_inspect_task, reason only. */
 const char *winboot_inspect_task_xml(const uint8_t *buf, size_t len, char *cmdline, size_t n);
 void winboot_each_core_file(const char *root, void (*fn)(const char *path, void *user), void *user);
 

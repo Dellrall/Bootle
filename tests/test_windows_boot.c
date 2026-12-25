@@ -996,6 +996,94 @@ static void test_sched_tasks(void) {
     TEST_PASS("test_sched_tasks");
 }
 
+/* How each action is graded, whatever way the XML spells it. */
+static void test_task_actions(void) {
+    TEST_START("test_task_actions");
+    static const char P[] = "powershell.exe";
+    static const struct { const char *cmd, *args; bootle_severity_t sev; } cases[] = {
+        { P, "-nop -e AAAA", SEVERITY_HIGH },
+        { P, "-enco AAAA", SEVERITY_HIGH },
+        { P, "/e AAAA", SEVERITY_HIGH },
+        { P, "-wi hidden -file c:\\x.ps1", SEVERITY_HIGH },
+        { P, "-windowsty 1 c:\\x.ps1", SEVERITY_HIGH },
+        { "cmd.exe", "/c start powershell -e AAAA", SEVERITY_HIGH },
+        { P, "-w normal -ErrorAction Stop -ex Bypass -Command Get-Date", SEVERITY_INFO },
+        { P, "-File \"C:\\Program Files\\Vendor\\job.ps1\" -e prod", SEVERITY_INFO },
+        { P, "-File C:\\Users\\Public\\a.ps1", SEVERITY_HIGH },
+        { P, "-File C:\\ProgramData\\Vendor\\a.ps1", SEVERITY_MEDIUM },
+        { "wscript.exe", "C:\\Users\\Public\\a.vbs", SEVERITY_HIGH },
+        { "C:\\Windows\\System32\\cscript.exe", "//B C:/Windows/Temp/a.vbs", SEVERITY_HIGH },
+        { "cscript.exe", "//B \"C:\\Program Files\\Vendor\\a.vbs\"", SEVERITY_INFO },
+        { "cmd.exe", "/c C:\\Users\\Public\\a.exe", SEVERITY_HIGH },
+        { "cmd.exe", "/c \"C:\\Program Files\\Vendor\\a.bat\"", SEVERITY_INFO },
+        { "%LOCALAPPDATA%\\evil.exe", "", SEVERITY_MEDIUM },
+        { "%LOCALAPPDATA%\\Microsoft\\OneDrive\\..\\..\\evil.exe", "", SEVERITY_MEDIUM },
+        { "C:/Users/Public/evil.exe", "", SEVERITY_HIGH },
+        { "C:\\\\Users\\\\Public\\\\evil.exe", "", SEVERITY_HIGH },
+        { "C:\\Users\\bob\\AppData\\Local\\Programs\\Opera\\autoupdate\\opera_autoupdate.exe", "--scheduledtask", SEVERITY_MEDIUM },
+        { "C:\\Users\\bob\\AppData\\Local\\Temp\\a.exe", "", SEVERITY_HIGH },
+        { "C:\\ProgramData\\x\\a.exe", "\\ProgramData\\Microsoft\\Windows Defender\\", SEVERITY_MEDIUM },
+    };
+    char xml[4096], cmd[256];
+    bootle_severity_t sev;
+    bool part;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        task_xml(cases[i].cmd, cases[i].args, xml, sizeof(xml));
+        const char *why = winboot_inspect_task((const uint8_t *)xml, strlen(xml), cmd, sizeof(cmd), &sev, &part);
+        ASSERT_INT_EQ(sev, cases[i].sev, cases[i].args[0] ? cases[i].args : cases[i].cmd);
+        ASSERT_TRUE((why != NULL) == (sev != SEVERITY_INFO) && !part, "Reason and severity agree");
+    }
+    char pad[700];
+    for (int bad = 0; bad < 2; bad++) {
+        memset(pad, ' ', 600);
+        memcpy(pad, "-NoProfile", 10);
+        snprintf(pad + 600, 100, "%s", bad ? "-enc AAAA" : "-Command Get-Date");
+        task_xml(P, pad, xml, sizeof(xml));
+        ASSERT_TRUE((winboot_inspect_task_xml((const uint8_t *)xml, strlen(xml), NULL, 0) != NULL) == (bad == 1),
+                    "Arguments read past 511 characters");
+    }
+
+    #define EXEC(c, a) "<Task><Actions><Exec><Command>" c "</Command><Arguments>" a "</Arguments></Exec></Actions></Task>"
+    static const struct { const char *xml; bootle_severity_t sev; bool part; } docs[] = {
+        { EXEC("power&#115;hell&#x2E;exe", "-enc AAAA"), SEVERITY_HIGH, false },
+        { EXEC("cmd.exe", "/c &quot;C:\\Program Files\\a.exe&quot; &amp; b.exe &#0; &bogus; &#x;"), SEVERITY_INFO, false },
+        { EXEC("<![CDATA[powershell.exe]]>", "-enc AAAA"), SEVERITY_HIGH, false },
+        { EXEC("power<!-- x -->shell.exe", "-enc AAAA"), SEVERITY_HIGH, false },
+        { "<Task><Exec><!-- <Command>x</Command> --><Command>powershell</Command><Arguments>-enc A</Arguments></Exec></Task>",
+          SEVERITY_HIGH, false },
+        { "<Task><!-- <Exec><Command>C:\\Temp\\a.exe</Command></Exec> --></Task>", SEVERITY_INFO, false },
+        { "<t:Task><t:Exec><t:Command>powershell</t:Command><t:Arguments>-enc A</t:Arguments></t:Exec></t:Task>",
+          SEVERITY_HIGH, false },
+        { "<t:Task><t:Exec><t:Command>defrag.exe</t:Command></t:Exec></t:Task>", SEVERITY_INFO, false },
+        { "<Task><Exec id=\"a>b\"><Command>C:\\Temp\\a.exe</Command></Exec></Task>", SEVERITY_HIGH, false },
+        { "<Task><Exec><Command>C:\\ProgramData\\a.exe</Command></Exec><Exec><Command>C:\\Temp\\a.exe</Command></Exec></Task>",
+          SEVERITY_HIGH, false },
+        { "<!DOCTYPE t [<!ENTITY a \"powershell\">]><Task><Exec><Command>&a;</Command></Exec></Task>", SEVERITY_INFO, true },
+        { "<Task><Exec><!-- <Command>C:\\Temp\\a.exe</Command></Exec></Task>", SEVERITY_INFO, true },
+    };
+    #undef EXEC
+    for (size_t i = 0; i < sizeof(docs) / sizeof(docs[0]); i++) {
+        const uint8_t *d = (const uint8_t *)docs[i].xml;
+        (void)winboot_inspect_task(d, strlen(docs[i].xml), cmd, sizeof(cmd), &sev, &part);
+        ASSERT_INT_EQ(sev, docs[i].sev, docs[i].xml);
+        ASSERT_INT_EQ(part, docs[i].part, "Only malformed XML is incomplete");
+    }
+
+    uint8_t wide[4096];
+    for (int bad = 0; bad < 2; bad++)
+        for (int bom = 0; bom < 2; bom++) {
+            task_xml(bad ? P : "defrag.exe", "-enc AAAA", xml, sizeof(xml));
+            size_t n = utf16le(xml, bom == 1, wide, sizeof(wide));
+            for (size_t i = 0; i < n; i += 2) {  // big-endian, as schtasks also accepts
+                uint8_t x = wide[i];
+                wide[i] = wide[i + 1];
+                wide[i + 1] = x;
+            }
+            ASSERT_TRUE((winboot_inspect_task_xml(wide, n, NULL, 0) != NULL) == (bad == 1), "UTF-16BE task read");
+        }
+    TEST_PASS("test_task_actions");
+}
+
 int main(void) {
     printf("\n--- Running Windows Boot Engine Tests ---\n");
     if (!mkdtemp(g_root)) {
@@ -1023,6 +1111,7 @@ int main(void) {
     test_ransomware();
     test_catalog();
     test_sched_tasks();
+    test_task_actions();
     char cmd[128];
     snprintf(cmd, sizeof(cmd), "rm -rf '%s'", g_root);
     if (system(cmd) != 0) fprintf(stderr, "warning: cleanup of %s failed\n", g_root);
