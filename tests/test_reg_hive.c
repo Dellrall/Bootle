@@ -140,6 +140,73 @@ static void test_alias_dos(void) {
     TEST_PASS("test_alias_dos");
 }
 
+/* A small hive whose lists alias each other runs out of work and says so; a large ordinary one does not. */
+static void test_work_budget(void) {
+    TEST_START("test_work_budget");
+    static uint8_t big[8u << 20];
+    hv_t h;
+    hv_init(&h, big, sizeof(big));
+    uint32_t leaf = hv_key(&h, "a", NULL, 0, NULL, 0), li, ri, pad;
+    uint8_t *l = hv_cell(&h, 8, &li);
+    l[0] = 'l'; l[1] = 'i'; hv_put16(l + 2, 1); hv_put32(l + 4, leaf);
+    l = hv_cell(&h, 4 + 4 * 10000, &ri);
+    l[0] = 'r'; l[1] = 'i'; hv_put16(l + 2, 10000);
+    for (uint32_t i = 0; i < 10000; i++) hv_put32(l + 4 + 4 * i, li);
+    uint32_t top = hv_key(&h, "ROOT", &leaf, 1, NULL, 0);
+    hv_put32(big + 0x1000 + top + 4 + 0x14, 10000);
+    hv_put32(big + 0x1000 + top + 4 + 0x1C, ri);
+    hv_cell(&h, 1u << 20, &pad);
+    size_t len = hv_root(&h, top);
+    reg_hive_t hv;
+    ASSERT_INT_EQ(reg_hive_open(big, len, &hv), BOOTLE_OK, "Hive opens");
+    ASSERT_INT_EQ(reg_hive_subkey(&hv, top, "missing"), 0, "Lookup ends");
+    ASSERT_TRUE(hv.incomplete, "Aliased lists use up the budget");
+    ASSERT_INT_EQ(reg_hive_open(big, len, &hv), BOOTLE_OK, "Hive opens again");
+    ASSERT_TRUE(!hv.incomplete, "A new handle starts with a full budget");
+
+    static uint32_t svc[20000];
+    hv_init(&h, big, sizeof(big));
+    uint32_t vals[] = { hv_dword(&h, "Start", 0), hv_string(&h, "ImagePath", "System32\\drivers\\x.sys") };
+    char name[16];
+    for (uint32_t i = 0; i < 20000; i++) {
+        snprintf(name, sizeof(name), "svc%u", i);
+        svc[i] = hv_key(&h, name, NULL, 0, vals, 2);
+    }
+    top = hv_key(&h, "ROOT", svc, 20000, NULL, 0);
+    len = hv_root(&h, top);
+    ASSERT_INT_EQ(reg_hive_open(big, len, &hv), BOOTLE_OK, "Large hive opens");
+    uint32_t n = 0, x;
+    char s[64];
+    for (uint32_t k; (k = reg_hive_subkey_at(&hv, top, n, name, sizeof(name))) != 0; n++)
+        if (!reg_hive_dword(&hv, k, "Start", &x) || !reg_hive_string(&hv, k, "ImagePath", s, sizeof(s))) break;
+    ASSERT_INT_EQ(n, 20000, "20000 services read, 20 times a real install");
+    ASSERT_TRUE(!hv.incomplete && !reg_hive_dword(&hv, svc[0], "Missing", &x) && !hv.incomplete, "Within the budget");
+    TEST_PASS("test_work_budget");
+}
+
+/* A value whose entry or data is damaged is told apart from one that is not there; an empty value is fine. */
+static void test_incomplete(void) {
+    TEST_START("test_incomplete");
+    hv_t h;
+    hv_init(&h, g_buf, sizeof(g_buf));
+    uint32_t vals[] = { hv_string(&h, "Long", "0123456789"), hv_string(&h, "Empty", "0123456789"), 0x7FFFFFF0u };
+    hv_put32(g_buf + 0x1000 + vals[0] + 4 + 4, 0x10000);  // data size past the cell
+    hv_put32(g_buf + 0x1000 + vals[1] + 4 + 4, 0);
+    hv_put32(g_buf + 0x1000 + vals[1] + 4 + 8, 0xFFFFFFFFu);
+    uint32_t k = hv_key(&h, "ROOT", NULL, 0, vals, 2), broken = hv_key(&h, "b", NULL, 0, vals + 1, 2);
+    size_t len = hv_root(&h, k);
+    reg_hive_t hv;
+    char *s;
+    ASSERT_INT_EQ(reg_hive_open(g_buf, len, &hv), BOOTLE_OK, "Hive opens");
+    ASSERT_TRUE((s = reg_hive_string_dup(&hv, k, "Empty")) != NULL && !s[0], "Empty value read");
+    free(s);
+    ASSERT_TRUE(!reg_hive_string_dup(&hv, k, "Missing") && !hv.incomplete, "Missing value is no damage");
+    ASSERT_TRUE(!reg_hive_string_dup(&hv, k, "Long") && hv.incomplete, "Oversized data marks the hive");
+    ASSERT_INT_EQ(reg_hive_open(g_buf, len, &hv), BOOTLE_OK, "Hive opens");
+    ASSERT_TRUE(!reg_hive_string_dup(&hv, broken, "Missing") && hv.incomplete, "Broken value entry marks the hive");
+    TEST_PASS("test_incomplete");
+}
+
 int main(void) {
     printf("\n--- Running Registry Hive Tests ---\n");
     test_walk();
@@ -147,6 +214,8 @@ int main(void) {
     test_corrupt();
     test_bad_child();
     test_alias_dos();
+    test_work_budget();
+    test_incomplete();
     TEST_SUMMARY();
     return 0;
 }

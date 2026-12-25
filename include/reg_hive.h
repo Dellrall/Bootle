@@ -22,6 +22,9 @@ extern "C" {
 typedef struct {
     const uint8_t *d;
     size_t len;
+    uint32_t work;   /* cells and name bytes read so far, see reg_hive.c */
+    bool incomplete; /* the work budget ran out, or an entry that was asked for is corrupt: some lookups found
+                      * nothing without having looked, so the caller must not call the hive checked */
 } reg_hive_t;
 
 /* Checks the "regf" base block. The buffer is borrowed; it must outlive h. */
@@ -38,12 +41,14 @@ uint32_t reg_hive_subkey_at(const reg_hive_t *h, uint32_t key, uint32_t i, char 
 /* Value by name (case-insensitive; "" is the default value). Data points into the hive. */
 bool reg_hive_value(const reg_hive_t *h, uint32_t key, const char *name, uint32_t *type, const uint8_t **data,
                     uint32_t *len);
-/* REG_DWORD value, or false. */
 /* Name of the i-th value of key ("" for a broken entry); false past the last value. */
 bool reg_hive_value_name_at(const reg_hive_t *h, uint32_t key, uint32_t i, char *name, size_t n);
+/* REG_DWORD value, or false. */
 bool reg_hive_dword(const reg_hive_t *h, uint32_t key, const char *name, uint32_t *out);
 /* REG_SZ / REG_EXPAND_SZ value as ASCII ('?' for other characters), or false. */
 bool reg_hive_string(const reg_hive_t *h, uint32_t key, const char *name, char *out, size_t n);
+/* As reg_hive_string, but the whole value in a malloc'd buffer the caller frees; NULL when there is none. */
+char *reg_hive_string_dup(const reg_hive_t *h, uint32_t key, const char *name);
 
 #ifdef __cplusplus
 }
