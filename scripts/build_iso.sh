@@ -290,7 +290,7 @@ install -m 0644 "${ROOTFS_DIR}/etc/bootle-meta" "${CD_DIR}/live/bootle-meta"
 rm -f "${ROOTFS_DIR}/boot"/vmlinuz-* "${ROOTFS_DIR}/boot"/initrd.img-* \
       "${ROOTFS_DIR}/boot"/System.map-* "${ROOTFS_DIR}/boot"/config-*
 # GRUB must boot this medium, never a /live tree planted on the suspect disk: search for a
-# per-build marker instead of /live/vmlinuz. setup_usb.sh copies it along with the ISO files.
+# per-build marker instead of /live/vmlinuz.
 BOOT_ID="$(git -C "${REPO_ROOT}" rev-parse --short=12 HEAD 2>/dev/null || echo nogit)-${SOURCE_DATE_EPOCH}"
 BOOT_MARKER="/live/bootle-${BOOT_ID}.id"
 # Kernel hardening that costs the scan little (no init_on_free: zeroing every freed page too slows YARA, decompression and FUSE I/O); no lockdown, which would block flashrom and /dev/cpu/N/msr.
