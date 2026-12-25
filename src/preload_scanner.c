@@ -69,16 +69,21 @@ static bootle_error_t read_config_file(const char *rootfs, const char *rel, char
          : rc == ENOMEM ? BOOTLE_ERR_OUT_OF_MEMORY : BOOTLE_ERR_IO;
 }
 
-// True when path opens as a regular file that starts with the ELF magic.
-static bool is_elf_file(const char *path) {
+// 1 when path is a regular file that starts with the ELF magic, 0 when it is something else, -1 when it cannot be read.
+static int is_elf_file(const char *path) {
     int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0) return false;
+    if (fd < 0) return -1;
     struct stat st;
     unsigned char magic[4] = {0};
-    bool elf = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && read(fd, magic, 4) == 4 &&
-               memcmp(magic, "\x7f" "ELF", 4) == 0;
+    ssize_t n = -1;
+    if (fstat(fd, &st) == 0) n = S_ISREG(st.st_mode) ? read(fd, magic, 4) : 0;
     close(fd);
-    return elf;
+    return n < 0 ? -1 : n == 4 && memcmp(magic, "\x7f" "ELF", 4) == 0;
+}
+
+static void not_scanned(preload_scan_result_t *result, const char *path, const char *why) {
+    result->files_unreadable++;
+    LOG_WARN("'%s' not scanned: %s", path, why);
 }
 
 // End of a path segment inside a config line or command.
@@ -337,7 +342,10 @@ static void for_each_conf_file(const char *rootfs, const char *rel_dir, const ch
     // Resolved inside rootfs: an absolute symlink (/etc/cron.d -> /x) must not swap in the live system's folder.
     if (disk_resolve_in_root(rootfs, rel_dir, S_IFDIR, real_dir, sizeof(real_dir)) != BOOTLE_OK) return;
     DIR *dir = opendir(real_dir);
-    if (!dir) return;
+    if (!dir) {
+        not_scanned(result, conf_dir, strerror(errno));
+        return;
+    }
 
     size_t suffix_len = strlen(suffix);
     struct dirent *entry;
@@ -932,7 +940,10 @@ static void scan_homes(const char *rootfs, preload_scan_result_t *result) {
     char home[PATH_MAX];
     if (disk_resolve_in_root(rootfs, "/home", S_IFDIR, home, sizeof(home)) != BOOTLE_OK) return;
     DIR *dir = opendir(home);
-    if (!dir) return;
+    if (!dir) {
+        not_scanned(result, home, strerror(errno));
+        return;
+    }
     struct dirent *entry;
     while ((entry = readdir(dir)) != NULL) {
         if (entry->d_name[0] == '.') continue;
@@ -1045,10 +1056,9 @@ static bootle_error_t scan_file_iocs(const char *rootfs, preload_scan_result_t *
     return BOOTLE_OK;
 }
 
-#define YARA_SWEEP_MAX_BYTES (64u * 1024u * 1024u)
-
 /* Signed YARA rules over each ELF file directly in rel_dir, its parents resolved in the root. lstat throughout: a symlinked
- * folder or file may point outside the target (merged /usr links /bin to usr/bin, which is swept itself). */
+ * folder or file may point outside the target (merged /usr links /bin to usr/bin, which is swept itself). libyara maps the
+ * file, so size costs no memory; one it cannot finish in its timeout counts as unreadable. */
 #define YARA_SWEEP_DIRS 32
 
 typedef struct {
@@ -1070,25 +1080,33 @@ static void yara_dir(const char *rootfs, const char *rel_dir, dir_set_t *seen, p
         seen->ino[seen->n++] = st.st_ino;
     }
     DIR *d = opendir(dir_path);
-    if (!d) return;
+    if (!d) {
+        not_scanned(result, dir_path, strerror(errno));
+        return;
+    }
     struct dirent *e;
-    while ((e = readdir(d)) != NULL) {
+    while (errno = 0, (e = readdir(d)) != NULL) {
         char path[PATH_MAX + 256];
         snprintf(path, sizeof(path), "%s/%.255s", dir_path, e->d_name);
-        if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 4 || (uint64_t)st.st_size > YARA_SWEEP_MAX_BYTES)
+        if (lstat(path, &st) != 0) {
+            not_scanned(result, path, strerror(errno));
             continue;
-        bool elf = is_elf_file(path);
-        if (!elf) continue;
+        }
+        if (!S_ISREG(st.st_mode)) continue;
+        int elf = is_elf_file(path);
+        if (elf < 0) not_scanned(result, path, "cannot be read");
+        if (elf <= 0) continue;
         result->files_scanned++;
         yara_match_t m[YARA_MAX_MATCHES];
         int n = 0;
-        yara_scan_file(path, m, YARA_MAX_MATCHES, &n);
+        if (yara_scan_file(path, m, YARA_MAX_MATCHES, &n) != BOOTLE_OK) not_scanned(result, path, "YARA scan did not finish");
         if (n == 0) continue;
         char sha256[65] = "";
         sha256_file_hex(path, sha256);
         for (int i = 0; i < n; i++)
             add_preload_threat(result, path, "YARA Rule Match", "", sha256, m[i].rule, m[i].description, m[i].severity);
     }
+    if (errno != 0) not_scanned(result, dir_path, strerror(errno));
     closedir(d);
 }
 
@@ -1121,7 +1139,10 @@ static void scan_generators(const char *rootfs, const char *rel_dir, preload_sca
     char real_dir[PATH_MAX];
     if (disk_resolve_in_root(rootfs, rel_dir, S_IFDIR, real_dir, sizeof(real_dir)) != BOOTLE_OK) return;
     DIR *dir = opendir(real_dir);
-    if (!dir) return;
+    if (!dir) {
+        not_scanned(result, real_dir, strerror(errno));
+        return;
+    }
     struct dirent *e;
     while ((e = readdir(dir)) != NULL) {
         if (e->d_name[0] == '.' && (!e->d_name[1] || strcmp(e->d_name, "..") == 0)) continue;
@@ -1143,7 +1164,7 @@ static void scan_generators(const char *rootfs, const char *rel_dir, preload_sca
             report_program(rootfs, shown, target, "systemd Generator Hook", "PERSIST_SYSTEMD_GENERATOR",
                            "systemd generator links to a program missing from the target disk", SEVERITY_MEDIUM, result);
         if (!found || st.st_size == 0) continue;
-        bool elf = is_elf_file(real);
+        bool elf = is_elf_file(real) == 1;
         int before = result->threats_detected;
         if (!elf) {  // a script: its commands are checked like a cron script's, '\' continuations joined
             char *buf = NULL, *cur, *line;
@@ -1174,7 +1195,10 @@ static void scan_dropins(const char *rootfs, const char *unit_dir, preload_scan_
     if (is_merged_lib(rootfs, unit_dir)) return;
     if (disk_resolve_in_root(rootfs, unit_dir, S_IFDIR, real_dir, sizeof(real_dir)) != BOOTLE_OK) return;
     DIR *dir = opendir(real_dir);
-    if (!dir) return;
+    if (!dir) {
+        not_scanned(result, real_dir, strerror(errno));
+        return;
+    }
     struct dirent *e;
     while ((e = readdir(dir)) != NULL) {
         size_t n = strlen(e->d_name);

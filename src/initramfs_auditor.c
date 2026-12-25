@@ -209,7 +209,8 @@ static bootle_error_t parse_cpio_archive(const uint8_t *buf, size_t len, size_t 
         const uint8_t *data = buf + data_offset;
         yara_match_t m[YARA_MAX_MATCHES];
         int n = 0;
-        if (filesize >= 4 && memcmp(data, "\x7f" "ELF", 4) == 0) yara_scan_buffer(data, filesize, m, YARA_MAX_MATCHES, &n);
+        if (filesize >= 4 && memcmp(data, "\x7f" "ELF", 4) == 0 &&
+            yara_scan_buffer(data, filesize, m, YARA_MAX_MATCHES, &n) != BOOTLE_OK) result->files_unreadable++;
         for (int k = 0; k < n; k++) add_initramfs_threat(result, m[k].severity, file_name, "YARA Rule Match", m[k].rule, 0, m[k].description);
 
         if (strstr(file_name, "init") || strstr(file_name, ".sh") ||
@@ -300,6 +301,10 @@ bootle_error_t initramfs_audit_buffer(const uint8_t *buf, size_t len, initramfs_
 
     LOG_INFO("Initramfs audit complete: %d CPIO segments (compression: %s), %d files unpacked in RAM, %d scripts analyzed, %d threats found",
              result->segments_parsed, result->compression, result->files_extracted, result->scripts_audited, result->threats_detected);
+    if (result->files_unreadable > 0) {
+        LOG_ERROR("%d initramfs entries could not be fully checked", result->files_unreadable);
+        return BOOTLE_ERR_IO;
+    }
     return BOOTLE_OK;
 }
 
