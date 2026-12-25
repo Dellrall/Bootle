@@ -362,6 +362,18 @@ class DesktopAssets(unittest.TestCase):
             with open(out) as f:
                 self.assertEqual(f.read(), "vid=0781\npid=5583\nserial=4C53[2J\nmanufacturer=SanDisk\nproduct=Ultra Fit\n")
             self.assertEqual(os.stat(out).st_mode & 0o777, 0o644)
+            # toram: the medium's source is /dev/shm, no disk; the stick is found by the ISO label or UUID instead
+            os.remove(out)
+            for name, body in (("findmnt", "echo /dev/shm"), ("lsblk", "echo BOOTLE_LIVE"), ("cat", "exit 1")):
+                with open(os.path.join(d, name), "w") as f:
+                    f.write("#!/bin/sh\n" + body + "\n")
+                os.chmod(os.path.join(d, name), 0o755)
+            with open(path) as f, open(os.path.join(d, "lock"), "w") as g:
+                g.write(f.read().replace("PATH=/usr/sbin:/usr/bin:/sbin:/bin\n", ""))  # keep the stubs' PATH
+            r = subprocess.run(["sh", os.path.join(d, "lock"), "--capture-usb-id"],
+                               env=dict(env, BOOTLE_BOOT_DEV="", PATH=d + ":/usr/bin:/bin"))
+            self.assertEqual(r.returncode, 0)
+            self.assertTrue(os.path.exists(out))
             # VM disk (virtio, no USB parent): no file, so the ISO UUID check alone stays in force
             os.remove(out)
             vda = os.path.join(sys_dir, "devices", "pci0000:00", "virtio1", "block", "vdzz")
