@@ -126,6 +126,7 @@ bootle_error_t uefi_parse_pe_buffer(const uint8_t *buf, size_t len, pe_efi_info_
     if (!in_bounds(len, sect_tbl, (uint64_t)num_sections * 40)) return BOOTLE_ERR_CORRUPT_DATA;
     raw_section_t *secs = NULL;
     size_t n = 0;
+    uint64_t sum_of_bytes = size_of_headers;
     if (num_sections > 0) {
         secs = calloc(num_sections, sizeof(*secs));
         if (!secs) return BOOTLE_ERR_OUT_OF_MEMORY;
@@ -158,13 +159,14 @@ bootle_error_t uefi_parse_pe_buffer(const uint8_t *buf, size_t len, pe_efi_info_
         secs[n].ptr = ptr;
         secs[n].size = size;
         n++;
+        sum_of_bytes += size;
+    }
+    if (sum_of_bytes > len) { // overlapping sections: thousands of them would hash the same bytes for minutes
+        free(secs);
+        return BOOTLE_ERR_CORRUPT_DATA;
     }
     if (n > 1) qsort(secs, n, sizeof(*secs), cmp_section);
-    uint64_t sum_of_bytes = size_of_headers;
-    for (size_t i = 0; i < n; i++) {
-        sha256_update(&ctx, buf + secs[i].ptr, secs[i].size);
-        sum_of_bytes += secs[i].size;
-    }
+    for (size_t i = 0; i < n; i++) sha256_update(&ctx, buf + secs[i].ptr, secs[i].size);
     free(secs);
 
     // Trailing data, excluding the certificate table

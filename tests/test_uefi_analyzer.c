@@ -621,6 +621,26 @@ static const uefi_threat_finding_t *rule_finding(const char *name, const uint8_t
     return NULL;
 }
 
+/* A thousand sections over the same 2 MiB would take seconds to hash; one is an ordinary image. */
+static void test_overlapping_sections(void) {
+    TEST_START("test_overlapping_sections");
+    static uint8_t b[2u << 20];
+    pe_efi_info_t info;
+    for (unsigned n = 1; n <= 1000; n += 999) {
+        build_pe(b, sizeof(b), true, false);
+        b[0x86] = (uint8_t)n; b[0x87] = (uint8_t)(n >> 8);
+        for (unsigned i = 0; i < n; i++) {
+            uint8_t *s = b + 0x84 + 20 + 0xF0 + i * 40;
+            memset(s, 0, 40);
+            s[18] = 0x1F;                          // SizeOfRawData = 0x1F0000
+            s[22] = 0x01;                          // PointerToRawData = 0x10000
+        }
+        ASSERT_INT_EQ(uefi_parse_pe_buffer(b, sizeof(b), &info), n == 1 ? BOOTLE_OK : BOOTLE_ERR_CORRUPT_DATA,
+                      "Sections must fit the file together");
+    }
+    TEST_PASS("test_overlapping_sections");
+}
+
 /* Severity of rule on a one-file scan of b written as name, or -1 when not reported. */
 static int rule_severity(const char *name, const uint8_t *b, size_t len, const char *rule) {
     uefi_scan_result_t res;
@@ -739,6 +759,7 @@ int main(void) {
     test_sbat_level();
     test_esp_symlink_slash_and_long_path();
     test_shim_vendor_signer();
+    test_overlapping_sections();
     test_first_stage_signer();
     TEST_SUMMARY();
     return 0;
