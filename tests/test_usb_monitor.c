@@ -429,6 +429,32 @@ static void test_refresh_keeps_target(void) {
     TEST_PASS("test_refresh_keeps_target");
 }
 
+/* An opened LUKS volume or array whose node is gone leaves the list, and the scan target with it. */
+static void test_refresh_drops_vanished_volume(void) {
+    TEST_START("test_refresh_drops_vanished_volume");
+    static const char *const GONE[] = {"/dev/mapper/bootle_test_gone", "/dev/md987"};
+    bootle_context_t ctx = {0};
+    static tui_app_state_t app;
+    tui_app_state_init(&app, &ctx);
+    for (int i = 0; i < 2; i++) {
+        memset(app.drives, 0, sizeof(app.drives));
+        snprintf(app.drives[0].name, sizeof(app.drives[0].name), "%s", GONE[i]);
+        app.drives[0].is_target = true;
+        app.drive_count = 1;
+        pane_refresh_drives(&app, &ctx);
+        int listed = 0, targets = 0;
+        for (int j = 0; j < app.drive_count; j++) {
+            listed += strcmp(app.drives[j].name, GONE[i]) == 0;
+            targets += app.drives[j].is_target;
+        }
+        ASSERT_INT_EQ(listed, 0, "Vanished volume dropped");
+        ASSERT_INT_EQ(targets, 0, "No other drive becomes the target");
+        ASSERT_TRUE(strstr(app.status_msg, "target is gone") != NULL, "Status says so");
+    }
+    pthread_mutex_destroy(&app.log_lock);
+    TEST_PASS("test_refresh_drops_vanished_volume");
+}
+
 static void put_net_attr(const char *dir, const char *ifc, const char *attr, const char *value) {
     char path[300];
     snprintf(path, sizeof(path), "%s/%s", dir, ifc);
@@ -483,6 +509,7 @@ int main(void) {
     test_hw_id_parse_read_match();
     test_toram_clone_vs_original();
     test_refresh_keeps_target();
+    test_refresh_drops_vanished_volume();
     test_net_state();
     TEST_SUMMARY();
     return 0;
