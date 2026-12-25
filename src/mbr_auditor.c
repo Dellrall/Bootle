@@ -173,7 +173,7 @@ bootle_error_t mbr_audit_buffer(const uint8_t *buffer, size_t len, const char *d
 
     // 3. Parse and Validate Partition Table (at offset 446 / 0x1BE)
     const mbr_partition_record_t *ptable = (const mbr_partition_record_t *)(const void *)&buffer[MBR_PARTITION_TABLE_OFFSET];
-    uint32_t lowest_partition_lba = 0xFFFFFFFFU;
+    uint32_t lowest_partition_lba = 0xFFFFFFFFU, tiny_lba = 0xFFFFFFFFU, tiny_sectors = 0;
     bool has_partition_corruption = false;
 
     for (int i = 0; i < MBR_PARTITION_COUNT && !info->whole_disk_fs; i++) {
@@ -188,11 +188,16 @@ bootle_error_t mbr_audit_buffer(const uint8_t *buffer, size_t len, const char *d
 
         if (entry->partition_type != 0x00 && entry->sector_count > 0) {
             info->valid_partition_count++;
-            if (entry->lba_start > 0 && entry->lba_start < lowest_partition_lba) {
-                lowest_partition_lba = entry->lba_start;
+            // An entry under 1 MiB holds no system: as a decoy at LBA 2 it would end the gap before a hidden payload.
+            if (entry->lba_start > 0 && entry->sector_count >= MBR_TRACK_SECTORS) {
+                if (entry->lba_start < lowest_partition_lba) lowest_partition_lba = entry->lba_start;
+            } else if (entry->lba_start > 0 && entry->sector_count > tiny_sectors) {
+                tiny_lba = entry->lba_start;
+                tiny_sectors = entry->sector_count;
             }
         }
     }
+    if (lowest_partition_lba == 0xFFFFFFFFU) lowest_partition_lba = tiny_lba;
 
     if (lowest_partition_lba != 0xFFFFFFFFU) {
         info->first_partition_lba = lowest_partition_lba;
@@ -247,14 +252,41 @@ static bool gap_starts_with_grub_core(const uint8_t *g, size_t len) {
            g[0x1FE] == 0x20 && g[0x1FF] == 0x08;
 }
 
-// Syslinux ldlinux.sys: "\r\n<NAME>LINUX " banner, then LDLINUX_MAGIC (0x3EB202FE) 8-byte aligned.
-static bool gap_starts_with_ldlinux(const uint8_t *g, size_t len) {
-    if (len < 64 || g[0] != '\r' || g[1] != '\n' || memcmp(&g[5], "LINUX ", 6) != 0) return false;
+// Syslinux ldlinux.sys: "\r\n<NAME>LINUX " banner, then LDLINUX_MAGIC (0x3EB202FE) 8-byte aligned: its offset, or 0.
+static size_t ldlinux_magic(const uint8_t *g, size_t len) {
+    if (len < MBR_SECTOR_SIZE || g[0] != '\r' || g[1] != '\n' || memcmp(&g[5], "LINUX ", 6) != 0) return 0;
     static const uint8_t magic[4] = { 0xFE, 0x02, 0xB2, 0x3E };
     for (size_t off = 8; off + sizeof(magic) <= 64; off += 8) {
-        if (memcmp(&g[off], magic, sizeof(magic)) == 0) return true;
+        if (memcmp(&g[off], magic, sizeof(magic)) == 0) return off;
     }
-    return false;
+    return 0;
+}
+
+static void blank_sectors(uint8_t *g, size_t len, uint64_t first, uint64_t count) {
+    uint64_t have = len / MBR_SECTOR_SIZE;
+    if (first >= have) return;
+    if (count > have - first) count = have - first;
+    memset(g + first * MBR_SECTOR_SIZE, 0, (size_t)count * MBR_SECTOR_SIZE);
+}
+
+// Zeroes the sectors that a recognised loader at the gap start names as its own; what follows them is not the loader.
+static bool blank_loader(uint8_t *g, size_t len, uint64_t start_lba) {
+    if (gap_starts_with_grub_core(g, len)) {
+        // Block list { u64 start LBA; u16 sectors; u16 segment }, growing down; grub-install lists every sector it wrote.
+        for (size_t off = 0x1F4; off >= 12; off -= 12) {
+            uint64_t start = rd64_le(g + off);
+            uint16_t count = rd16_le(g + off + 8);
+            if (count == 0) break;
+            if (start > start_lba) blank_sectors(g, len, start - start_lba, count);
+        }
+        blank_sectors(g, len, 0, 1);
+        return true;
+    }
+    size_t magic = ldlinux_magic(g, len);
+    if (magic == 0) return false;
+    // Patch area: magic, u32 instance, u16 data sectors (this one included), u16 ADV sectors
+    blank_sectors(g, len, 0, (uint64_t)rd16_le(g + magic + 8) + rd16_le(g + magic + 10));
+    return true;
 }
 
 typedef struct {
@@ -298,34 +330,44 @@ static double gap_nonzero_entropy(const uint8_t *g, size_t len, size_t *region_l
 
 #define GAP_PACKED_ENTROPY_BITS 7.2
 
+static bool gap_is_code(const uint8_t *g, size_t len) {
+    return gap_has_any(g, len, k_gap_hook_patterns, sizeof(k_gap_hook_patterns) / sizeof(k_gap_hook_patterns[0])) &&
+           gap_has_any(g, len, k_gap_setup_patterns, sizeof(k_gap_setup_patterns) / sizeof(k_gap_setup_patterns[0]));
+}
+
+// One sector with both a hook and a segment setup; compressed data, where the short patterns occur by chance, is not code.
+static bool gap_has_code_sector(const uint8_t *g, size_t len) {
+    size_t n;
+    for (size_t off = 0; off + MBR_SECTOR_SIZE <= len; off += MBR_SECTOR_SIZE)
+        if (gap_is_code(g + off, MBR_SECTOR_SIZE) && gap_nonzero_entropy(g + off, MBR_SECTOR_SIZE, &n) < GAP_PACKED_ENTROPY_BITS)
+            return true;
+    return false;
+}
+
 bootle_error_t mbr_audit_gap_buffer(const uint8_t *gap_data, size_t gap_len, uint64_t start_lba, const char *device_path, mbr_scan_result_t *result) {
     if (!gap_data || gap_len == 0 || !result) return BOOTLE_ERR_INVALID_ARG;
 
     char dev_str[256];
     snprintf(dev_str, sizeof(dev_str), "%.255s", device_path ? device_path : "/dev/unknown");
 
+    uint8_t *rest = malloc(gap_len);
+    if (!rest) return BOOTLE_ERR_OUT_OF_MEMORY;
+    memcpy(rest, gap_data, gap_len);
+    // Allow-list only what a structurally recognised loader at the gap start claims; strings elsewhere are attacker-controlled.
+    bool loader = blank_loader(rest, gap_len, start_lba);
+    if (loader) LOG_INFO("MBR gap starts with a GRUB core.img or Syslinux stage; auditing what follows it");
+
     size_t region_len = 0;
-    double entropy = gap_nonzero_entropy(gap_data, gap_len, &region_len);
+    double entropy = gap_nonzero_entropy(rest, gap_len, &region_len);
     if (region_len == 0) {
-        LOG_INFO("MBR gap (LBA %llu..%llu) is clean (all zero bytes)",
-                 (unsigned long long)start_lba, (unsigned long long)(start_lba + (gap_len + MBR_SECTOR_SIZE - 1) / MBR_SECTOR_SIZE - 1));
+        LOG_INFO("MBR gap (LBA %llu..%llu) holds nothing%s",
+                 (unsigned long long)start_lba, (unsigned long long)(start_lba + (gap_len + MBR_SECTOR_SIZE - 1) / MBR_SECTOR_SIZE - 1),
+                 loader ? " but the boot loader" : "");
+        free(rest);
         return BOOTLE_OK;
     }
 
-    // Allow-list only structurally recognised loaders at the gap start; strings elsewhere are attacker-controlled.
-    if (gap_starts_with_grub_core(gap_data, gap_len)) {
-        LOG_INFO("MBR gap starts with legitimate GRUB core.img (diskboot.img) payload");
-        return BOOTLE_OK;
-    }
-    if (gap_starts_with_ldlinux(gap_data, gap_len)) {
-        LOG_INFO("MBR gap starts with legitimate Syslinux ldlinux stage payload");
-        return BOOTLE_OK;
-    }
-
-    bool code_like = gap_has_any(gap_data, gap_len, k_gap_hook_patterns,
-                                 sizeof(k_gap_hook_patterns) / sizeof(k_gap_hook_patterns[0])) &&
-                     gap_has_any(gap_data, gap_len, k_gap_setup_patterns,
-                                 sizeof(k_gap_setup_patterns) / sizeof(k_gap_setup_patterns[0]));
+    bool code_like = gap_is_code(rest, gap_len);
     bool packed = region_len >= MBR_SECTOR_SIZE && entropy >= GAP_PACKED_ENTROPY_BITS;
 
     if (code_like || packed) {
@@ -335,15 +377,22 @@ bootle_error_t mbr_audit_gap_buffer(const uint8_t *gap_data, size_t gap_len, uin
 
         // A VeraCrypt/TrueCrypt MBR loads its compressed loader from here; still shown for the owner to confirm.
         bool fde = result->mbr_info.detected_bootloader == BOOTLOADER_VERACRYPT;
+        bool deep = start_lba >= MBR_TRACK_SECTORS;                      // a deleted partition leaves its data here
+        bool stale = loader && !gap_has_code_sector(rest, gap_len);      // so does an older, larger core.img
         add_mbr_threat(result, "Hidden Executable Payload in MBR Gap", dev_str, gap_sha256,
-                       "MBR_GAP_ANOMALOUS_PAYLOAD", start_lba, fde ? SEVERITY_MEDIUM : SEVERITY_HIGH,
+                       "MBR_GAP_ANOMALOUS_PAYLOAD", start_lba, fde || deep || stale ? SEVERITY_MEDIUM : SEVERITY_HIGH,
                        fde ? "Track 0 slack space holds a payload behind a VeraCrypt/TrueCrypt MBR: expected for its "
                              "system encryption loader; confirm the disk is VeraCrypt/TrueCrypt encrypted"
+                       : deep ? "Unpartitioned space past LBA 2047 and before the first partition holds code or packed data: "
+                                "a deleted partition leaves such data, a hidden payload looks the same"
+                       : stale ? "Packed data follows the boot loader in Track 0 slack space and is not part of it: an older, "
+                                 "larger core.img leaves such data, a hidden payload looks the same"
                        : code_like
                            ? "Unpartitioned Track 0 slack space contains unrecognized real-mode code with INT 13h / IVT hook patterns"
                            : "Unpartitioned Track 0 slack space contains unrecognized high-entropy (packed/encrypted) payload");
     }
 
+    free(rest);
     return BOOTLE_OK;
 }
 
@@ -433,25 +482,31 @@ bootle_error_t mbr_audit_device(const char *block_dev, mbr_scan_result_t *result
     // A sector we could not read is reported as an error: an unread region must never count as clean.
     bootle_error_t read_err = BOOTLE_OK;
 
-    // 2. Audit the gap before the first partition (2047 sectors when it starts at the usual LBA 2048)
-    if (result->mbr_info.first_partition_lba > 1 && result->mbr_info.mbr_gap_sectors > 0) {
-        uint32_t gap_sectors_to_read = result->mbr_info.mbr_gap_sectors;
-        if (gap_sectors_to_read > 2047) gap_sectors_to_read = 2047;
-
-        size_t gap_bytes = (size_t)gap_sectors_to_read * MBR_SECTOR_SIZE;
-        uint8_t *gap_buf = malloc(gap_bytes);
-        if (!gap_buf) {
-            read_err = BOOTLE_ERR_OUT_OF_MEMORY;
-        } else {
-            if (pread(fd, gap_buf, gap_bytes, MBR_SECTOR_SIZE) == (ssize_t)gap_bytes) {
-                mbr_audit_gap_buffer(gap_buf, gap_bytes, 1, block_dev, result);
-            } else {
-                LOG_ERROR("Failed to read MBR gap (%u sectors) from '%s'", gap_sectors_to_read, block_dev);
-                read_err = BOOTLE_ERR_IO;
-            }
-            free(gap_buf);
-        }
+    // 2. Audit the gap before the first partition, in 1 MiB pieces (one piece when it starts at the usual LBA 2048)
+    uint32_t gap_end = result->mbr_info.mbr_gap_sectors > 0 ? result->mbr_info.first_partition_lba : 0;
+    if (gap_end > MBR_GAP_MAX_LBA) {
+        LOG_WARN("Gap before the first partition of '%s' is audited up to LBA %u of %u only", block_dev, MBR_GAP_MAX_LBA, gap_end);
+        gap_end = MBR_GAP_MAX_LBA;
+        read_err = BOOTLE_ERR_IO;
     }
+    uint8_t *gap_buf = gap_end > 1 ? malloc(MBR_TRACK_SECTORS * MBR_SECTOR_SIZE) : NULL;
+    if (gap_end > 1 && !gap_buf) read_err = BOOTLE_ERR_OUT_OF_MEMORY;
+    for (uint32_t lba = 1, next; gap_buf && lba < gap_end; lba = next) {
+        next = (lba / MBR_TRACK_SECTORS + 1) * MBR_TRACK_SECTORS;
+        if (next > gap_end) next = gap_end;
+        size_t n = (size_t)(next - lba) * MBR_SECTOR_SIZE;
+        if (pread(fd, gap_buf, n, (off_t)lba * MBR_SECTOR_SIZE) != (ssize_t)n) {
+            LOG_ERROR("Failed to read MBR gap (LBA %u..%u) from '%s'", lba, next - 1, block_dev);
+            read_err = BOOTLE_ERR_IO;
+            continue;
+        }
+        int before = result->threats_detected;
+        bootle_error_t gap_err = mbr_audit_gap_buffer(gap_buf, n, lba, block_dev, result);
+        if (gap_err != BOOTLE_OK) read_err = gap_err;
+        // One finding stands for all the data of a deleted partition.
+        if (lba >= MBR_TRACK_SECTORS && result->threats_detected > before) break;
+    }
+    free(gap_buf);
 
     // 3. Audit VBRs of discovered partitions
     const mbr_partition_record_t *ptable = (const mbr_partition_record_t *)(const void *)&mbr_buf[MBR_PARTITION_TABLE_OFFSET];

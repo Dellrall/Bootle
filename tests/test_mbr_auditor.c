@@ -283,6 +283,46 @@ static void test_mbr_gap_all_zero_clean(void) {
     TEST_PASS("test_mbr_gap_all_zero_clean");
 }
 
+static bootle_severity_t gap_severity(const uint8_t *gap, size_t len) {
+    mbr_scan_result_t res;
+    memset(&res, 0, sizeof(res));
+    if (mbr_audit_gap_buffer(gap, len, 1, "/dev/sda", &res) != BOOTLE_OK) return SEVERITY_CRITICAL;
+    return res.threats_detected ? res.findings[0].severity : SEVERITY_INFO;
+}
+
+/* Only the sectors a loader names as its own are trusted, not the whole gap behind it. */
+static void test_gap_after_loader(void) {
+    TEST_START("test_gap_after_loader");
+    static const uint8_t diskboot[] = { 0x52, 0x56, 0xBE, 0x1B, 0x81, 0xE8, 0x39, 0x01, 0x5E, 0xBF, 0xF4, 0x81 };
+    static const uint8_t blocks[] = { 0x08, 0, 0, 0, 0, 0, 0, 0, 0x04, 0x00, 0xE0, 0x08,    // LBA 8, 4 sectors
+                                      0x02, 0, 0, 0, 0, 0, 0, 0, 0x05, 0x00, 0x20, 0x08 };  // LBA 2, 5 sectors
+    static const uint8_t ldlinux[] = "\r\nSYSLINUX 6.04 \0\r\n\x1a\0\0\0\0\xFE\x02\xB2\x3E" "id#1\x09\0\x02";  // 9 data + 2 ADV
+    static const uint8_t stub[] = { 0xFA, 0x31, 0xC0, 0x8E, 0xD0, 0xBC, 0x00, 0x7C, 0xB8, 0x01, 0x02, 0xCD, 0x13 };
+    static uint8_t gap[64 * 512];
+    for (int sys = 0; sys < 2; sys++) {
+        memset(gap, 0, sizeof(gap));
+        fill_random(&gap[512], 10 * 512, 0x1234567u);        // LBA 2-11: the loader's compressed body
+        memcpy(&gap[512], stub, sizeof(stub));               // which starts with real-mode code
+        if (!sys) memset(&gap[6 * 512], 0, 512);             // LBA 7: in no block
+        if (sys) memcpy(gap, ldlinux, sizeof(ldlinux));
+        else memcpy(gap, diskboot, sizeof(diskboot)), memcpy(&gap[0x1E8], blocks, sizeof(blocks));
+        ASSERT_INT_EQ(gap_severity(gap, sizeof(gap)), SEVERITY_INFO, "Loader followed by zeros is clean");
+        fill_random(&gap[11 * 512], 20 * 512, 0xC0FFEEu);
+        ASSERT_INT_EQ(gap_severity(gap, sizeof(gap)), SEVERITY_MEDIUM, "Packed rest of an older loader is MEDIUM");
+        memset(&gap[11 * 512], 0, 20 * 512);
+        memcpy(&gap[40 * 512], stub, sizeof(stub));
+        ASSERT_INT_EQ(gap_severity(gap, sizeof(gap)), SEVERITY_HIGH, "Boot code behind the loader is HIGH");
+    }
+    memset(gap, 0, sizeof(gap));
+    memcpy(gap, diskboot, sizeof(diskboot));
+    gap[0x1FE] = 0x20; gap[0x1FF] = 0x08;
+    fill_random(&gap[512], 20 * 512, 0xC0FFEEu);
+    memcpy(&gap[512], stub, sizeof(stub));
+    memset(&gap[512 + sizeof(stub)], 0x90, 400);
+    ASSERT_INT_EQ(gap_severity(gap, sizeof(gap)), SEVERITY_HIGH, "Copied diskboot bytes without a block list trust nothing");
+    TEST_PASS("test_gap_after_loader");
+}
+
 static void test_vbr_gapz_detection(void) {
     TEST_START("test_vbr_gapz_detection");
 
@@ -360,6 +400,53 @@ static void write_gap_image(const char *path, long size) {
         fclose(fp);
     }
     free(img);
+}
+
+/* Audit an image with a first partition of the given sectors at first_lba, a boot code stub at stub_lba (0: none) and optionally a one-sector
+ * decoy partition at LBA 2. */
+static bootle_error_t audit_gap(uint32_t first_lba, uint32_t stub_lba, bool decoy, uint32_t sectors, mbr_scan_result_t *res) {
+    static const uint8_t stub[] = { 0xFA, 0x31, 0xC0, 0x8E, 0xD0, 0xBC, 0x00, 0x7C, 0xB8, 0x01, 0x02, 0xCD, 0x13 };
+    uint8_t mbr[512] = {0};
+    memcpy(&mbr[0x180], "Welcome to GRUB!", 16);
+    mbr[510] = 0x55; mbr[511] = 0xAA;
+    mbr_partition_record_t *p = (mbr_partition_record_t *)&mbr[MBR_PARTITION_TABLE_OFFSET];
+    p[0].partition_type = 0x83;
+    p[0].lba_start = first_lba;
+    p[0].sector_count = sectors;
+    if (decoy) {
+        p[1].partition_type = 0x83;
+        p[1].lba_start = 2;
+        p[1].sector_count = 1;
+    }
+    char path[] = "/tmp/test_bootle_gap_XXXXXX";
+    int fd = mkstemp(path);
+    if (fd < 0) return BOOTLE_ERR_NOT_FOUND;
+    bool ok = ftruncate(fd, (off_t)(first_lba + 1) * 512) == 0 && pwrite(fd, mbr, sizeof(mbr), 0) == (ssize_t)sizeof(mbr) &&
+              (!stub_lba || pwrite(fd, stub, sizeof(stub), (off_t)stub_lba * 512) == (ssize_t)sizeof(stub));
+    close(fd);
+    bootle_error_t err = ok ? mbr_audit_device(path, res) : BOOTLE_ERR_NOT_FOUND;
+    unlink(path);
+    return err;
+}
+
+/* The gap runs to the first real partition, whatever a decoy entry says and however long it is. */
+static void test_device_gap_extent(void) {
+    TEST_START("test_device_gap_extent");
+    mbr_scan_result_t res;
+    ASSERT_INT_EQ(audit_gap(2048, 0, true, 4096, &res), BOOTLE_OK, "Decoy, empty gap");
+    ASSERT_INT_EQ(res.threats_detected, 0, "Tiny partition alone is no finding");
+    ASSERT_INT_EQ(audit_gap(2048, 500, true, 4096, &res), BOOTLE_OK, "Decoy, payload");
+    ASSERT_TRUE(res.threats_detected == 1 && res.findings[0].severity == SEVERITY_HIGH, "Decoy does not hide the payload");
+    ASSERT_INT_EQ(audit_gap(2048, 500, true, 1024, &res), BOOTLE_OK, "Decoy, payload, first partition under 1 MiB");
+    ASSERT_INT_EQ(res.threats_detected, 1, "The larger entry ends the gap");
+    ASSERT_INT_EQ(audit_gap(9000, 0, false, 4096, &res), BOOTLE_OK, "Long empty gap");
+    ASSERT_INT_EQ(res.threats_detected, 0, "Long empty gap is clean");
+    ASSERT_INT_EQ(audit_gap(9000, 8999, false, 4096, &res), BOOTLE_OK, "Long gap, payload at its end");
+    ASSERT_TRUE(res.threats_detected == 1 && res.findings[0].severity == SEVERITY_MEDIUM && res.findings[0].sector_lba == 8192,
+                "Payload past LBA 2047 is MEDIUM: a deleted partition looks the same");
+    ASSERT_INT_EQ(audit_gap(MBR_GAP_MAX_LBA, 0, false, 4096, &res), BOOTLE_OK, "Longest gap that is read whole");
+    ASSERT_INT_EQ(audit_gap(MBR_GAP_MAX_LBA + 1, 0, false, 4096, &res), BOOTLE_ERR_IO, "A gap read in part is incomplete");
+    TEST_PASS("test_device_gap_extent");
 }
 
 static void test_device_deep_gap_and_short_read(void) {
@@ -584,10 +671,12 @@ int main(void) {
     test_mbr_gap_grub_core_clean();
     test_mbr_gap_jump_byte_text_clean();
     test_mbr_gap_all_zero_clean();
+    test_gap_after_loader();
     test_vbr_gapz_detection();
     test_corrupt_signature_and_partitions();
     test_device_open_failure_is_error();
     test_device_deep_gap_and_short_read();
+    test_device_gap_extent();
     test_bootloader_classification();
     test_whole_disk_superfloppy();
     test_veracrypt_gap_medium();
