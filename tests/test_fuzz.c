@@ -10,6 +10,7 @@
 #include "elf_analyzer.h"
 #include "uefi_analyzer.h"
 #include "initramfs_auditor.h"
+#include "kernel_inspector.h"
 #include "mbr_auditor.h"
 #include "baseline.h"
 #include "firmware_auditor.h"
@@ -376,6 +377,15 @@ static void target_elf(const uint8_t *buf, size_t len) {
     if (elf_parse_buffer(buf, len, &info) == BOOTLE_OK) elf_free_info(&info);
 }
 
+/* The ELF seed ends in a signature block, so mutants reach the signature check, symbol rules and modinfo. */
+static void target_lkm(const uint8_t *buf, size_t len) {
+    static kernel_scan_result_t res;
+    bool is_signed;
+    char sha[65];
+    res.threats_detected = 0;
+    (void)kernel_inspect_lkm_buffer("x.ko", buf, len, &res, &is_signed, sha);
+}
+
 static void target_pe(const uint8_t *buf, size_t len) {
     pe_efi_info_t info;
     if (uefi_parse_pe_buffer(buf, len, &info) != BOOTLE_OK) return;
@@ -669,6 +679,25 @@ static void test_fuzz_elf_parser(void) {
 
     fuzz_seed_t seed = {g_seed_a, len, hot, 2};
     ASSERT_TRUE(fuzz_run(target_elf, &seed, 1, 0x9E3779B97F4A7C15ULL), "ELF fuzz run");
+
+    static const char magic[] = "~Module signature appended~\n";
+    memcpy(g_seed_b, g_seed_a, len);
+    uint8_t *sig = g_seed_b + len;
+    memset(sig, 0, 300 + 12);
+    memcpy(sig, "\x30\x82\x01\x28", 4);  // DER SEQUENCE of 296 bytes
+    sig[302] = 2;                         // PKEY_ID_PKCS7
+    sig[310] = 1;                         // sig_len 300, big-endian
+    sig[311] = 44;
+    memcpy(sig + 312, magic, sizeof(magic) - 1);
+    size_t lkm_len = len + 312 + sizeof(magic) - 1;
+    static kernel_scan_result_t kres;
+    bool is_signed = false;
+    char sha[65] = "";
+    ASSERT_INT_EQ(kernel_inspect_lkm_buffer("x.ko", g_seed_b, lkm_len, &kres, &is_signed, sha), BOOTLE_OK, "Module seed");
+    ASSERT_TRUE(is_signed && kres.threats_detected > 0, "Module seed reaches the signature and symbol rules");
+    const fuzz_region_t lkm_hot[] = {{0x140, 4 * 24}, {len, 4}, {len + 300, 12}};
+    fuzz_seed_t lkm_seed = {g_seed_b, lkm_len, lkm_hot, 3};
+    ASSERT_TRUE(fuzz_run(target_lkm, &lkm_seed, 1, 0xA0761D6478BD642FULL), "Module fuzz run");
 
     g_seed_a[18] = 247;  // EM_BPF: every section name goes through the BPF hook-section check
     ASSERT_INT_EQ(elf_parse_buffer(g_seed_a, len, &info), BOOTLE_OK, "EM_BPF seed parses");

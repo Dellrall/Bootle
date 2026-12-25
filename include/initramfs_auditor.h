@@ -41,6 +41,7 @@ typedef struct {
 /**
  * @brief Parse and audit an in-memory initramfs: concatenated newc CPIO archives, optionally followed by a
  *        gzip/zstd/xz/lzma/lz4/bzip2-compressed archive (decompressed via the external tool, 1 GiB cap).
+ *        Scripts get the script rules, ELF files YARA, kernel modules the module rules of kernel_inspector.
  * @param buf Pointer to archive buffer.
  * @param len Buffer length in bytes.
  * @param result Output structure to record findings.

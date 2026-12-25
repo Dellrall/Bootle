@@ -43,6 +43,19 @@ typedef struct {
  */
 bootle_error_t kernel_inspect_lkm_file(const char *ko_path, kernel_scan_result_t *result);
 
+/** @brief True for a module's file name: .ko, .ko.xz, .ko.zst or .ko.gz. */
+bool kernel_is_module_name(const char *name);
+
+/**
+ * @brief Inspect a module already in memory: symbol, modinfo and YARA rules. An unsigned module is not a finding here.
+ * @param ko_path Name used in findings; its suffix selects the decompressor.
+ * @param is_signed Set when a signature block ends the module.
+ * @param sha256 Hex hash of the unpacked module; left alone when it could not be parsed.
+ * @return BOOTLE_OK, BOOTLE_ERR_NOT_FOUND when the decompressor is missing, other negative codes on failure.
+ */
+bootle_error_t kernel_inspect_lkm_buffer(const char *ko_path, const uint8_t *data, size_t len, kernel_scan_result_t *result,
+                                         bool *is_signed, char sha256[65]);
+
 /**
  * @brief Recursively scan a target /lib/modules/ directory.
  * @param root Target root that module symlinks resolve inside; NULL uses @p lib_modules_dir.

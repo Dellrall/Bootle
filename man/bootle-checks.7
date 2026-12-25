@@ -400,6 +400,15 @@ ELF binaries go to the YARA rules instead, and a file with a NUL byte in its
 first 512 bytes and no
 .B #!
 line is not read as a script.
+Kernel modules
+.RI ( .ko ", " .ko.xz ", " .ko.zst ", " .ko.gz )
+get the
+.B LKM_*
+rules above with their own severity, except that
+.B LKM_UNSIGNED
+is always MEDIUM here: DKMS drivers are packed into images too. It needs a
+signed module in the same image. A module that cannot be unpacked or parsed
+makes the engine FAILED.
 These findings are reported by title, CRITICAL unless noted; a YARA match
 inside the image takes the rule's own severity:
 .TP
