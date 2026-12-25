@@ -827,12 +827,10 @@ static const import_spec_t IMPORT_SPECS[] = {
 };
 #define IMPORT_N ARRAY_LEN(IMPORT_SPECS)
 
-/* dir/name <- data through a fresh temp file and rename, so a planted symlink is replaced, never followed. */
-static bool write_atomic(const char *dir, const char *name, const char *data, size_t len) {
-    char tmp[600], dst[600];
-    if ((size_t)snprintf(tmp, sizeof(tmp), "%s/.%s.tmp", dir, name) >= sizeof(tmp) ||
-        (size_t)snprintf(dst, sizeof(dst), "%s/%s", dir, name) >= sizeof(dst))
-        return false;
+/* Write data to a fresh dir/.name.tmp and fsync it; nothing planted there is followed. */
+static bool stage_file(const char *dir, const char *name, const char *data, size_t len) {
+    char tmp[600];
+    if ((size_t)snprintf(tmp, sizeof(tmp), "%s/.%s.tmp", dir, name) >= sizeof(tmp)) return false;
     unlink(tmp);
     int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
     if (fd < 0) return false;
@@ -844,8 +842,16 @@ static bool write_atomic(const char *dir, const char *name, const char *data, si
         if (ok) off += (size_t)w;
     }
     ok = ok && fchmod(fd, 0644) == 0 && fsync(fd) == 0; /* fchmod: the umask may have narrowed 0644 */
-    ok = close(fd) == 0 && ok;
-    if (ok && rename(tmp, dst) == 0) return true;
+    return close(fd) == 0 && ok;
+}
+
+/* Rename dir/.name.tmp over dir/name (a planted symlink is replaced, never followed), or just remove it. */
+static bool finish_staged(const char *dir, const char *name, bool install) {
+    char tmp[600], dst[600];
+    if ((size_t)snprintf(tmp, sizeof(tmp), "%s/.%s.tmp", dir, name) >= sizeof(tmp) ||
+        (size_t)snprintf(dst, sizeof(dst), "%s/%s", dir, name) >= sizeof(dst))
+        return false;
+    if (install && rename(tmp, dst) == 0) return true;
     unlink(tmp);
     return false;
 }
@@ -953,18 +959,45 @@ bootle_error_t rules_import_verified_dir(const char *src_dir, const char *dst_di
         snprintf(err_buf, err_cap, "destination is not a private directory owned by this user");
         err = BOOTLE_ERR_IO;
     }
-    /* Pass 2: write exactly the bytes that verified. */
+    /* Pass 2: stage exactly the bytes that verified; pass 3 renames only when all of them are on disk. */
+    char sig_name[IMPORT_N][64];
+    bool staging = err == BOOTLE_OK;
+    for (size_t i = 0; i < IMPORT_N; i++) snprintf(sig_name[i], sizeof(sig_name[i]), "%s.sig", IMPORT_SPECS[i].file);
     for (size_t i = 0; i < IMPORT_N && err == BOOTLE_OK; i++) {
         if (!data[i]) continue;
-        char sig_name[64];
-        snprintf(sig_name, sizeof(sig_name), "%s.sig", IMPORT_SPECS[i].file);
-        if (!write_atomic(dst_dir, IMPORT_SPECS[i].file, data[i], len[i]) ||
-            !write_atomic(dst_dir, sig_name, sig[i], SIG_BYTES)) {
-            snprintf(err_buf, err_cap, "%s: cannot write to the destination", IMPORT_SPECS[i].file);
+        if (!stage_file(dst_dir, IMPORT_SPECS[i].file, data[i], len[i]) ||
+            !stage_file(dst_dir, sig_name[i], sig[i], SIG_BYTES)) {
+            snprintf(err_buf, err_cap, "%s: cannot write to the destination; nothing was installed", IMPORT_SPECS[i].file);
+            err = BOOTLE_ERR_IO;
+        }
+    }
+    char installed[256] = "";
+    for (size_t i = 0; i < IMPORT_N && err == BOOTLE_OK; i++) {
+        if (!data[i]) continue;
+        const char *file = IMPORT_SPECS[i].file;
+        bool sig_done = finish_staged(dst_dir, sig_name[i], true);
+        if (!sig_done || !finish_staged(dst_dir, file, true)) {
+            snprintf(err_buf, err_cap, "%s: cannot replace it%s; installed %d of %d files: %s", file,
+                     sig_done ? " (only its new signature was installed, so it will be refused; import again)" : "",
+                     *imported_out, found, installed[0] ? installed : "none");
             err = BOOTLE_ERR_IO;
             break;
         }
+        size_t n = strlen(installed);
+        snprintf(installed + n, sizeof(installed) - n, "%s%s", n ? ", " : "", file);
         (*imported_out)++;
+    }
+    if (staging) {
+        for (size_t i = 0; i < IMPORT_N && err != BOOTLE_OK; i++) {
+            if (!data[i]) continue;
+            finish_staged(dst_dir, IMPORT_SPECS[i].file, false);
+            finish_staged(dst_dir, sig_name[i], false);
+        }
+        int dfd = open(dst_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (dfd >= 0) {
+            fsync(dfd); /* the renames themselves must survive pulling the stick */
+            close(dfd);
+        }
     }
     for (size_t i = 0; i < IMPORT_N; i++) {
         free(data[i]);

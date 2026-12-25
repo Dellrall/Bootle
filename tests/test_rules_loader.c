@@ -482,6 +482,47 @@ static void test_import_refuses_downgrade(void) {
     TEST_PASS("test_import_refuses_downgrade");
 }
 
+/* A directory squatting on a target name makes one step fail: staging installs nothing, renaming says what it did. */
+static void test_import_reports_partial(void) {
+    TEST_START("test_import_reports_partial");
+    static const struct {
+        const char *squat;
+        int n;
+        bool lkm;
+        const char *why;
+    } CASES[] = {
+        {".mbr_bootkit_signatures.json.tmp", 0, false, "nothing was installed"},
+        {"mbr_bootkit_signatures.json.sig", 1, true, "installed 1 of 2 files: lkm_rootkit_signatures.json"},
+        {"mbr_bootkit_signatures.json", 1, true, "only its new signature was installed"},
+    };
+    setenv("BOOTLE_RULES_DIR_ONLY", "1", 1);
+    for (size_t i = 0; i < sizeof(CASES) / sizeof(CASES[0]); i++) {
+        char src[] = "/tmp/bootle_import_src_XXXXXX", tmp[] = "/tmp/bootle_import_dst_XXXXXX", dst[256], squat[400], why[640];
+        if (!mkdtemp(src) || !mkdtemp(tmp)) return;
+        write_rules(src, "lkm_rootkit_signatures.json", VALID_LKM, true);
+        write_rules(src, "mbr_bootkit_signatures.json", VALID_MBR, true);
+        snprintf(dst, sizeof(dst), "%s/out", tmp);
+        snprintf(squat, sizeof(squat), "%s/%s", dst, CASES[i].squat);
+        bool ready = mkdir(dst, 0700) == 0 && mkdir(squat, 0700) == 0;
+        int n = -1;
+        bootle_error_t err = rules_import_verified_dir(src, dst, &n, why, sizeof(why));
+        static char got[4096];
+        bool lkm = slurp(dst, "lkm_rootkit_signatures.json", got, sizeof(got)) >= 0;
+        bool leftover = slurp(dst, ".lkm_rootkit_signatures.json.tmp", got, sizeof(got)) >= 0 ||
+                        slurp(dst, ".mbr_bootkit_signatures.json.sig.tmp", got, sizeof(got)) >= 0;
+        rm_tree(src);
+        rm_tree(tmp);
+        rules_fixture_done();
+        ASSERT_TRUE(ready, "destination set up");
+        ASSERT_INT_EQ(err, BOOTLE_ERR_IO, "import fails");
+        ASSERT_INT_EQ(n, CASES[i].n, "files installed");
+        ASSERT_TRUE(lkm == CASES[i].lkm, "installed exactly what was reported");
+        ASSERT_TRUE(strstr(why, CASES[i].why) != NULL, "reason says what was installed");
+        ASSERT_TRUE(!leftover, "no temp files left");
+    }
+    TEST_PASS("test_import_reports_partial");
+}
+
 int main(void) {
     printf("\n--- Running Rules Loader Tests ---\n");
     test_repo_rules_match_builtin(); /* first: the other tests swap in a throwaway key */
@@ -496,6 +537,7 @@ int main(void) {
     test_import_rejects();
     test_newest_copy_wins();
     test_import_refuses_downgrade();
+    test_import_reports_partial();
     unsetenv("BOOTLE_RULES_DIR");
     unsetenv("BOOTLE_RULES_DIR_ONLY");
     TEST_SUMMARY();
