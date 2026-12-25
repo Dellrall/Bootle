@@ -301,14 +301,20 @@ static char *next_line(char **cur, char *end, int join) {
         char *r = *cur;
         while (r < end && *r != '\n' && isspace((unsigned char)*r)) r++;
         char *line = r, *w = r;
+        size_t bs = 0;  // backslashes that end the line so far: "\\" is an escaped one, not a continuation
         bool comment = r < end && *r == '#';
         for (; r < end && *r != '\n'; r++) {
-            if (*r != '\r') *w++ = *r;
-            size_t bs = 0;  // "\\" at the end is an escaped backslash, not a continuation
-            while (w - bs > line && w[-1 - (ptrdiff_t)bs] == '\\') bs++;
+            if (*r != '\r') {
+                *w++ = *r;
+                bs = *r == '\\' ? bs + 1 : 0;
+            }
             if (r + 1 < end && r[1] == '\n' && join && !comment && bs % 2 == 1) {
                 w--;
-                if (join == JOIN_SPACE) *w++ = ' ';
+                bs--;
+                if (join == JOIN_SPACE) {
+                    *w++ = ' ';
+                    bs = 0;
+                }
                 r++;  // the newline
             }
         }
@@ -598,6 +604,7 @@ static void systemd_line(const char *rootfs, const char *file, const char *line,
                 report_preload_tokens(rootfs, file, v, vlen, "systemd Unit Preload Hook",
                                       "PERSIST_SYSTEMD_PRELOAD", "systemd unit loads a library into its service through "
                                       "LD_PRELOAD or LD_AUDIT", true, result);
+                if (vlen > 0) p = v + vlen - 1;  // the value is reported whole
             }
         return;
     }
@@ -641,8 +648,9 @@ static void cron_line(const char *rootfs, const char *file, const char *line, pr
 // <key><non-empty> (key "LD_PRELOAD=" or "LD_AUDIT=") before any comment; "unset LD_PRELOAD" and LD_PRELOAD=""
 // clear it, they hook nothing.
 static bool sets_ld_var(const char *line, const char *key) {
+    const char *c = line;
     for (const char *p = strstr(line, key); p; p = strstr(p + 1, key)) {
-        for (const char *c = line; c < p; c++)
+        for (; c < p; c++)
             if (*c == '#' && (c == line || isspace((unsigned char)c[-1]))) return false;
         if (p > line && (isalnum((unsigned char)p[-1]) || p[-1] == '_')) continue;
         const char *v = p + strlen(key);
