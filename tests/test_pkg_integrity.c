@@ -139,6 +139,27 @@ static void test_no_dpkg_database(void) {
     TEST_PASS("test_no_dpkg_database");
 }
 
+/* A database emptied of its packages verified nothing; an empty one beside a real one is a tool installed unused. */
+static void test_empty_database_incomplete(void) {
+    TEST_START("test_empty_database_incomplete");
+    pkg_scan_result_t res;
+    make_root();
+    put("var/lib/dpkg/info/format", "1\n");
+    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, &res), BOOTLE_ERR_IO, "dpkg without packages");
+    char md5[33], list[128];
+    md5_hex("ls binary\n", md5);
+    put("usr/bin/ls", "ls binary\n");
+    snprintf(list, sizeof(list), "%s  usr/bin/ls\n", md5);
+    put("var/lib/pacman/local/ALPM_DB_VERSION", "9\n");
+    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, &res), BOOTLE_ERR_IO, "Both without packages");
+    put("var/lib/dpkg/info/coreutils.md5sums", list);
+    ASSERT_INT_EQ(pkg_integrity_scan_rootfs(g_root, &res), BOOTLE_OK, "Empty pacman database beside a real dpkg one");
+    char cmd[128];
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", g_root);
+    ASSERT_INT_EQ(system(cmd), 0, "cleanup");
+    TEST_PASS("test_empty_database_incomplete");
+}
+
 static void test_pacman_mtree(void) {
     TEST_START("test_pacman_mtree");
     make_root();
@@ -569,6 +590,7 @@ int main(void) {
     test_detects_modified_files();
     test_dpkg_usrmerge_diversion();
     test_no_dpkg_database();
+    test_empty_database_incomplete();
     test_pacman_mtree();
     test_pacman_backup();
     test_rpm_sqlite();

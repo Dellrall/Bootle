@@ -39,7 +39,8 @@ typedef struct {
  *        point the check at the live system. Diverted files (<root>/var/lib/dpkg/diversions) are skipped.
  *        Limit: trusts the package database on the target; an attacker with root can rewrite it.
  * @return BOOTLE_OK; BOOTLE_ERR_NOT_FOUND if the root has neither a dpkg nor a pacman database; BOOTLE_ERR_IO if any
- *         listed system file or pacman mtree could not be read (findings are still filled in).
+ *         listed system file or pacman mtree could not be read (findings are still filled in) or no database lists a
+ *         package.
  */
 bootle_error_t pkg_integrity_scan_rootfs(const char *target_rootfs, pkg_scan_result_t *result);
 

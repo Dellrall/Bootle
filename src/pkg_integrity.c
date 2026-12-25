@@ -645,5 +645,10 @@ bootle_error_t pkg_integrity_scan_rootfs(const char *target_rootfs, pkg_scan_res
     LOG_INFO("Package integrity: %d packages, %d files hashed, %d missing, %d unreadable, %d threats",
              result->packages_checked, result->files_checked, result->files_missing, result->files_unreadable,
              result->threats_detected);
+    // An emptied database verifies nothing. Counted over all of them: Fedora with dpkg installed has an empty dpkg one.
+    if (result->packages_checked == 0) {
+        LOG_ERROR("The package database in %s lists no package; package integrity not verified", target_rootfs);
+        return BOOTLE_ERR_IO;
+    }
     return result->files_unreadable > 0 ? BOOTLE_ERR_IO : BOOTLE_OK;
 }
