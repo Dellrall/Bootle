@@ -403,6 +403,85 @@ static void test_import_rejects(void) {
     TEST_PASS("test_import_rejects");
 }
 
+#define LKM_V(v, id) \
+    "{\"version\": " v ", \"signatures\": [{\"name\": \"a\", \"rule_id\": \"" id "\", \"severity\": \"HIGH\"," \
+    " \"description\": \"d\", \"symbols\": [\"s\"]}]}"
+
+/* The highest signed version on the search path wins; a bad first copy still fails closed. */
+static void test_newest_copy_wins(void) {
+    TEST_START("test_newest_copy_wins");
+    static const struct {
+        const char *first, *second; /* $BOOTLE_RULES_DIR, ./rules */
+        bool sign_first, sign_second;
+        bootle_error_t err;
+        const char *rule_id;
+    } CASES[] = {
+        {LKM_V("2", "LKM_OLD"), LKM_V("4", "LKM_NEW"), true, true, BOOTLE_OK, "LKM_NEW"},
+        {LKM_V("4", "LKM_NEW"), LKM_V("2", "LKM_OLD"), true, true, BOOTLE_OK, "LKM_NEW"},
+        {LKM_V("3", "LKM_1ST"), LKM_V("3", "LKM_2ND"), true, true, BOOTLE_OK, "LKM_1ST"},
+        {LKM_V("2", "LKM_OLD"), LKM_V("4", "LKM_NEW"), true, false, BOOTLE_OK, "LKM_OLD"},
+        {LKM_V("2", "LKM_OLD"), LKM_V("4", "LKM_NEW"), false, true, BOOTLE_ERR_CORRUPT_DATA, NULL},
+    };
+    char cwd[512];
+    if (!getcwd(cwd, sizeof(cwd))) return;
+    for (size_t i = 0; i < sizeof(CASES) / sizeof(CASES[0]); i++) {
+        char first[] = "/tmp/bootle_rules_a_XXXXXX", second[] = "/tmp/bootle_rules_b_XXXXXX", rules[64];
+        if (!mkdtemp(first) || !mkdtemp(second)) return;
+        snprintf(rules, sizeof(rules), "%s/rules", second);
+        bool ready = mkdir(rules, 0700) == 0 && chdir(second) == 0;
+        write_rules(first, "lkm_rootkit_signatures.json", CASES[i].first, CASES[i].sign_first);
+        write_rules(rules, "lkm_rootkit_signatures.json", CASES[i].second, CASES[i].sign_second);
+        rules_fixture_init();
+        setenv("BOOTLE_RULES_DIR", first, 1);
+        unsetenv("BOOTLE_RULES_DIR_ONLY");
+        rules_reset_cache();
+        const rules_lkm_set_t *lkm = NULL;
+        bootle_error_t err = rules_get_lkm(&lkm);
+        bool right = CASES[i].rule_id ? lkm && strcmp(lkm->entries[0].rule_id, CASES[i].rule_id) == 0 : lkm == NULL;
+        ready = chdir(cwd) == 0 && ready;
+        rm_tree(first);
+        rm_tree(second);
+        rules_fixture_done();
+        ASSERT_TRUE(ready, "search directories set up");
+        ASSERT_INT_EQ(err, CASES[i].err, "load result");
+        ASSERT_TRUE(right, "highest valid version loaded");
+    }
+    TEST_PASS("test_newest_copy_wins");
+}
+
+/* A pack older than the installed one is refused whole; the same version may be imported again. */
+static void test_import_refuses_downgrade(void) {
+    TEST_START("test_import_refuses_downgrade");
+    char src[] = "/tmp/bootle_import_src_XXXXXX", tmp[] = "/tmp/bootle_import_dst_XXXXXX", dst[256], why[160];
+    if (!mkdtemp(src)) return;
+    setenv("BOOTLE_RULES_DIR_ONLY", "1", 1);
+    static const char YARA_V4[] = "// bootle_rules_version: 4\n", YARA_V3[] = "// bootle_rules_version: 3\n";
+    static char got[4096];
+    int n = -1;
+    write_rules(src, "lkm_rootkit_signatures.json", LKM_V("4", "LKM_NEW"), true);
+    write_rules(src, "bootkits.yar", YARA_V4, true);
+    bootle_error_t first = import_into(src, tmp, dst, sizeof(dst), &n, why, sizeof(why));
+    bootle_error_t again = rules_import_verified_dir(src, dst, &n, why, sizeof(why));
+    write_rules(src, "lkm_rootkit_signatures.json", LKM_V("3", "LKM_OLD"), true);
+    bootle_error_t old_json = rules_import_verified_dir(src, dst, &n, why, sizeof(why));
+    bool named = strstr(why, "older than the installed version 4") != NULL;
+    write_rules(src, "lkm_rootkit_signatures.json", LKM_V("5", "LKM_NEWER"), true);
+    write_rules(src, "bootkits.yar", YARA_V3, true);
+    bootle_error_t old_yara = rules_import_verified_dir(src, dst, &n, why, sizeof(why));
+    bool kept = slurp(dst, "lkm_rootkit_signatures.json", got, sizeof(got)) > 0 && strstr(got, "LKM_NEW\"") != NULL;
+    rm_tree(src);
+    rm_tree(tmp);
+    rules_fixture_done();
+    ASSERT_INT_EQ(first, BOOTLE_OK, "first import");
+    ASSERT_INT_EQ(again, BOOTLE_OK, "same version imports again");
+    ASSERT_INT_EQ(old_json, BOOTLE_ERR_CORRUPT_DATA, "older JSON rules refused");
+    ASSERT_TRUE(named, "reason names the installed version");
+    ASSERT_INT_EQ(old_yara, BOOTLE_ERR_CORRUPT_DATA, "older YARA rules refused");
+    ASSERT_INT_EQ(n, 0, "nothing imported");
+    ASSERT_TRUE(kept, "installed rules untouched");
+    TEST_PASS("test_import_refuses_downgrade");
+}
+
 int main(void) {
     printf("\n--- Running Rules Loader Tests ---\n");
     test_repo_rules_match_builtin(); /* first: the other tests swap in a throwaway key */
@@ -415,6 +494,8 @@ int main(void) {
     test_absent_uses_builtin();
     test_import_verified();
     test_import_rejects();
+    test_newest_copy_wins();
+    test_import_refuses_downgrade();
     unsetenv("BOOTLE_RULES_DIR");
     unsetenv("BOOTLE_RULES_DIR_ONLY");
     TEST_SUMMARY();

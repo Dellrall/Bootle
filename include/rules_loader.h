@@ -3,8 +3,8 @@
  * @brief Sealed JSON detection rules (DBX, LKM, MBR, rootkit files) with built-in fallback tables.
  *
  * Each rules file is searched in: $BOOTLE_RULES_DIR, /persistence/rules,
- * /usr/share/bootle/rules, ./rules (first directory containing the file wins;
- * BOOTLE_RULES_DIR_ONLY=1 restricts the search to $BOOTLE_RULES_DIR).
+ * /usr/share/bootle/rules, ./rules (BOOTLE_RULES_DIR_ONLY=1 restricts the search to
+ * $BOOTLE_RULES_DIR). The highest version among the validly signed copies wins; on a tie, the earlier directory.
  * A found file MUST have a matching "<file>.sha256" seal (sha256sum format; only
  * the hex digest is compared, the path column is ignored), otherwise loading fails
  * with BOOTLE_ERR_CORRUPT_DATA. A file absent everywhere selects the built-in table.
@@ -119,14 +119,15 @@ bootle_error_t rules_get_lkm(const rules_lkm_set_t **out); /* lkm_rootkit_signat
 bootle_error_t rules_get_mbr(const rules_mbr_set_t **out); /* mbr_bootkit_signatures.json */
 bootle_error_t rules_get_ioc(const rules_ioc_set_t **out); /* rootkit_file_iocs.json */
 
-/* Find `file` on the rules search path, read it (NUL-terminated, at most 1 MiB) and check its "<file>.sig".
- * BOOTLE_ERR_NOT_FOUND when absent everywhere; BOOTLE_ERR_CORRUPT_DATA when unsigned or altered. Caller frees *buf. */
+/* Read the highest-version validly signed copy of `file` on the rules search path (NUL-terminated, at most 1 MiB).
+ * BOOTLE_ERR_NOT_FOUND when absent everywhere; BOOTLE_ERR_CORRUPT_DATA when the first copy found is unsigned or
+ * altered (a bad copy after a valid one is logged and skipped). Caller frees *buf. */
 bootle_error_t rules_read_signed(const char *file, char **buf, size_t *len, char *path, size_t path_cap);
 
 /* Copy a signed rules pack from src_dir into dst_dir (created 0700 if missing). Every known rules file present in
  * src_dir (uefi_dbx_revocations.json, lkm_rootkit_signatures.json, mbr_bootkit_signatures.json, rootkit_file_iocs.json,
- * bootkits.yar) needs a "<file>.sig" that verifies against the rules key, must parse, and must meet RULES_MIN_VERSION;
- * if any fails, nothing is written. Each file and its .sig are written atomically (temp file + rename, mode 0644).
+ * bootkits.yar) needs a "<file>.sig" that verifies against the rules key, must parse, must meet RULES_MIN_VERSION
+ * and must not be older than the installed copy; if any fails, nothing is written. Each file and its .sig are written atomically (temp file + rename, mode 0644).
  * BOOTLE_ERR_NOT_FOUND when src_dir holds none of them. *imported_out = files written; err_buf gets a reason. */
 bootle_error_t rules_import_verified_dir(const char *src_dir, const char *dst_dir, int *imported_out, char *err_buf,
                                          size_t err_cap);
