@@ -1534,7 +1534,22 @@ class DriveActionAndAirgapTests(unittest.TestCase):
                 f.write("up\n")
             self.assertEqual(core.check_airgap_status(d), {"airgapped": False, "up_ifaces": ["wlan0"]})
             self.assertEqual(core.check_airgap_status(os.path.join(d, "missing")),
-                             {"airgapped": True, "up_ifaces": []})
+                             {"airgapped": None, "up_ifaces": []})
+
+    def test_airgap_unknown_operstate(self):
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "bonding_masters"), "w").close()
+            for name, flags in (("lo", "0x9"), ("tun0", "0x1090")):
+                os.makedirs(os.path.join(d, name))
+                for attr, value in (("operstate", "unknown"), ("flags", flags)):
+                    with open(os.path.join(d, name, attr), "w") as f:
+                        f.write(value + "\n")
+            self.assertEqual(core.check_airgap_status(d), {"airgapped": True, "up_ifaces": []})
+            with open(os.path.join(d, "tun0", "flags"), "w") as f:
+                f.write("0x1091\n")
+            self.assertEqual(core.check_airgap_status(d), {"airgapped": False, "up_ifaces": ["tun0"]})
+            os.unlink(os.path.join(d, "tun0", "flags"))
+            self.assertEqual(core.check_airgap_status(d), {"airgapped": None, "up_ifaces": []})
 
     def test_airgap_css(self):
         with open(os.path.join(GUI, "bootle_gui.css")) as f:

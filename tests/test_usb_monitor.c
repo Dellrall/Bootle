@@ -429,6 +429,45 @@ static void test_refresh_keeps_target(void) {
     TEST_PASS("test_refresh_keeps_target");
 }
 
+static void put_net_attr(const char *dir, const char *ifc, const char *attr, const char *value) {
+    char path[300];
+    snprintf(path, sizeof(path), "%s/%s", dir, ifc);
+    mkdir(path, 0700);
+    snprintf(path, sizeof(path), "%s/%s/%s", dir, ifc, attr);
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    fprintf(f, "%s\n", value);
+    fclose(f);
+}
+
+static void test_net_state(void) {
+    TEST_START("test_net_state");
+    char dir[] = "/tmp/bootle_net_XXXXXX", cmd[64], path[128];
+    ASSERT_TRUE(mkdtemp(dir) != NULL, "temp dir");
+    put_net_attr(dir, "lo", "operstate", "unknown");
+    put_net_attr(dir, "lo", "flags", "0x9");
+    put_net_attr(dir, "eth0", "operstate", "down");
+    snprintf(path, sizeof(path), "%s/bonding_masters", dir);
+    FILE *f = fopen(path, "w");
+    if (f) fclose(f);
+    net_state_t down = pane_net_state(dir);
+    put_net_attr(dir, "tun0", "operstate", "unknown");
+    net_state_t no_flags = pane_net_state(dir);
+    put_net_attr(dir, "tun0", "flags", "0x1090");
+    net_state_t tun_down = pane_net_state(dir);
+    put_net_attr(dir, "tun0", "flags", "0x1091");
+    net_state_t tun_up = pane_net_state(dir);
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", dir);
+    int rc = system(cmd);
+    ASSERT_INT_EQ(rc, 0, "cleanup");
+    ASSERT_INT_EQ(down, NET_DOWN, "only loopback up");
+    ASSERT_INT_EQ(no_flags, NET_UNKNOWN, "state unknown and flags unreadable");
+    ASSERT_INT_EQ(tun_down, NET_DOWN, "unknown without IFF_UP");
+    ASSERT_INT_EQ(tun_up, NET_UP, "unknown with IFF_UP");
+    ASSERT_INT_EQ(pane_net_state(dir), NET_UNKNOWN, "sysfs unreadable is not an air gap");
+    TEST_PASS("test_net_state");
+}
+
 int main(void) {
     logger_init(LOG_LEVEL_CRITICAL, NULL);
     printf("\n--- Running USB Monitor Tests ---\n");
@@ -444,6 +483,7 @@ int main(void) {
     test_hw_id_parse_read_match();
     test_toram_clone_vs_original();
     test_refresh_keeps_target();
+    test_net_state();
     TEST_SUMMARY();
     return 0;
 }

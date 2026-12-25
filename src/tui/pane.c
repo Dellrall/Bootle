@@ -16,6 +16,7 @@
 #include "firmware_auditor.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -142,10 +143,10 @@ void pane_close_luks(tui_app_state_t *app) {
     tui_app_append_log(app, LOG_LEVEL_INFO, NULL, app->status_msg);
 }
 
-/* Reads the first line of /sys/class/net/<ifc>/<attr> into buf; false when missing. */
-static bool read_net_attr(const char *ifc, const char *attr, char *buf, size_t cap) {
-    char path[300];
-    snprintf(path, sizeof(path), "/sys/class/net/%s/%s", ifc, attr);
+/* Reads the first line of <sys_net>/<ifc>/<attr> into buf; false (errno set by the failing call) when it cannot. */
+static bool read_net_attr(const char *sys_net, const char *ifc, const char *attr, char *buf, size_t cap) {
+    char path[600];
+    snprintf(path, sizeof(path), "%s/%s/%s", sys_net, ifc, attr);
     FILE *f = fopen(path, "r");
     if (!f) return false;
     bool ok = fgets(buf, (int)cap, f) != NULL;
@@ -154,22 +155,26 @@ static bool read_net_attr(const char *ifc, const char *attr, char *buf, size_t c
     return ok;
 }
 
-bool pane_net_any_up(void) {
-    DIR *dir = opendir("/sys/class/net");
-    if (!dir) return false;
-    bool up = false;
+net_state_t pane_net_state(const char *sys_net) {
+    DIR *dir = opendir(sys_net);
+    if (!dir) return NET_UNKNOWN;
+    net_state_t net = NET_DOWN;
     struct dirent *e;
-    while (!up && (e = readdir(dir)) != NULL) {
+    while (net != NET_UP && (e = readdir(dir)) != NULL) {
         if (e->d_name[0] == '.' || strcmp(e->d_name, "lo") == 0) continue;
         char state[32], flags[32];
-        if (!read_net_attr(e->d_name, "operstate", state, sizeof(state))) continue;
-        /* Some drivers (tun, ppp) never report "up": fall back to the IFF_UP bit. */
-        up = strcmp(state, "up") == 0 ||
-             (strcmp(state, "unknown") == 0 && read_net_attr(e->d_name, "flags", flags, sizeof(flags)) &&
-              (strtoul(flags, NULL, 16) & 0x1UL));
+        if (!read_net_attr(sys_net, e->d_name, "operstate", state, sizeof(state))) {
+            /* bonding_masters is a plain file, and an interface can be unplugged while we look */
+            if (errno != ENOENT && errno != ENOTDIR) net = NET_UNKNOWN;
+        } else if (strcmp(state, "up") == 0) {
+            net = NET_UP;
+        } else if (strcmp(state, "unknown") == 0) { /* some drivers (tun, ppp) never report "up": use the IFF_UP bit */
+            if (!read_net_attr(sys_net, e->d_name, "flags", flags, sizeof(flags))) net = NET_UNKNOWN;
+            else if (strtoul(flags, NULL, 16) & 0x1UL) net = NET_UP;
+        }
     }
     closedir(dir);
-    return up;
+    return net;
 }
 
 void tui_app_state_init(tui_app_state_t *app, bootle_context_t *ctx) {

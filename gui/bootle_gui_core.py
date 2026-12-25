@@ -660,22 +660,32 @@ def import_rules_error(rc, stdout, stderr=""):
 
 
 def check_airgap_status(sys_net="/sys/class/net"):
-    """{"airgapped": bool, "up_ifaces": [...]} from operstate of every interface but lo."""
+    """{"airgapped": True, False or None (could not tell), "up_ifaces": [...]} from every interface but lo.
+    Some drivers (tun, ppp) never report operstate "up": "unknown" counts as up when IFF_UP is set."""
+    def attr(name, key):
+        with open(os.path.join(sys_net, name, key)) as f:
+            return f.read(32).strip()
     try:
         names = sorted(os.listdir(sys_net))
     except OSError:
-        return {"airgapped": True, "up_ifaces": []}
-    up = []
+        return {"airgapped": None, "up_ifaces": []}
+    up, unread = [], False
     for name in names:
         if name == "lo":
             continue
         try:
-            with open(os.path.join(sys_net, name, "operstate")) as f:
-                if f.read(32).strip() == "up":
-                    up.append(name)
+            state = attr(name, "operstate")
+        except (FileNotFoundError, NotADirectoryError):  # unplugged while we look, or the bonding_masters file
+            continue
         except OSError:
-            pass
-    return {"airgapped": not up, "up_ifaces": up}
+            unread = True
+            continue
+        try:
+            if state == "up" or state == "unknown" and int(attr(name, "flags"), 16) & 1:
+                up.append(name)
+        except (OSError, ValueError):
+            unread = True
+    return {"airgapped": False if up else None if unread else True, "up_ifaces": up}
 
 
 def passphrase_stdin(passphrase):

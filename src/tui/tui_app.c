@@ -69,10 +69,10 @@ static void render_top_bar(tui_app_state_t *app, int cols) {
         if (strcmp(app->drives[i].fs_type, "crypto_LUKS") == 0 && strcmp(app->drives[i].name, app->persist.dev_path) != 0)
             luks = "LUKS locked"; /* the boot USB's report partition is not a target */
     if (pane_mono_ms() - app->net_checked_ms >= 3000) { /* sysfs read every 3 s; mock mode stays AIR-GAP */
-        app->net_up = !(app->ctx && app->ctx->mock_drives) && pane_net_any_up();
+        app->net = app->ctx && app->ctx->mock_drives ? NET_DOWN : pane_net_state("/sys/class/net");
         app->net_checked_ms = pane_mono_ms();
     }
-    const char *net = app->net_up ? "NET UP" : "AIR-GAP";
+    const char *net = app->net == NET_UP ? "NET UP" : app->net == NET_DOWN ? "AIR-GAP" : "NET UNKNOWN";
     const char *ram = app->live_usb_removed ? "Live USB removed"
                       : persistence_is_unlocked(&app->persist) ? "Reports on USB" : "RAM only";
 
@@ -92,7 +92,7 @@ static void render_top_bar(tui_app_state_t *app, int cols) {
     if (scan_w) x += term_puts(x, 0, scan, A_WARN) + 2;
     if (ram_w) x += term_puts(x, 0, ram, app->live_usb_removed ? A_BAD : A_MUTED) + 2;
     if (luks_w) x += term_puts(x, 0, luks, app->luks_unlocked ? A_OK : A_STRONG) + 2; /* locked is the normal start state, not a failure */
-    if (net_w) term_puts(x, 0, net, app->net_up ? A_WARN : A_OK);
+    if (net_w) term_puts(x, 0, net, app->net == NET_DOWN ? A_OK : A_WARN);
 
     int end = cols - 1 - rw - (rw ? 2 : 0);
     x = 1;
