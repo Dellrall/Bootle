@@ -201,7 +201,7 @@ Offline rule update: copy the rule files found in
 with their
 .B .sig
 files. Every file present must carry a valid Ed25519 release signature, parse, and meet the minimum
-rules version; if any fails, nothing is copied. The destination is
+rules version, and none may be older than the installed copy; if any fails, nothing is copied. The destination is
 .IR dir /rules
 with
 .BR \-p ,
@@ -952,6 +952,9 @@ and
 .IR /persistence/rules ,
 before
 .IR ./rules .
+The highest version among the validly signed copies is used, with a warning when a
+.I /persistence/rules
+copy is older; a bad signature on the first copy found is an error.
 Built-in copies are used when no file is found.
 .TP
 .I /persistence/
@@ -965,7 +968,7 @@ and
 .IR rules/ .
 A signed rule pack copied into
 .I rules/
-replaces the ISO's rules at the next start; an unsigned or altered file there is refused.
+replaces the ISO's rules at the next start unless it is older; an unsigned or altered file there is refused.
 Without it, reports stay in RAM and are lost at power off.
 On a USB written raw from the ISO (dd, Rufus DD mode, caligula),
 .B bootle\-storage create

@@ -700,31 +700,40 @@ static bootle_error_t verify_signature(const char *path, const char *data, size_
 #endif
 }
 
-/* First search directory containing `file` -> path; false when absent everywhere. */
-static bool locate_rules_file(const char *file, char *path, size_t cap) {
-    const char *env = getenv("BOOTLE_RULES_DIR");
-    const char *only = getenv("BOOTLE_RULES_DIR_ONLY");
-    bool env_only = only && strcmp(only, "1") == 0;
-    const char *dirs[] = { (env && *env) ? env : NULL, "/persistence/rules", "/usr/share/bootle/rules", "./rules" };
-    size_t ndirs = env_only ? 1 : ARRAY_LEN(dirs);
-    for (size_t i = 0; i < ndirs; i++) {
-        if (!dirs[i]) continue;
-        if ((size_t)snprintf(path, cap, "%s/%s", dirs[i], file) >= cap) continue;
-        struct stat st;
-        // Anything other than "does not exist" counts as present, so unreadable rules fail closed.
-        if (stat(path, &st) == 0 || (errno != ENOENT && errno != ENOTDIR)) return true;
+/* Version of a rules file: the first line of bootkits.yar, the top-level "version" of the JSON files. -1 if none. */
+static int file_version(const char *file, const char *buf, size_t len) {
+    if (strcmp(file, YARA_RULES_FILE) == 0) return rules_yara_version(buf, len);
+    jp_t p = { buf, len, 0, 0 };
+    char key[32];
+    bool first = true;
+    if (!jp_enter(&p, '{')) return -1;
+    while (jp_member(&p, &first, key, sizeof(key)) == 1) {
+        if (strcmp(key, "version") == 0) {
+            jp_ws(&p);
+            return read_version(p.s, p.len, &p.pos);
+        }
+        if (!jp_skip(&p)) return -1;
     }
-    return false;
+    return -1;
 }
 
-bootle_error_t rules_read_signed(const char *file, char **buf, size_t *len, char *path, size_t path_cap) {
-    if (!file || !buf || !len || !path || path_cap == 0) return BOOTLE_ERR_INVALID_ARG;
-    *buf = NULL;
-    *len = 0;
-    if (!locate_rules_file(file, path, path_cap)) {
-        path[0] = '\0';
-        return BOOTLE_ERR_NOT_FOUND;
-    }
+#define RULES_DIRS 4
+
+/* i-th search directory, or NULL when that slot is unused. */
+static const char *rules_dir(size_t i) {
+    static const char *const FIXED[RULES_DIRS] = { NULL, "/persistence/rules", "/usr/share/bootle/rules", "./rules" };
+    const char *env = getenv("BOOTLE_RULES_DIR");
+    const char *only = getenv("BOOTLE_RULES_DIR_ONLY");
+    if (i == 0) return env && *env ? env : NULL;
+    return only && strcmp(only, "1") == 0 ? NULL : FIXED[i];
+}
+
+/* Read dir/file and check its signature. BOOTLE_ERR_NOT_FOUND only when the file is absent. */
+static bootle_error_t read_signed_copy(const char *dir, const char *file, char **buf, size_t *len, char *path, size_t cap) {
+    if ((size_t)snprintf(path, cap, "%s/%s", dir, file) >= cap) return BOOTLE_ERR_NOT_FOUND;
+    struct stat st;
+    // Anything other than "does not exist" counts as present, so unreadable rules fail closed.
+    if (stat(path, &st) != 0 && (errno == ENOENT || errno == ENOTDIR)) return BOOTLE_ERR_NOT_FOUND;
     bootle_error_t err = read_whole_file(path, RULES_MAX_FILE_BYTES, buf, len);
     if (err != BOOTLE_OK) {
         LOG_ERROR("Cannot read rules file '%s' (err: %d)", path, err);
@@ -737,6 +746,39 @@ bootle_error_t rules_read_signed(const char *file, char **buf, size_t *len, char
         *buf = NULL;
     }
     return err;
+}
+
+bootle_error_t rules_read_signed(const char *file, char **buf, size_t *len, char *path, size_t path_cap) {
+    if (!file || !buf || !len || !path || path_cap == 0) return BOOTLE_ERR_INVALID_ARG;
+    *buf = NULL;
+    *len = 0;
+    path[0] = '\0';
+    int best = -1;
+    for (size_t i = 0; i < RULES_DIRS; i++) {
+        const char *dir = rules_dir(i);
+        char *b = NULL, p[600];
+        size_t n = 0;
+        if (!dir) continue;
+        bootle_error_t err = read_signed_copy(dir, file, &b, &n, p, path_cap < sizeof(p) ? path_cap : sizeof(p));
+        if (err == BOOTLE_ERR_NOT_FOUND) continue;
+        if (err != BOOTLE_OK) {
+            if (*buf) continue; /* a valid copy was found before this one */
+            snprintf(path, path_cap, "%s", p);
+            return err;
+        }
+        int version = file_version(file, b, n);
+        if (*buf && version <= best) {
+            free(b);
+            continue;
+        }
+        if (*buf) LOG_WARN("Rules '%s' (version %d) are older than '%s' (version %d); using the newer", path, best, p, version);
+        free(*buf);
+        *buf = b;
+        *len = n;
+        best = version;
+        snprintf(path, path_cap, "%s", p);
+    }
+    return *buf ? BOOTLE_OK : BOOTLE_ERR_NOT_FOUND;
 }
 
 static bootle_error_t load_rules(const char *file, const char *array_key, entry_parser_t parse_entry, void *set,
@@ -806,6 +848,21 @@ static bool write_atomic(const char *dir, const char *name, const char *data, si
     if (ok && rename(tmp, dst) == 0) return true;
     unlink(tmp);
     return false;
+}
+
+/* Highest version among the validly signed copies of file on the search path and in dst_dir; -1 if none. */
+static int installed_version(const char *file, const char *dst_dir) {
+    int best = -1;
+    for (size_t i = 0; i <= RULES_DIRS; i++) {
+        const char *dir = i < RULES_DIRS ? rules_dir(i) : dst_dir;
+        char *buf = NULL, path[600];
+        size_t len = 0;
+        if (!dir || read_signed_copy(dir, file, &buf, &len, path, sizeof(path)) != BOOTLE_OK) continue;
+        int v = file_version(file, buf, len);
+        if (v > best) best = v;
+        free(buf);
+    }
+    return best;
 }
 
 /* Create dir 0700, or accept an existing one only if it is a real directory we own that nobody else can write:
@@ -879,6 +936,12 @@ bootle_error_t rules_import_verified_dir(const char *src_dir, const char *dst_di
         }
         if (version < RULES_MIN_VERSION) {
             snprintf(err_buf, err_cap, "%s: version %d is below the minimum %d", sp->file, version, RULES_MIN_VERSION);
+            err = BOOTLE_ERR_CORRUPT_DATA;
+            break;
+        }
+        int installed = installed_version(sp->file, dst_dir);
+        if (version < installed) {
+            snprintf(err_buf, err_cap, "%s: version %d is older than the installed version %d", sp->file, version, installed);
             err = BOOTLE_ERR_CORRUPT_DATA;
         }
     }
