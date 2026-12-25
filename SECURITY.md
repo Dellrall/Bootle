@@ -21,5 +21,5 @@ Only the latest release gets fixes.
 - **A tampered package database.** The package integrity check trusts the database on the target disk. An attacker who rewrites both a file and its recorded hash passes it.
 - **An attacker with the USB.** Rule seals and report `.sha256` files are checksums, not signatures: someone who can write to the stick can change a file and its checksum.
 - **Unknown bootkits.** Most engines match known patterns. A clean verdict means nothing known was found, not that the machine is clean.
-- **Encrypted volumes it cannot open.** BitLocker volumes are not read. A LUKS volume is read only after you unlock it.
-- **Releases are not signed.** The ISO ships with a SHA-256 checksum only; download it from the GitHub release page over HTTPS.
+- **Encrypted volumes it cannot open.** A LUKS or BitLocker volume is read only after you unlock it (`F3`).
+- **A forged download.** The ISO ships with a SHA-256 checksum and a GitHub build attestation (`gh attestation verify <iso> --repo Dellrall/Bootle`), and with an Ed25519 signature of the checksum (`.sha256.sig`) when the release has one. Nothing checks these for you; do it before writing the USB.

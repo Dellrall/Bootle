@@ -40,7 +40,7 @@ Checks `/etc/ld.so.preload`, `LD_PRELOAD` in `/etc/environment`, PAM/sshd/system
 Re-hashes packaged system binaries and libraries offline against the target's `dpkg` `md5sums`, `pacman` `mtree` SHA-256 digests, and RPM `rpmdb.sqlite` file digests (RPM 4.16+; older Berkeley DB `Packages` databases are skipped with `INCOMPLETE`), flagging modified packaged files. Note: trusts the package database on the target disk.
 
 ### Windows Boot Chain, Persistence & Ransomware Triage
-On a Windows NTFS root (mounted read-only with `ntfs3`):
+On a Windows NTFS root (mounted read-only with `ntfs-3g` on the live USB):
 - Verifies embedded Authenticode signatures of `winload`, `winresume`, `ntoskrnl.exe`, `hal.dll`, `ci.dll`, and boot drivers in `System32/drivers` against Microsoft roots, flagging post-sign tampering or third-party-signed core boot files.
 - Compares the ESP's `bootmgfw.efi` against the newest `Windows/Logs/MeasuredBoot` log (reported outside the verdict).
 - Parses the BCD store (`testsigning`, `nointegritychecks`, debuggers, altered `winload` path) and audits boot-start drivers from the `SYSTEM` registry hive.
