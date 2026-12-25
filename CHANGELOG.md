@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Unread Windows and EFI files no longer end in `CLEAN`**: missing or damaged registry hives, drivers with very long names, and EFI files or folders that do not open or lie over 32 folders deep make the scan `INCOMPLETE`.
 - **Ordinary Windows updaters no longer give `THREATS`**: a scheduled task that only runs a program under AppData or ProgramData is MEDIUM.
 - **NTFS undelete skips compressed and encrypted files** instead of writing their raw clusters out as the file.
+- **Unread Linux files no longer end in `CLEAN`**: kernel modules that are too large, damaged or unreadable, `/usr/bin` programs over 64 MiB, symbol tables that are cut short, and a package database that lists no packages.
+- **Stock Arch no longer gives `THREATS`**: its `system-services` PAM stack is MEDIUM.
+- **Faster Linux scans**: kernel modules are inspected on up to 8 CPU cores, config files with very long lines are read in linear time, and packaged files over 1 GiB are compared by size instead of hashed.
 
 ### Security
 - **Persistent-memory disks (`/dev/pmem*`) are write-blocked** from the moment they appear, like every other disk.
@@ -38,6 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MBR gap payloads can no longer hide** behind a tiny decoy partition, past sector 2047, or behind a copied GRUB or Syslinux header. A gap over 64 MiB makes the scan `INCOMPLETE`.
 - **Crafted EFI files and registry hives no longer stall a scan**: overlapping PE sections are rejected before hashing, and the work per hive is bounded.
 - **More Windows persistence is recognised**: abbreviated PowerShell switches, script hosts with user-writable paths, UTF-16BE and entity-encoded task XML, commands past 511 characters, and IFEO debuggers behind `UseFilter`.
+- **Kernel modules can no longer hide** behind a symlinked `/lib/modules/<version>`, in a 32-bit build, past 65,536 symbols, or inside an initramfs, where they now get the module rules.
+- **A flood of harmless findings no longer hides a severe one**: a full result table keeps the most severe findings and counts the rest.
+- **Data appended after a bzip2 initramfs is audited**, and an image that unpacks to more than 3/4 of the available memory makes the scan `INCOMPLETE` instead of exhausting it.
+- **More Linux persistence is recognised**: scripts run through `sh`, `bash`, `python` or `perl`, eBPF objects loaded by a relative path, and units in `/usr/local/lib/systemd/system` and `/etc/systemd/user`.
 
 ### Changed
 - **`setup_usb.sh` writes the ISO as is and adds the report partition after it**: its sticks now boot on legacy BIOS as well as UEFI, are recognised as the boot stick in RAM mode, and need less space. Both `setup_usb.sh` and `F4` start the report partition on a 1 MiB boundary.
