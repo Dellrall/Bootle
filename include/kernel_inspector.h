@@ -30,6 +30,7 @@ typedef struct {
 
 typedef struct {
     int modules_scanned;
+    int files_unreadable; /**< modules, directories and links that could not be inspected */
     int threats_detected;
     kernel_threat_finding_t findings[MAX_KERNEL_THREATS];
 } kernel_scan_result_t;
@@ -47,7 +48,8 @@ bootle_error_t kernel_inspect_lkm_file(const char *ko_path, kernel_scan_result_t
  * @param root Target root that module symlinks resolve inside; NULL uses @p lib_modules_dir.
  * @param lib_modules_dir Target rootfs /lib/modules directory path.
  * @param result Output structure to record findings.
- * @return BOOTLE_OK on success, negative error code on failure.
+ * @return BOOTLE_OK on success or when lib_modules_dir is absent; BOOTLE_ERR_IO when anything in it could not be
+ *         inspected (files_unreadable, findings kept); BOOTLE_ERR_NOT_FOUND when a decompressor is missing.
  */
 bootle_error_t kernel_inspect_directory(const char *root, const char *lib_modules_dir, kernel_scan_result_t *result);
 
