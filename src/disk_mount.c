@@ -987,8 +987,10 @@ bootle_error_t disk_parse_esp_partitions(const uint8_t *buf, size_t len, uint32_
         if (off > len || arr > len - (size_t)off) return BOOTLE_ERR_CORRUPT_DATA;
         const uint8_t *e = buf + off;
         if (esp_crc32(e, arr) != rd_le32(buf + sector_size + 88)) return BOOTLE_ERR_CORRUPT_DATA;
-        for (uint32_t i = 0; i < count && *n < max; i++) {
-            if (memcmp(e + (size_t)i * esize, ESP_TYPE_GUID, 16) == 0) part_numbers[(*n)++] = i + 1;
+        for (uint32_t i = 0; i < count; i++) {
+            if (memcmp(e + (size_t)i * esize, ESP_TYPE_GUID, 16) != 0) continue;
+            if (*n < max) part_numbers[*n] = i + 1;
+            (*n)++;
         }
         return BOOTLE_OK;
     }
@@ -996,7 +998,9 @@ bootle_error_t disk_parse_esp_partitions(const uint8_t *buf, size_t len, uint32_
     for (uint32_t i = 0; i < 4; i++) {
         uint8_t type = buf[446 + 16 * i + 4];
         if (type == 0xEE) { *n = 0; return BOOTLE_ERR_CORRUPT_DATA; }
-        if (type == 0xEF && *n < max) part_numbers[(*n)++] = i + 1;
+        if (type != 0xEF) continue;
+        if (*n < max) part_numbers[*n] = i + 1;
+        (*n)++;
     }
     return BOOTLE_OK;
 }
@@ -1069,12 +1073,12 @@ static bool read_partition_number(const char *dir, uint32_t *num) {
     return true;
 }
 
-/* The one device under a device-mapper node (/sys/class/block/dm-0/slaves/nvme0n1p5), else false. */
-static bool dm_single_slave(const char *sysdir, char *out, size_t out_size) {
+/* Devices under a device-mapper or md node (/sys/class/block/dm-0/slaves/nvme0n1p5); out gets the first. */
+static int count_slaves(const char *sysdir, char *out, size_t out_size) {
     char p[PATH_MAX];
-    if (snprintf(p, sizeof(p), "%s/slaves", sysdir) >= (int)sizeof(p)) return false;
+    if (snprintf(p, sizeof(p), "%s/slaves", sysdir) >= (int)sizeof(p)) return 0;
     DIR *d = opendir(p);
-    if (!d) return false;
+    if (!d) return 0;
     int count = 0;
     struct dirent *de;
     while ((de = readdir(d)) != NULL) {
@@ -1082,7 +1086,23 @@ static bool dm_single_slave(const char *sysdir, char *out, size_t out_size) {
         if (++count == 1 && snprintf(out, out_size, "/dev/%s", de->d_name) >= (int)out_size) count = 2;
     }
     closedir(d);
-    return count == 1;
+    return count;
+}
+
+/* True when the kernel shows partitions on this device: it is a disk of its own (a firmware RAID array). */
+static bool has_partitions(const char *sysdir) {
+    DIR *d = opendir(sysdir);
+    if (!d) return false;
+    bool found = false;
+    struct dirent *de;
+    while (!found && (de = readdir(d)) != NULL) {
+        char p[PATH_MAX];
+        uint32_t num;
+        found = de->d_name[0] != '.' && snprintf(p, sizeof(p), "%s/%s", sysdir, de->d_name) < (int)sizeof(p) &&
+                read_partition_number(p, &num);
+    }
+    closedir(d);
+    return found;
 }
 
 bootle_error_t disk_partition_parent(const char *part_dev, char *parent, size_t parent_size) {
@@ -1094,7 +1114,7 @@ bootle_error_t disk_partition_parent(const char *part_dev, char *parent, size_t 
     snprintf(dev, sizeof(dev), "%s", part_dev ? part_dev : "");
     if (part_dev && realpath(part_dev, real) && strncmp(real, "/dev/", 5) == 0) snprintf(dev, sizeof(dev), "%s", real);
     // An unlocked LUKS target (dm-crypt) sits on one partition: walk down to it, then to its disk.
-    for (int depth = 0; depth < 4; depth++) {
+    for (int depth = 0; depth < 8; depth++) {
         const char *nm;
         bootle_error_t err = dev_name(dev, &nm);
         if (err != BOOTLE_OK) return err;
@@ -1104,7 +1124,9 @@ bootle_error_t disk_partition_parent(const char *part_dev, char *parent, size_t 
         uint32_t num;
         if (!read_partition_number(resolved, &num)) {
             char slave[PATH_MAX];
-            if (!dm_single_slave(resolved, slave, sizeof(slave))) {
+            int slaves = has_partitions(resolved) ? 0 : count_slaves(resolved, slave, sizeof(slave));
+            if (slaves > 1) return BOOTLE_ERR_GENERIC;
+            if (slaves == 0) {
                 if (depth == 0) return BOOTLE_ERR_NOT_FOUND;
                 // dm-crypt straight on a whole disk: that disk is the parent.
                 return snprintf(parent, parent_size, "%s", dev) >= (int)parent_size ? BOOTLE_ERR_INVALID_ARG : BOOTLE_OK;
@@ -1121,7 +1143,7 @@ bootle_error_t disk_partition_parent(const char *part_dev, char *parent, size_t 
         if (snprintf(parent, parent_size, "/dev/%s", pname) >= (int)parent_size) return BOOTLE_ERR_INVALID_ARG;
         return BOOTLE_OK;
     }
-    return BOOTLE_ERR_NOT_FOUND;
+    return BOOTLE_ERR_GENERIC;
 }
 
 bootle_error_t disk_partition_by_number(const char *disk_dev, uint32_t number, char *out, size_t out_size) {

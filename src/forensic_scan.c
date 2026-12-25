@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -35,6 +36,8 @@
 #define BOOT_MOUNT_POINT "/tmp/bootle_boot_target"
 #define MAX_INITRAMFS_IMAGES 8
 #define INITRD_SCAN_NAMES 64
+#define MAX_BOOT_SUBDIRS 1024
+#define MULTI_DISK_NOTE "target spans several disks; scan each disk too"
 #define MBR_EXPORT_BYTES (1024 * 1024)  /* MBR plus the post-MBR gap where bootkits hide their stage 2 */
 
 static baseline_t *g_baseline;   /* NULL: no boot chain hash list wanted */
@@ -266,10 +269,11 @@ static void export_file(forensic_scan_report_t *out, quarantine_t *q, const char
     if (e != BOOTLE_OK) LOG_WARN("Quarantine: could not export %s: %s", path, err_name(e));
 }
 
-/* Debian/Ubuntu initrd.img*, Fedora/RHEL/Arch initramfs-*, openSUSE initrd-*, Alpine initramfs-lts, initrd.gz. */
+/* Debian/Ubuntu initrd.img*, Fedora/RHEL/Arch initramfs-*, openSUSE initrd-*, Alpine initramfs-lts, initrd.gz,
+ * Arch booster-*.img, kernel-install <machine-id>/<version>/initrd. */
 static bool initramfs_name(const char *n) {
     return strncmp(n, "initramfs-", 10) == 0 || strncmp(n, "initrd.img", 10) == 0 || strncmp(n, "initrd-", 7) == 0 ||
-           strcmp(n, "initrd.gz") == 0;
+           strcmp(n, "initrd.gz") == 0 || strcmp(n, "initrd") == 0 || strncmp(n, "booster-", 8) == 0;
 }
 
 static int name_desc(const void *a, const void *b) {
@@ -279,7 +283,7 @@ static int name_desc(const void *a, const void *b) {
 typedef struct {
     char path[MAX_INITRAMFS_IMAGES][PATH_MAX];
     int n;      /* paths filled, at most MAX_INITRAMFS_IMAGES */
-    int total;  /* distinct images found; past n they go unaudited */
+    int total;  /* distinct images found, unreadable ones included; past n they go unaudited */
     dev_t dev[INITRD_SCAN_NAMES];
     ino_t ino[INITRD_SCAN_NAMES];
     int seen;
@@ -290,9 +294,14 @@ typedef struct {
  * the live system's initrd to the audit. */
 static void list_initramfs(const char *root, const char *dir, initrd_list_t *l) {
     char dpath[PATH_MAX];
-    if (disk_resolve_in_root(root, dir, S_IFDIR, dpath, sizeof(dpath)) != BOOTLE_OK) return;
-    DIR *d = opendir(dpath);
-    if (!d) return;
+    bootle_error_t e = disk_resolve_in_root(root, dir, S_IFDIR, dpath, sizeof(dpath));
+    if (e == BOOTLE_ERR_NOT_FOUND) return;
+    DIR *d = e == BOOTLE_OK ? opendir(dpath) : NULL;
+    if (!d) {
+        LOG_WARN("Cannot list %s%s for initramfs images", root, dir);
+        l->total++;  /* counted as not audited: never CLEAN */
+        return;
+    }
     char names[INITRD_SCAN_NAMES][256];
     size_t k = 0;
     struct dirent *de;
@@ -304,10 +313,20 @@ static void list_initramfs(const char *root, const char *dir, initrd_list_t *l) 
     closedir(d);
     qsort(names, k, sizeof(names[0]), name_desc);
     for (size_t i = 0; i < k; i++) {
-        char rel[300], p[PATH_MAX];
+        char rel[1024], p[PATH_MAX];
         struct stat st;
-        snprintf(rel, sizeof(rel), "%.32s/%.255s", strcmp(dir, "/") == 0 ? "" : dir, names[i]);
-        if (disk_resolve_in_root(root, rel, S_IFREG, p, sizeof(p)) != BOOTLE_OK || stat(p, &st) != 0) continue;
+        if (snprintf(rel, sizeof(rel), "%s/%s", strcmp(dir, "/") == 0 ? "" : dir, names[i]) >= (int)sizeof(rel)) {
+            l->total++;
+            continue;
+        }
+        e = disk_resolve_in_root(root, rel, S_IFREG, p, sizeof(p));
+        /* A dangling link (Debian's initrd.img.old) or a folder named initrd cannot boot. */
+        if (e == BOOTLE_ERR_NOT_FOUND || e == BOOTLE_ERR_CORRUPT_DATA) continue;
+        if (e != BOOTLE_OK || stat(p, &st) != 0) {
+            LOG_WARN("Initramfs %s%s cannot be read", root, rel);
+            l->total++;
+            continue;
+        }
         bool dup = false;
         for (int j = 0; j < l->seen && !dup; j++) dup = l->dev[j] == st.st_dev && l->ino[j] == st.st_ino;
         if (dup) continue;
@@ -320,14 +339,46 @@ static void list_initramfs(const char *root, const char *dir, initrd_list_t *l) 
     }
 }
 
-/* Audits each listed image into out->initramfs; a finding's path is prefixed with its image's name. */
-static void audit_initramfs_list(forensic_scan_report_t *out, quarantine_t *q, const char *root, const initrd_list_t *l,
-                                 const char *where) {
-    initramfs_scan_result_t *t = malloc(sizeof(*t));
-    if (!t) {
-        set_result(out, SCAN_MOD_INITRAMFS, BOOTLE_ERR_OUT_OF_MEMORY);
-        return;
+/* The images in <root><dir>, and those kernel-install puts in <dir>/<machine-id>/<version>/. */
+static void list_boot_dir(const char *root, const char *dir, initrd_list_t *l) {
+    list_initramfs(root, dir, l);
+    char top[PATH_MAX];
+    if (disk_resolve_in_root(root, dir, S_IFDIR, top, sizeof(top)) != BOOTLE_OK) return;
+    DIR *d = opendir(top);
+    if (!d) return;
+    const char *base = strcmp(dir, "/") == 0 ? "" : dir;
+    int budget = MAX_BOOT_SUBDIRS;
+    struct dirent *de, *se;
+    while ((de = readdir(d)) != NULL && budget > 0) {
+        char sub[PATH_MAX], rel[1024];
+        struct stat st;
+        if (de->d_name[0] == '.' || snprintf(sub, sizeof(sub), "%s/%s", top, de->d_name) >= (int)sizeof(sub) ||
+            lstat(sub, &st) != 0 || !S_ISDIR(st.st_mode))
+            continue;
+        DIR *s = opendir(sub);
+        if (!s) {
+            l->total++;  /* counted as not audited */
+            continue;
+        }
+        while ((se = readdir(s)) != NULL && budget > 0) {
+            if (se->d_name[0] == '.' || fstatat(dirfd(s), se->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode))
+                continue;
+            budget--;
+            if (snprintf(rel, sizeof(rel), "%s/%s/%s", base, de->d_name, se->d_name) < (int)sizeof(rel)) list_initramfs(root, rel, l);
+            else l->total++;
+        }
+        closedir(s);
     }
+    closedir(d);
+    if (budget == 0) l->total++;  /* folders left unread: counted as not audited */
+}
+
+/* Audits each listed image into out->initramfs, on top of earlier lists; a finding's path is prefixed with its
+ * image's name. Returns the first error; the caller sets the engine's status. */
+static bootle_error_t audit_initramfs_list(forensic_scan_report_t *out, quarantine_t *q, const char *root,
+                                           const initrd_list_t *l) {
+    initramfs_scan_result_t *t = malloc(sizeof(*t));
+    if (!t) return BOOTLE_ERR_OUT_OF_MEMORY;
     initramfs_scan_result_t *r = &out->initramfs;
     bootle_error_t first = BOOTLE_OK;
     for (int i = 0; i < l->n; i++) {
@@ -354,57 +405,88 @@ static void audit_initramfs_list(forensic_scan_report_t *out, quarantine_t *q, c
     }
     free(t);
     r->images_skipped += l->total - l->n;
-    if (first != BOOTLE_OK) {
-        set_result(out, SCAN_MOD_INITRAMFS, first);
-        return;
-    }
-    char note[96];
-    if (r->images_skipped) snprintf(note, sizeof(note), "%d of %d images audited%.60s", r->images_audited, l->total, where);
-    else snprintf(note, sizeof(note), "%d image(s) audited%.60s", r->images_audited, where);
-    set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_OK, BOOTLE_OK, note);
+    return first;
 }
 
-/* A separate /boot (Fedora, RHEL, LUKS root): an ext/xfs/btrfs partition on target_dev's disk, other than the
- * target and not itself a root (no /etc), holding initramfs images; mounted read-only, unmounted after. */
-static void run_boot_partition(forensic_scan_report_t *out, const char *target_dev, quarantine_t *q, initrd_list_t *l) {
-    char disk[128], note[96];
+/* Separate boot partitions (Fedora, RHEL, LUKS root, an ESP used as /boot): each FAT/ext/xfs/btrfs partition on
+ * target_dev's disk, other than the target and not itself a root (no /etc), holding initramfs images; mounted
+ * read-only, unmounted after. Always read: images in the root's own /boot may be a decoy the machine never boots.
+ * where gets the last device with images; on error note says why. */
+static bootle_error_t run_boot_partitions(forensic_scan_report_t *out, const char *target_dev, quarantine_t *q,
+                                          initrd_list_t *l, char where[64], char note[96]) {
+    char disk[128];
     bootle_error_t e = disk_partition_parent(target_dev, disk, sizeof(disk));
     if (e == BOOTLE_ERR_NOT_FOUND) snprintf(disk, sizeof(disk), "%.127s", target_dev);  /* already a whole disk */
     else if (e != BOOTLE_OK) {
-        snprintf(note, sizeof(note), "no initramfs in /boot; cannot resolve parent disk: %s", err_name(e));
-        set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_ERROR, e, note);
-        return;
+        snprintf(note, 96, "boot partitions not read: %s", e == BOOTLE_ERR_GENERIC ? MULTI_DISK_NOTE : err_name(e));
+        return e;
     }
-    bootle_error_t last_err = BOOTLE_OK;
-    char last_dev[64] = "";
-    for (uint32_t num = 1; num <= 32; num++) {
+    bootle_error_t first = BOOTLE_OK;
+    for (uint32_t num = 1; num <= 128; num++) {
         char dev[128], fs[32], etc[PATH_MAX];
         if (disk_partition_by_number(disk, num, dev, sizeof(dev)) != BOOTLE_OK || strcmp(dev, target_dev) == 0) continue;
         if (disk_probe_fs_magic(dev, fs, sizeof(fs), NULL, 0) != BOOTLE_OK) continue;
-        if (strncmp(fs, "ext", 3) != 0 && strcmp(fs, "xfs") != 0 && strcmp(fs, "btrfs") != 0) continue;
+        if (strncmp(fs, "ext", 3) != 0 && strcmp(fs, "xfs") != 0 && strcmp(fs, "btrfs") != 0 && strcmp(fs, "vfat") != 0) continue;
         if ((e = disk_mount_ro(dev, BOOT_MOUNT_POINT, NULL)) != BOOTLE_OK) {
             LOG_WARN("Cannot mount %s read-only to look for /boot: %s", dev, err_name(e));
-            last_err = e;
-            snprintf(last_dev, sizeof(last_dev), "%.63s", dev);
+            if (first == BOOTLE_OK) snprintf(note, 96, "%.40s not mounted to look for /boot: %s", dev, err_name(e));
+            if (first == BOOTLE_OK) first = e;
             continue;
         }
         memset(l, 0, sizeof(*l));
         if (disk_resolve_in_root(BOOT_MOUNT_POINT, "/etc", S_IFDIR, etc, sizeof(etc)) != BOOTLE_OK)
-            list_initramfs(BOOT_MOUNT_POINT, "/", l);
+            list_boot_dir(BOOT_MOUNT_POINT, "/", l);
         if (l->total > 0) {
-            snprintf(note, sizeof(note), " on %.40s", dev);
-            audit_initramfs_list(out, q, BOOT_MOUNT_POINT, l, note);
+            snprintf(where, 64, "%.63s", dev);
+            e = audit_initramfs_list(out, q, BOOT_MOUNT_POINT, l);
+            if (e != BOOTLE_OK && first == BOOTLE_OK) {
+                snprintf(note, 96, "initramfs on %.40s: %s", dev, err_name(e));
+                first = e;
+            }
         }
         bootle_error_t ue = disk_unmount(BOOT_MOUNT_POINT);
         if (ue != BOOTLE_OK) LOG_WARN("Failed to unmount %s: %s", BOOT_MOUNT_POINT, err_name(ue));
-        if (l->total > 0) return;
     }
-    if (last_dev[0]) {
-        snprintf(note, sizeof(note), "no initramfs in /boot; %.40s not mounted: %s", last_dev, err_name(last_err));
-        set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_ERROR, last_err, note);
+    return first;
+}
+
+/* Initramfs engine: the root's own /boot (and an ESP mounted under it), then every boot partition on its disk. */
+static void run_initramfs(forensic_scan_report_t *out, const char *target_dev, quarantine_t *q) {
+    initrd_list_t *l = calloc(1, sizeof(*l));
+    if (!l) {
+        set_result(out, SCAN_MOD_INITRAMFS, BOOTLE_ERR_OUT_OF_MEMORY);
         return;
     }
-    set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_NA, BOOTLE_OK, "no initramfs found");
+    char note[96] = "", where[64] = "";
+    list_boot_dir(out->scan_root, "/boot", l);
+    list_boot_dir(out->scan_root, "/boot/efi", l);
+    list_boot_dir(out->scan_root, "/efi", l);
+    list_initramfs(out->scan_root, "/", l);
+    bootle_error_t e = audit_initramfs_list(out, q, out->scan_root, l);
+    if (e != BOOTLE_OK) snprintf(note, sizeof(note), "%s", err_name(e));
+    if (target_dev) {
+        char pnote[96] = "";
+        bootle_error_t pe = run_boot_partitions(out, target_dev, q, l, where, pnote);
+        if (e == BOOTLE_OK && pe != BOOTLE_OK) {
+            e = pe;
+            memcpy(note, pnote, sizeof(note));
+        }
+    }
+    free(l);
+    const initramfs_scan_result_t *r = &out->initramfs;
+    if (e != BOOTLE_OK) {
+        set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_ERROR, e, note);
+        return;
+    }
+    if (r->images_audited + r->images_skipped == 0) {
+        set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_NA, BOOTLE_OK, "no initramfs found");
+        return;
+    }
+    const char *on = where[0] ? " incl. " : "";
+    if (r->images_skipped)
+        snprintf(note, sizeof(note), "%d of %d images audited%s%s", r->images_audited, r->images_audited + r->images_skipped, on, where);
+    else snprintf(note, sizeof(note), "%d image(s) audited%s%s", r->images_audited, on, where);
+    set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_OK, BOOTLE_OK, note);
 }
 
 static void export_uefi(forensic_scan_report_t *out, quarantine_t *q, const uefi_scan_result_t *u, const char *esp_root) {
@@ -437,7 +519,8 @@ static void uefi_note(char *note, size_t n, const uefi_scan_result_t *u, const c
     else snprintf(note, n, "ESP: %.60s%s", esp, how);
 }
 
-/* UEFI engine: <root>/boot/efi if it holds EFI files, else the ESP(s) on target_dev's disk, mounted read-only. */
+/* UEFI engine: <root>/boot/efi, then every ESP on target_dev's disk, mounted read-only. Both: files under the root's
+ * own /boot/efi are hidden below the mounted ESP, so they may be a decoy the firmware never boots. */
 static void run_uefi(forensic_scan_report_t *out, const char *target_dev, bool have_root, quarantine_t *q) {
     char note[96];
     char path[PATH_MAX];
@@ -448,17 +531,17 @@ static void run_uefi(forensic_scan_report_t *out, const char *target_dev, bool h
             export_uefi(out, q, &out->uefi, path);
             snprintf(out->esp_dev, sizeof(out->esp_dev), "%s", path);
             out->esp_is_dir = true;
-            uefi_note(note, sizeof(note), &out->uefi, out->esp_dev, "");
-            set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_OK, e, note);
-            return;
         }
-        if (e == BOOTLE_ERR_CORRUPT_DATA) {
-            set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_ERROR, e, "DBX or YARA rules refused (unsigned or altered)");
+        if (e != BOOTLE_OK) {
+            set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_ERROR, e,
+                       e == BOOTLE_ERR_CORRUPT_DATA ? "DBX or YARA rules refused (unsigned or altered)" : err_name(e));
             return;
         }
     }
     if (!target_dev) {
-        set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_NA, BOOTLE_OK, "no EFI system partition found");
+        uefi_note(note, sizeof(note), &out->uefi, out->esp_dev, "");
+        if (out->esp_is_dir) set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_OK, BOOTLE_OK, note);
+        else set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_NA, BOOTLE_OK, "no EFI system partition found");
         return;
     }
 
@@ -466,7 +549,7 @@ static void run_uefi(forensic_scan_report_t *out, const char *target_dev, bool h
     bootle_error_t e = disk_partition_parent(target_dev, disk, sizeof(disk));
     if (e == BOOTLE_ERR_NOT_FOUND) snprintf(disk, sizeof(disk), "%.127s", target_dev);  /* already a whole disk */
     else if (e != BOOTLE_OK) {
-        snprintf(note, sizeof(note), "cannot resolve parent disk: %s", err_name(e));
+        snprintf(note, sizeof(note), "ESP not read: %s", e == BOOTLE_ERR_GENERIC ? MULTI_DISK_NOTE : err_name(e));
         set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_ERROR, e, note);
         return;
     }
@@ -488,7 +571,6 @@ static void run_uefi(forensic_scan_report_t *out, const char *target_dev, bool h
     bootle_error_t last_err = BOOTLE_OK, scan_err = BOOTLE_OK;
     char last_dev[64] = "", first[128] = "";
     int scanned = 0;
-    memset(&out->uefi, 0, sizeof(out->uefi));
     for (int i = 0; i < n && i < DISK_MAX_ESP; i++) {
         char esp[128];
         e = disk_partition_by_number(disk, nums[i], esp, sizeof(esp));
@@ -527,6 +609,11 @@ static void run_uefi(forensic_scan_report_t *out, const char *target_dev, bool h
         }
         scanned++;
     }
+    if (n > DISK_MAX_ESP) {
+        snprintf(note, sizeof(note), "only %d of %d EFI system partitions read", DISK_MAX_ESP, n);
+        set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_ERROR, BOOTLE_ERR_GENERIC, note);
+        return;
+    }
     if (last_dev[0]) { /* one ESP left unscanned: never CLEAN */
         snprintf(note, sizeof(note), "ESP %.40s not mounted: %s", last_dev, err_name(last_err));
         set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_ERROR, last_err, note);
@@ -538,6 +625,11 @@ static void run_uefi(forensic_scan_report_t *out, const char *target_dev, bool h
     }
     if (scanned > 0) {
         uefi_note(note, sizeof(note), &out->uefi, first, scanned > 1 ? " + other ESPs" : " (auto-discovered)");
+        set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_OK, BOOTLE_OK, note);
+        return;
+    }
+    if (out->esp_is_dir) { /* no ESP on this disk: only the root's /boot/efi */
+        uefi_note(note, sizeof(note), &out->uefi, out->esp_dev, "");
         set_status(out, SCAN_MOD_UEFI, SCAN_STATUS_OK, BOOTLE_OK, note);
         return;
     }
@@ -651,8 +743,10 @@ bootle_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir,
         else {
             // Sector 0 of a partition or an unlocked LUKS mapping is not an MBR: audit the disk under it.
             char disk[128];
-            if (disk_partition_parent(target_dev, disk, sizeof(disk)) != BOOTLE_OK) snprintf(disk, sizeof(disk), "%.127s", target_dev);
-            set_result(out, SCAN_MOD_MBR, mbr_audit_device(disk, &out->mbr));
+            bootle_error_t e = disk_partition_parent(target_dev, disk, sizeof(disk));
+            if (e == BOOTLE_ERR_NOT_FOUND) snprintf(disk, sizeof(disk), "%.127s", target_dev);  // already a whole disk
+            if (e == BOOTLE_ERR_GENERIC) set_status(out, SCAN_MOD_MBR, SCAN_STATUS_ERROR, e, MULTI_DISK_NOTE);
+            else set_result(out, SCAN_MOD_MBR, e == BOOTLE_OK || e == BOOTLE_ERR_NOT_FOUND ? mbr_audit_device(disk, &out->mbr) : e);
             if (out->mbr.threats_detected > 0) export_file(out, q, "mbr", NULL, disk, MBR_EXPORT_BYTES);
         }
     }
@@ -661,24 +755,14 @@ bootle_error_t forensic_scan_run(const char *target_dev, const char *rootfs_dir,
 
     if (begin_linux_rootfs(out, SCAN_MOD_KERNEL, enabled, cb, user, have_root, windows, rootfs_note)) {
         /* An absolute /lib -> /usr/lib symlink must not walk the live system's modules; absent -> empty walk. */
-        disk_resolve_in_root(root, "/lib/modules", S_IFDIR, path, sizeof(path));
-        set_result(out, SCAN_MOD_KERNEL, kernel_inspect_directory(root, path, &out->kernel));
+        bootle_error_t e = disk_resolve_in_root(root, "/lib/modules", S_IFDIR, path, sizeof(path));
+        set_result(out, SCAN_MOD_KERNEL, e == BOOTLE_OK || e == BOOTLE_ERR_NOT_FOUND ? kernel_inspect_directory(root, path, &out->kernel) : e);
         for (int i = 0; i < out->kernel.threats_detected && i < MAX_KERNEL_THREATS; i++)
             export_file(out, q, "kernel", root, out->kernel.findings[i].file_path, QUARANTINE_MAX_ITEM);
     }
 
     if (begin_linux_rootfs(out, SCAN_MOD_INITRAMFS, enabled, cb, user, have_root, windows, rootfs_note)) {
-        initrd_list_t *l = calloc(1, sizeof(*l));
-        if (!l) {
-            set_result(out, SCAN_MOD_INITRAMFS, BOOTLE_ERR_OUT_OF_MEMORY);
-        } else {
-            list_initramfs(root, "/boot", l);
-            list_initramfs(root, "/", l);
-            if (l->total > 0) audit_initramfs_list(out, q, root, l, "");
-            else if (target_dev) run_boot_partition(out, target_dev, q, l);
-            else set_status(out, SCAN_MOD_INITRAMFS, SCAN_STATUS_NA, BOOTLE_OK, "no initramfs found");
-            free(l);
-        }
+        run_initramfs(out, target_dev, q);
     }
 
     if (begin_linux_rootfs(out, SCAN_MOD_PRELOAD, enabled, cb, user, have_root, windows, rootfs_note)) {
