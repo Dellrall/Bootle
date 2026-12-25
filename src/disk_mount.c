@@ -910,12 +910,13 @@ bootle_error_t disk_mdadm_assemble_ro(const char *member_dev, char *md_path, siz
     fclose(fp);
     if (fail || nmem == 0) return nmem == 0 && !fail ? BOOTLE_ERR_NOT_FOUND : BOOTLE_ERR_IO;
 
-    /* --readonly: no writes, resync, recovery or reshape. --no-degraded: a partial array is not started. */
+    /* --readonly: no writes, resync, recovery or reshape. Without --run or --scan, mdadm starts no array that lacks a
+       member it expects. MDADM_NO_UDEV: mdadm makes the /dev/md link itself; the ISO ships none of its udev rules. */
     char name[40];
     snprintf(name, sizeof(name), "/dev/md/bootle_%.8s", uuid);
-    const char *argv[MDADM_MAX_MEMBERS + 6] = {"mdadm", "--assemble", "--readonly", "--no-degraded", name};
-    for (int i = 0; i < nmem; i++) argv[5 + i] = members[i];
-    argv[5 + nmem] = NULL;
+    const char *argv[MDADM_MAX_MEMBERS + 7] = {"env", "MDADM_NO_UDEV=1", "mdadm", "--assemble", "--readonly", name};
+    for (int i = 0; i < nmem; i++) argv[6 + i] = members[i];
+    argv[6 + nmem] = NULL;
     if (disk_exec_argv(argv, NULL, 0, NULL) != BOOTLE_OK) {
         LOG_ERROR("Failed to assemble RAID array %s read-only (missing members?)", uuid);
         return BOOTLE_ERR_IO;
