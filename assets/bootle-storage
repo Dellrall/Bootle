@@ -8,8 +8,20 @@ LABEL=BOOTLE_DATA
 
 [ "$(id -u)" -eq 0 ] || die "run as root."
 MEDIUM=$(findmnt -nvro SOURCE /run/live/medium 2>/dev/null) || die "not running from a Bootle live USB."
-DISK=$(lsblk -no PKNAME "${MEDIUM}" | head -n1)
-DISK=/dev/${DISK:-${MEDIUM#/dev/}}
+if [ -b "${MEDIUM}" ]; then
+    DISK=$(lsblk -no PKNAME "${MEDIUM}" | head -n1)
+    DISK=/dev/${DISK:-${MEDIUM#/dev/}}
+else
+    # toram: the medium is a RAM copy, so ask the write blocker which disk is the boot stick. Two matches: a clone
+    # that cannot be told apart, so touch neither.
+    DISK=
+    for b in /sys/block/*; do
+        /usr/local/sbin/bootle-ro "/dev/${b##*/}" --check || continue
+        [ -z "${DISK}" ] || die "${DISK} and /dev/${b##*/} both look like this Bootle USB; unplug the copy."
+        DISK=/dev/${b##*/}
+    done
+    [ -n "${DISK}" ] || die "the Bootle USB is not plugged in."
+fi
 [ "$(lsblk -dno TYPE "${DISK}")" = disk ] || die "${DISK} is not a disk."
 
 part_path() { if [[ "${DISK}" =~ [0-9]$ ]]; then echo "${DISK}p$1"; else echo "${DISK}$1"; fi; }

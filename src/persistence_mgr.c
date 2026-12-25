@@ -13,6 +13,7 @@
 #include "disk_mount.h"
 #include "logger.h"
 #include "crypto_utils.h"
+#include "usb_monitor.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -77,12 +78,75 @@ bool persistence_mounted(const char *mountinfo_path, const char *dev_path) {
     return strcmp(src, dev_path) == 0 || strcmp(src, "/dev/mapper/" PERSISTENCE_MAPPER_NAME) == 0;
 }
 
+/* True when udev's record of block device <maj:min> has this filesystem UUID. */
+static bool udev_uuid_is(const char *sysfs_root, const char *sysdir, const char *uuid) {
+    char path[PATH_MAX], num[32] = "", got[64];
+    snprintf(path, sizeof(path), "%.4000s/dev", sysdir);
+    FILE *f = fopen(path, "re");
+    if (!f) return false;
+    bool ok = fscanf(f, "%31[0-9:]", num) == 1;
+    fclose(f);
+    snprintf(path, sizeof(path), "%.3800s/../run/udev/data/b%s", sysfs_root, num);
+    return ok && uevent_value(path, "E:ID_FS_UUID", got, sizeof(got)) && strcmp(got, uuid) == 0;
+}
+
+/* toram: the medium is a RAM copy, so the boot stick is the one disk carrying this build's ISO UUID on the USB hardware
+ * bootle-ram-lock pinned (no pin: VM disk, UUID alone). Two such disks cannot be told apart: neither is taken. */
+static bootle_error_t find_toram_boot_disk(const char *sysfs_root, char *disk, size_t len) {
+    char path[PATH_MAX], uuid[64] = "", text[1024], blocks[PATH_MAX];
+    snprintf(path, sizeof(path), "%.4000s/../etc/bootle-live.uuid", sysfs_root);
+    FILE *f = fopen(path, "re");
+    if (!f) return BOOTLE_ERR_NOT_FOUND;
+    if (!fgets(uuid, sizeof(uuid), f)) uuid[0] = '\0';
+    fclose(f);
+    uuid[strcspn(uuid, "\r\n")] = '\0';
+    if (!uuid[0]) return BOOTLE_ERR_NOT_FOUND;
+
+    usb_hw_id_t pin, hw;
+    bool pinned = false;
+    snprintf(path, sizeof(path), "%.4000s/../run/bootle-boot-usb.id", sysfs_root);
+    if ((f = fopen(path, "re")) != NULL) {
+        size_t n = fread(text, 1, sizeof(text), f);
+        fclose(f);
+        pinned = usb_monitor_parse_hw_id(text, n, &pin);
+    }
+
+    snprintf(blocks, sizeof(blocks), "%.4000s/block", sysfs_root);
+    DIR *d = opendir(blocks);
+    if (!d) return BOOTLE_ERR_NOT_FOUND;
+    int matches = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.' || (pinned && !(usb_monitor_read_disk_hw_id(e->d_name, blocks, &hw) &&
+                                                usb_monitor_hw_matches(&pin, &hw))))
+            continue;
+        char real[PATH_MAX], part[PATH_MAX];
+        snprintf(path, sizeof(path), "%.3800s/%.255s", blocks, e->d_name);
+        DIR *pd = realpath(path, real) ? opendir(real) : NULL;
+        if (!pd) continue;
+        bool match = udev_uuid_is(sysfs_root, real, uuid);
+        struct dirent *pe;
+        while (!match && (pe = readdir(pd)) != NULL) {
+            if (strncmp(pe->d_name, e->d_name, strlen(e->d_name)) != 0) continue;
+            snprintf(part, sizeof(part), "%.3800s/%.255s", real, pe->d_name);
+            match = udev_uuid_is(sysfs_root, part, uuid);
+        }
+        closedir(pd);
+        if (match && ++matches == 1) snprintf(disk, len, "%s", real);
+    }
+    closedir(d);
+    if (matches > 1) LOG_WARN("%d plugged-in disks look like this Bootle USB; report storage stays off until one is left", matches);
+    return matches == 1 ? BOOTLE_OK : BOOTLE_ERR_NOT_FOUND;
+}
+
 bootle_error_t persistence_find_boot_disk(const char *mountinfo_path, const char *sysfs_root, char *disk, size_t len) {
     if (!mountinfo_path || !sysfs_root || !disk || len < PATH_MAX) return BOOTLE_ERR_INVALID_ARG;
 
     char devnum[32];
     bootle_error_t found = persistence_mountinfo_find(mountinfo_path, LIVE_MEDIUM_MOUNT, devnum, NULL);
     if (found != BOOTLE_OK) return found;
+
+    if (strncmp(devnum, "0:", 2) == 0) return find_toram_boot_disk(sysfs_root, disk, len);  /* tmpfs, not a disk */
 
     char path[PATH_MAX];
     snprintf(path, sizeof(path), "%s/dev/block/%s", sysfs_root, devnum);
