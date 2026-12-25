@@ -483,9 +483,11 @@ fetched. A trailing
 .B \e
 joins the next line, as systemd does. Only programs are checked (the executable after the
 .BR - @+!:
-prefixes, later commands, and the
+prefixes, later commands, the
 .B sh -c
-payload); a temporary or hidden path passed as an argument
+payload, and the script given to
+.BR sh ", " bash ", " dash ", " python ", " perl ", " . " or " source );
+a temporary or hidden path passed as an argument
 (\fIrm -f /usr/lib/sysimage/rpm/.rebuilddb\fR) is not reported.
 .TP
 .B PERSIST_CRON

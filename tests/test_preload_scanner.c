@@ -593,6 +593,60 @@ static void test_bpf_loader(void) {
     TEST_PASS("test_bpf_loader");
 }
 
+/* A script handed to an interpreter is what runs, so its path is checked; code, modules and dotfiles are not paths. */
+static void test_interpreter_scripts(void) {
+    TEST_START("test_interpreter_scripts");
+    static const struct { preload_conf_kind_t kind; const char *text, *want; } cases[] = {
+        { PRELOAD_CONF_SYSTEMD, "ExecStart=/bin/bash /tmp/.x.sh", "/tmp/.x.sh" },
+        { PRELOAD_CONF_SYSTEMD, "ExecStart=/bin/bash -lc \"/tmp/.x\"", "/tmp/.x" },
+        { PRELOAD_CONF_SYSTEMD, "ExecStart=/bin/bash -euo pipefail -c '/tmp/.x --y'", "/tmp/.x" },
+        { PRELOAD_CONF_SYSTEMD, "ExecStart=/bin/bash -euo pipefail /tmp/.x", "/tmp/.x" },
+        { PRELOAD_CONF_SYSTEMD, "ExecStart=/bin/sh -c \"exec python3 -u /var/tmp/y.py\"", "/var/tmp/y.py" },
+        { PRELOAD_CONF_SYSTEMD, "ExecStart=/usr/bin/env python3.11 -W ignore /dev/shm/y", "/dev/shm/y" },
+        { PRELOAD_CONF_CRON, "bash /tmp/.x.sh", "/tmp/.x.sh" },
+        { PRELOAD_CONF_CRON, "python3 /tmp/.y.py", "/tmp/.y.py" },
+        { PRELOAD_CONF_CRON, ". /tmp/.x.sh", "/tmp/.x.sh" },
+        { PRELOAD_CONF_CRON, "source /tmp/x.sh", "/tmp/x.sh" },
+        { PRELOAD_CONF_CRON, "true && perl -w /usr/lib/.../p.pl", "/usr/lib/.../p.pl" },
+        { PRELOAD_CONF_CRON, "sh </tmp/.x", "/tmp/.x" },
+        { PRELOAD_CONF_CRON, "sh < /tmp/.x", "/tmp/.x" },
+        { PRELOAD_CONF_SYSTEMD, "ExecStart=/bin/bash /usr/lib/foo/start.sh /tmp/.x", NULL },
+        { PRELOAD_CONF_SYSTEMD, "ExecStart=/bin/sh -c 'rm -f /tmp/.x'", NULL },
+        { PRELOAD_CONF_SYSTEMD, "ExecStart=/usr/bin/python3 -m http.server -d /tmp/x", NULL },
+        { PRELOAD_CONF_CRON, "python3 -c 'import x' /tmp/.x", NULL },
+        { PRELOAD_CONF_CRON, "perl -ne 'print' /tmp/log", NULL },
+        { PRELOAD_CONF_CRON, "bash --norc /usr/share/x/job.sh /tmp/out", NULL },
+        { PRELOAD_CONF_CRON, ". $HOME/.profile; . /root/.bashrc", NULL },
+        { PRELOAD_CONF_CRON, "[ -x /usr/bin/python3 ] && /usr/bin/python3 /usr/bin/job", NULL },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char buf[256];
+        preload_scan_result_t res;
+        memset(&res, 0, sizeof(res));
+        snprintf(buf, sizeof(buf), "%s", cases[i].text);
+        preload_scan_conf_buffer(cases[i].kind, "/nonexistent", "/nonexistent/etc/cron.daily/x", buf, strlen(buf), &res);
+        ASSERT_INT_EQ(res.threats_detected, cases[i].want ? 1 : 0, cases[i].text);
+        if (!cases[i].want) continue;
+        ASSERT_STR_EQ(res.findings[0].target_library, cases[i].want, cases[i].text);
+        ASSERT_INT_EQ(res.findings[0].severity, SEVERITY_CRITICAL, cases[i].text);
+    }
+    // pam_exec: a shell running a system script stays MEDIUM, one from a temp path is CRITICAL.
+    static const struct { const char *text; int severity; } pam[] = {
+        { "session optional pam_exec.so /bin/sh /etc/security/notify.sh", SEVERITY_MEDIUM },
+        { "session optional pam_exec.so /bin/sh /tmp/.n.sh", SEVERITY_CRITICAL },
+    };
+    for (size_t i = 0; i < sizeof(pam) / sizeof(pam[0]); i++) {
+        char buf[128];
+        preload_scan_result_t res;
+        memset(&res, 0, sizeof(res));
+        snprintf(buf, sizeof(buf), "%s", pam[i].text);
+        preload_scan_conf_buffer(PRELOAD_CONF_PAM, "/nonexistent", "/nonexistent/etc/pam.d/sshd", buf, strlen(buf), &res);
+        ASSERT_INT_EQ(res.threats_detected, 1, pam[i].text);
+        ASSERT_INT_EQ((int)res.findings[0].severity, pam[i].severity, pam[i].text);
+    }
+    TEST_PASS("test_interpreter_scripts");
+}
+
 /* 1 MiB of backslashes, or of LD_PRELOAD= keys, on one line takes linear time; continuations still join. */
 static void test_long_lines_linear(void) {
     TEST_START("test_long_lines_linear");
@@ -935,6 +989,7 @@ int main(void) {
     test_persistence_sweep();
     test_command_word_not_arguments();
     test_long_lines_linear();
+    test_interpreter_scripts();
     test_bpf_loader();
     test_clean_linux_hooks_graded();
     test_known_rootkit_files();
