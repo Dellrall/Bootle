@@ -12,6 +12,7 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -406,6 +407,30 @@ static void test_exec_argv_background_child(void) {
     TEST_PASS("test_exec_argv_background_child");
 }
 
+/* Failed captures over n calls, each made about one page deeper in the stack. */
+static int capture_failures_by_depth(int n) {
+    volatile char pad[4608];
+    pad[0] = 0;
+    const char *const argv[] = {"cat", NULL};
+    uint8_t *out = NULL;
+    size_t len = 0;
+    int failed = disk_exec_capture(argv, (const uint8_t *)"hi", 2, &out, &len, 16) != BOOTLE_OK;
+    free(out);
+    return n > 1 ? failed + capture_failures_by_depth(n - 1) : failed + pad[0];
+}
+
+/* A scan that already maps more than the child's address space limit can still start a decompressor. */
+static void test_exec_capture_large_parent(void) {
+    TEST_START("test_exec_capture_large_parent");
+    size_t size = (size_t)2 << 30;
+    void *big = mmap(NULL, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    ASSERT_TRUE(big != MAP_FAILED, "mmap");
+    int failed = capture_failures_by_depth(64);
+    munmap(big, size);
+    ASSERT_INT_EQ(failed, 0, "Every capture succeeds, whatever the stack depth");
+    TEST_PASS("test_exec_capture_large_parent");
+}
+
 static void test_ensure_private_dir(void) {
     TEST_START("test_ensure_private_dir");
     char parent[] = "/tmp/bootle_privdir_XXXXXX";
@@ -608,6 +633,7 @@ int main(void) {
     test_exec_sigpipe_thread_local();
     test_exec_argv_not_found();
     test_exec_argv_background_child();
+    test_exec_capture_large_parent();
     test_ensure_private_dir();
     test_resolve_in_root();
     test_set_block_ro_refuses_non_block();
