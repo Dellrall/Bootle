@@ -60,6 +60,14 @@ static void sigpipe_restore(const sigset_t *old) {
     pthread_sigmask(SIG_SETMASK, old, NULL);
 }
 
+/* RLIMIT_AS counts what the parent had mapped, terabytes under ASan: past the limit the stack can no longer grow and
+   the next deeper call crashes. Reserve what the child needs up to exec first. */
+static __attribute__((noinline)) void grow_stack(void) {
+    volatile char room[64 * 1024];
+    room[0] = 0;
+    (void)room[0];
+}
+
 /* Limits for a child that parses suspect data: CPU time, address space, no files written, no core,
    no privilege gain, no network, and not root. Returns false if any step fails; the child must then not exec. */
 #define EXEC_SANDBOX_CPU_SECONDS 60
@@ -69,6 +77,7 @@ static bool exec_sandbox_child(void) {
     struct rlimit cpu = { EXEC_SANDBOX_CPU_SECONDS, EXEC_SANDBOX_CPU_SECONDS };
     struct rlimit mem = { EXEC_SANDBOX_MEMORY_BYTES, EXEC_SANDBOX_MEMORY_BYTES };
     struct rlimit none = { 0, 0 };
+    grow_stack();
     if (setrlimit(RLIMIT_CPU, &cpu) != 0 || setrlimit(RLIMIT_AS, &mem) != 0 ||
         setrlimit(RLIMIT_FSIZE, &none) != 0 || setrlimit(RLIMIT_CORE, &none) != 0) return false;
     // Own empty network namespace (loopback down): a hostile parser cannot phone home. Needs root.
