@@ -23,6 +23,20 @@
 .story > li { display: grid; grid-template-columns: 4fr 7fr; gap: 40px; align-items: center; }
 .pic { margin: 0; min-width: 0; background: var(--panel-alt); border: 1px solid var(--border); border-radius: 12px; padding: 24px; }
 
+/* The story pinned in place; the script sets --in and --out (0 to 1) on each step and --p on each bar */
+.rail { display: none; }
+.pinned { height: 420vh; height: 420svh; }
+.pinned .stage { position: sticky; top: 0; height: 100vh; height: 100svh; display: flex; flex-direction: column; justify-content: center; overflow-y: clip; }
+.pinned .lead { margin: 0; }
+.pinned .story { gap: 0; margin-top: 36px; }
+.pinned .story > li { grid-area: 1 / 1; --in: 0; --out: 0; }
+.pinned .story > li:first-child { --in: 1; }
+.pinned .story > li > div { opacity: calc((var(--in) - 0.5) * 2 - var(--out) * 2); transform: translateY(calc((1 - var(--in)) * 60px - var(--out) * 60px)); }
+.pinned .pic { height: min(500px, 62vh); display: flex; flex-direction: column; justify-content: center; transform: translateY(calc((1 - var(--in)) * 100vh - var(--out) * 22px)) scale(calc(1 - var(--out) * 0.06)); filter: brightness(calc(1 - var(--out) * 0.5)); box-shadow: 0 -12px 40px rgba(0,0,0,0.45); }
+.pinned .ringed { flex: 0 1 auto; min-height: 0; aspect-ratio: 1320 / 820; margin: 0 auto; max-width: 100%; }
+.pinned .rail { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 32px; }
+.rail i { height: 4px; border-radius: 2px; background: linear-gradient(var(--accent), var(--accent)) 0 / calc(var(--p, 0) * 100%) 100% no-repeat var(--border); }
+
 /* Icons and pictures are line drawings; the resting style is the last frame, so they also work without motion */
 .sprite { position: absolute; width: 0; height: 0; }
 .ico, .scene use { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
@@ -71,10 +85,15 @@
 
 /* What it checks, and what the result means */
 .facts { margin: 32px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 28px 36px; }
-#checks .facts { grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
 .facts .ico { margin-bottom: 10px; }
 .facts dt { font-weight: 700; font-size: 17px; }
 .facts dd { margin: 4px 0 0; color: #b6c0cb; font-size: 15px; }
+.home #checks { padding: 36px 0; }
+#checks h2 { font-size: 24px; margin: 0; }
+#checks .facts { margin-top: 20px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 16px 32px; }
+#checks .facts > div { display: grid; grid-template-columns: 28px 1fr; column-gap: 12px; align-content: start; }
+#checks .ico { width: 28px; height: 28px; margin: 0; grid-row: span 2; }
+#checks dt { font-size: 15px; } #checks dd { margin: 0; font-size: 14px; line-height: 1.45; }
 .facts .v { font-family: var(--mono); font-size: 15px; }
 .v-clean { color: #56d364; } .v-sus { color: #e3b341; } .v-threat { color: #ff7b72; } .v-inc { color: var(--accent); }
 .more { margin-top: 28px !important; }
@@ -84,6 +103,9 @@
   .home section { padding: 52px 0; }
   .hero .wrap, .story > li { grid-template-columns: minmax(0, 1fr); gap: 22px; }
   .story { gap: 52px; }
+  .pinned .story { margin-top: 20px; }
+  .pinned .story > li { grid-template-rows: 112px auto; gap: 12px; }
+  .pinned .pic { height: min(400px, 48vh); }
 }
 @media (max-width: 560px) {
   .wrap { padding: 0 16px; }
