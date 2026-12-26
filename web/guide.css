@@ -1,0 +1,85 @@
+/* USB guide (guide.html); colours and buttons come from style.css */
+.guide { height: 100dvh; display: flex; flex-direction: column; }
+.guide-title { margin: 0; }
+.guide-grid {
+  flex: 1; min-height: 0; display: grid;
+  grid-template: "picker stage step" minmax(0, 1fr) "slides slides slides" auto / 270px minmax(0, 1fr) 400px;
+}
+.guide :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.guide kbd {
+  font: 600 0.9em var(--mono); padding: 1px 7px; border-radius: 5px; white-space: nowrap;
+  background: #212c3b; border: 1px solid #3a4a60; border-bottom-width: 2px; color: #fff;
+}
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  background: #1c2430; color: var(--fg); border: 1px solid var(--border); border-radius: 999px;
+  padding: 6px 12px; font: 13px var(--sans); cursor: pointer;
+}
+.chip:hover { border-color: var(--accent); }
+.chip[aria-pressed="true"] { background: #1d2d42; border-color: var(--accent); color: #fff; font-weight: 600; }
+
+.picker { grid-area: picker; overflow-y: auto; padding: 14px; background: var(--panel-alt); border-right: 1px solid var(--border); }
+.picker summary { cursor: pointer; margin-bottom: 12px; }
+.picker .search-input { width: 100%; margin: 10px 0; }
+.machines { display: flex; flex-direction: column; gap: 4px; }
+.machine {
+  text-align: left; background: none; color: var(--fg); border: 1px solid transparent; border-radius: 6px;
+  padding: 8px 10px; font: 14px var(--sans); cursor: pointer;
+}
+.machine small { display: block; color: var(--muted); font-size: 12px; }
+.machine:hover { background: #1c2430; }
+.machine[aria-pressed="true"] { background: #1d2d42; border-color: var(--accent); }
+
+.stage { grid-area: stage; position: relative; overflow: hidden; min-width: 0; background: radial-gradient(circle at 50% 35%, #1d2733, #0b0f14 75%); }
+.stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: pan-y; cursor: grab; }
+.stage canvas:active { cursor: grabbing; }
+.stage-reset { position: absolute; top: 12px; right: 12px; }
+.stage-hint { position: absolute; bottom: 10px; left: 0; right: 0; margin: 0; text-align: center; pointer-events: none; }
+.no-3d { position: absolute; inset: 40% 24px auto; margin: 0; text-align: center; }
+.marker { position: absolute; left: 0; top: 0; pointer-events: none; }
+.marker::before {
+  content: ""; position: absolute; width: 14px; height: 14px; margin: -7px; border-radius: 50%;
+  background: var(--accent); border: 2px solid #fff; animation: pulse 1.6s infinite;
+}
+.marker span {
+  position: absolute; bottom: 18px; left: 0; transform: translateX(-50%); white-space: nowrap;
+  padding: 5px 11px; border-radius: 6px; background: #0b1420; border: 1px solid var(--accent); color: #fff; font-weight: 600;
+}
+@keyframes pulse { from { box-shadow: 0 0 0 0 rgba(88,166,255,0.7); } to { box-shadow: 0 0 0 18px rgba(88,166,255,0); } }
+
+.step { grid-area: step; overflow-y: auto; padding: 18px 20px; background: var(--panel); border-left: 1px solid var(--border); font-size: 15px; line-height: 1.55; }
+.step > p { margin: 0; }
+.step h2 { margin: 2px 0 14px; font-size: 22px; line-height: 1.25; }
+.step-body ol { padding-left: 22px; margin: 12px 0; }
+.step-body li { margin-bottom: 9px; }
+.step-body pre { margin: 8px 0; padding: 10px 12px; overflow-x: auto; background: #0b0f14; border: 1px solid var(--border); border-radius: 6px; font: 12.5px/1.5 var(--mono); }
+.step-body a { text-decoration: underline; }
+.callout { margin: 12px 0; padding: 10px 12px; border-radius: 6px; background: rgba(88,166,255,0.09); border: 1px solid rgba(88,166,255,0.3); }
+.callout-warn { background: rgba(210,153,34,0.11); border-color: rgba(210,153,34,0.45); }
+.verdicts { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; margin: 0; }
+.verdicts dt { font-weight: 700; }
+.verdicts dd { margin: 0; }
+.v-clean { color: #3fb950; } .v-sus { color: var(--yellow); } .v-threat { color: var(--red); } .v-inc { color: var(--accent); }
+
+.slides { grid-area: slides; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 16px; background: #161b22; border-top: 1px solid var(--border); }
+.slides > .btn { min-width: 92px; min-height: 40px; justify-content: center; font-weight: 600; }
+.btn-next { background: #1f6feb; border-color: #388bfd; color: #fff; }
+.btn-next:hover:not(:disabled) { background: #388bfd; }
+.slides ol { list-style: none; display: flex; gap: 4px; margin: 0; padding: 0; }
+.dot { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--border); background: #1c2430; color: var(--muted); font: 600 12px var(--sans); cursor: pointer; padding: 0; }
+.dot.done { color: var(--accent); border-color: rgba(88,166,255,0.5); }
+.dot[aria-current] { background: #1f6feb; border-color: #fff; color: #fff; }
+
+@media (max-width: 1000px) {
+  .guide { height: auto; min-height: 100dvh; }
+  .guide-grid { grid-template: "picker" auto "stage" 46dvh "step" 1fr "slides" auto / minmax(0, 1fr); }
+  .picker { border: 0; padding: 12px 16px; }
+  .picker summary { margin: 0; }
+  .picker[open] summary { margin-bottom: 12px; }
+  .machines { max-height: 40dvh; overflow-y: auto; }
+  .step { border: 0; }
+  .slides { position: sticky; bottom: 0; }
+}
+@media (max-width: 620px) { .slides ol { display: none; } }
+@media (prefers-reduced-motion: reduce) { .marker::before { animation: none; } }

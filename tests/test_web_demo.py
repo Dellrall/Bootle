@@ -1,6 +1,9 @@
 """Headless tests for the WebAssembly demo static assets and auto-generated Docs site."""
 
+import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,6 +32,45 @@ class WebDemoTests(unittest.TestCase):
             self.assertIn("MBR_BOOTKIT_ROVNIX", docs)
             self.assertIn("LKM_UNSIGNED", docs)
             self.assertIn("--inspect-file", docs)
+
+    def test_guide_files_are_bundled(self):
+        with tempfile.TemporaryDirectory() as out:
+            subprocess.run([sys.executable, BUILD_SCRIPT, "--docs-only", "--out", out], check=True, capture_output=True, timeout=30)
+            todo, seen = ["guide.html"], set()
+            while todo:
+                rel = todo.pop()
+                if rel in seen:
+                    continue
+                seen.add(rel)
+                self.assertTrue(os.path.isfile(os.path.join(out, rel)), f"missing {rel}")
+                if not rel.endswith((".html", ".js")):
+                    continue
+                with open(os.path.join(out, rel), encoding="utf-8") as f:
+                    text = f.read()
+                pattern = (r'(?:href|src)="(?!https?:)([^"#]+)' if rel.endswith(".html") else r"""(?:from |import\()['"](\.[^'"]+)""")
+                refs = re.findall(pattern, text)
+                todo += [os.path.normpath(os.path.join(os.path.dirname(rel), r)) for r in set(refs)
+                         if r not in ("docs.html", "index.html")]
+            self.assertIn("vendor/three/three.min.js", seen)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_guide_content(self):
+        script = """
+import { GRUB_ENTRIES, GROUPS, MACHINES, STEPS, TOOLS } from "./web/guide-data.js";
+const pages = [];
+for (const m of MACHINES) for (const s of STEPS) for (const t of TOOLS) pages.push(s.body(m, t.id));
+console.log(JSON.stringify({ grub: GRUB_ENTRIES, ids: MACHINES.map((m) => m.id), pages,
+  stray: MACHINES.filter((m) => !GROUPS.some((g) => g.id === m.group)).map((m) => m.id) }));
+"""
+        r = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        guide = json.loads(r.stdout)
+        with open(os.path.join(ROOT, "scripts", "build_iso.sh"), encoding="utf-8") as f:
+            self.assertEqual(guide["grub"], re.findall(r'^menuentry "([^"]+)"', f.read(), re.M))
+        self.assertEqual(len(guide["ids"]), len(set(guide["ids"])))
+        self.assertEqual(guide["stray"], [])
+        for page in guide["pages"]:
+            self.assertNotRegex(page, r"undefined|\[object|null")
 
     def test_web_sources_exist(self):
         for rel in ("web/index.html", "web/style.css", "web/app.js", "web/tui.js",

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **3D USB guide** ([guide.html](https://dellrall.github.io/Bootle/guide.html)): a 12-step slideshow with 3D models that shows how to prepare the stick, start it and scan, with the boot keys of 34 kinds of laptop, desktop and motherboard.
+
 ## [1.17.3] - 2026-12-26
 
 ### Fixed

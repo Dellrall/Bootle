@@ -323,6 +323,7 @@ def build_docs_html(out_dir, version):
     </div>
     <div class="topbar-right">
       <a href="index.html" class="btn btn-primary-outline">Launch WebAssembly Demo</a>
+      <a href="guide.html" class="btn">3D USB Guide</a>
       <a href="https://github.com/Dellrall/Bootle/releases/latest" target="_blank" rel="noopener" class="btn">Download Live ISO</a>
       <a href="https://github.com/Dellrall/Bootle" target="_blank" rel="noopener" class="btn">GitHub</a>
     </div>
@@ -394,6 +395,7 @@ def build_docs_html(out_dir, version):
 
       <section id="setup" class="doc-section">
         <h2>USB Setup &amp; Boot Guide</h2>
+        <p>Prefer pictures? The <a href="guide.html">3D USB guide</a> shows each step for your make of laptop, desktop or motherboard.</p>
         {md_to_html(setup_md)}
       </section>
 
@@ -421,8 +423,10 @@ def build_docs_html(out_dir, version):
 
 
 def copy_static(out_dir):
-    for fn in ("index.html", "style.css", "app.js", "tui.js"):
+    for fn in ("index.html", "style.css", "app.js", "tui.js", "guide.html", "guide.css", "guide.js",
+               "guide-data.js", "guide-models.js", "guide-scene.js", "guide-screens.js"):
         shutil.copy2(os.path.join(REPO_ROOT, "web", fn), os.path.join(out_dir, fn))
+    shutil.copytree(os.path.join(REPO_ROOT, "web", "vendor"), os.path.join(out_dir, "vendor"), dirs_exist_ok=True)
     assets_out = os.path.join(out_dir, "assets")
     os.makedirs(assets_out, exist_ok=True)
     shutil.copy2(os.path.join(REPO_ROOT, "assets", "plymouth", "logo.png"), os.path.join(assets_out, "logo.png"))
