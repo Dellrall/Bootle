@@ -19,7 +19,7 @@
 | :---: | :---: |
 | ![Bootle GTK 3 Graphical Interface](docs/screenshots/bootle-gui.png) | ![Bootle Console TUI](docs/screenshots/bootle-tui.png) |
 
-Try the compiled C11 engines directly in your browser with the **[Live WebAssembly Demo](https://dellrall.github.io/Bootle/)**.
+Try the compiled C11 engines directly in your browser with the **[Live WebAssembly Demo](https://dellrall.github.io/Bootle/)**. The **[3D USB Guide](https://dellrall.github.io/Bootle/guide.html)** shows how to prepare the stick and start it on your make of laptop, desktop or motherboard.
 
 ---
 
