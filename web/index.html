@@ -9,6 +9,29 @@
   <link rel="stylesheet" href="home.css">
 </head>
 <body class="home">
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.6 6.6a7.6 7.6 0 1 0 10.8 0"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></symbol>
+    <symbol id="i-system" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M6.5 6.5h.01M9.5 6.5h.01"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l8 3v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6z"/></symbol>
+    <symbol id="i-shield-ok" viewBox="0 0 24 24"><path d="M12 3l8 3v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6zM8.5 12l2.5 2.5 4.5-5"/></symbol>
+    <symbol id="i-bug" viewBox="0 0 24 24"><rect x="8" y="8" width="8" height="11" rx="4"/><path d="M9.5 8a2.5 2.5 0 0 1 5 0M12 11v8M8 11L4.5 9M8 14H4M8 17l-3 2.5M16 11l3.5-2M16 14h4M16 17l3 2.5"/></symbol>
+    <symbol id="i-stranger" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.5 3.5-7 8-7s8 2.5 8 7M8.2 7.5h7.6"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="12" r="4"/><path d="M11.5 12H21v3.5M17 12v3"/></symbol>
+    <symbol id="i-disk" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 14h18M7 17h.01M10.5 17h.01"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M10 10h4v4h-4zM9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/></symbol>
+    <symbol id="i-loop" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.5-5.8M20 3v5h-5"/></symbol>
+    <symbol id="i-core" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6h6l2 2.5h10V19H3z"/></symbol>
+    <symbol id="i-report" viewBox="0 0 24 24"><path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h3"/></symbol>
+    <symbol id="i-ok" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.8 2.8L16 9.5"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4.5M12 17.3h.01"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><path d="M8.3 3h7.4L21 8.3v7.4L15.7 21H8.3L3 15.7V8.3zM12 7.5v5.5M12 16.3h.01"/></symbol>
+    <symbol id="i-ask" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.3 9.5a2.7 2.7 0 1 1 3.8 2.5c-.8.4-1.1.9-1.1 1.7M12 16.7h.01"/></symbol>
+    <symbol id="i-memory" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="9" rx="1.5"/><path d="M7 10v3M10.5 10v3M14 10v3M17.5 10v3M6 16v2.5M10 16v2.5M14 16v2.5M18 16v2.5"/></symbol>
+    <symbol id="i-broom" viewBox="0 0 24 24"><path d="M19 4l-7 8M9 10l5.5 4.5L11 21H4c2-3 3-6 5-11zM8 21l2-4"/></symbol>
+  </svg>
   <header class="topbar">
     <a class="brand" href="index.html">
       <img src="assets/logo.png" alt="Bootle" class="brand-logo" onerror="this.style.display='none'">
@@ -27,7 +50,7 @@
       <div class="wrap">
         <div>
           <h1>Find malware that starts before your system does</h1>
-          <p class="lead">Bootle runs from a USB stick. It checks a computer's disk while the computer's own system is switched off, so malware on that disk is not running and cannot cover its tracks.</p>
+          <p class="lead">Bootle runs from a USB stick and checks the disk while its own system is off, so malware there cannot cover its tracks.</p>
           <div class="actions">
             <a class="btn btn-main" href="guide.html">Make a Bootle stick</a>
             <a class="btn" href="demo.html">Try it in your browser</a>
@@ -40,66 +63,72 @@
     <section id="example">
       <div class="wrap">
         <h2>An example: Sam's laptop</h2>
-        <p class="lead">Sam is made up, but the problem is not. This is the job Bootle was built for.</p>
+        <p class="lead">A made-up person with a real kind of problem.</p>
         <ol class="story">
           <li>
             <div>
               <h3>1. Something is wrong</h3>
-              <p>Someone keeps getting into Sam's accounts, even after Sam changes the passwords. The antivirus scans the whole laptop and finds nothing.</p>
+              <p>Someone keeps getting into Sam's accounts. The antivirus finds nothing.</p>
             </div>
             <figure class="pic">
-              <div class="notes">
-                <div class="note note-bad"><b>New sign-in</b>Your account was opened at 03:12 from a place you have never been.</div>
-                <div class="note note-ok"><b>No threats found</b>Antivirus: full scan finished. Your laptop is protected.</div>
-              </div>
-              <figcaption>Two messages on the same laptop. They cannot both be the whole truth.</figcaption>
+              <svg class="scene" viewBox="0 0 480 220" role="img" aria-label="Sam's laptop shows a green all-clear from the antivirus, while a key travels from the laptop to a stranger.">
+                <rect class="box" x="220" y="24" width="200" height="132" rx="8"/><path class="box" d="M196 162h248l-10 14H206z"/>
+                <g class="ok pop" style="--d:.3s"><use href="#i-shield-ok" x="288" y="36" width="64" height="64"/><text x="320" y="136">All clear</text></g>
+                <path class="dash" d="M196 92h-88"/>
+                <g class="bad pop" style="--d:1.6s"><use href="#i-stranger" x="28" y="52" width="72" height="72"/><text x="64" y="156">Stranger</text></g>
+                <g class="bad steal"><use href="#i-key" x="134" y="72" width="40" height="40" class="solid"/></g>
+                <text x="320" y="204">Sam's laptop</text>
+              </svg>
             </figure>
           </li>
           <li>
             <div>
-              <h3>2. Why the antivirus sees nothing</h3>
-              <p>A computer starts in steps, and each step starts the next. Here, malware has changed the start-up file, which runs before the system and before the antivirus.</p>
-              <p>Whatever starts first can lie to everything after it. Malware like this is called a <b>bootkit</b>.</p>
+              <h3>2. The malware starts first</h3>
+              <p>It changed the start-up file, so it can lie to everything that starts later. This is a <b>bootkit</b>.</p>
             </div>
             <figure class="pic">
-              <ol class="chain">
-                <li><b>Power on</b>The laptop wakes up</li>
-                <li class="bad"><b>Start-up file</b>Changed by malware</li>
-                <li class="fooled"><b>System</b>Told that all is well</li>
-                <li class="fooled"><b>Antivirus</b>Sees no threat</li>
-              </ol>
-              <figcaption>The antivirus asks the system what is on the disk, and gets the answer the malware wants.</figcaption>
+              <svg class="scene" viewBox="0 0 480 190" role="img" aria-label="Four parts start one after another: power, start-up file, system, antivirus. A bug lands on the start-up file and spreads to the system and the antivirus.">
+                <circle class="box" cx="60" cy="100" r="38"/><use href="#i-power" x="40" y="80" width="40" height="40"/><text x="60" y="168">Power</text>
+                <path class="wire" d="M98 100h44"/><circle class="box" cx="180" cy="100" r="38"/><circle class="infect" style="--d:1.1s" cx="180" cy="100" r="38"/><use href="#i-file" x="160" y="80" width="40" height="40"/><text x="180" y="168">Start-up file</text>
+                <path class="wire" d="M218 100h44"/><path class="wire hot draw" style="--d:1.5s" d="M218 100h44"/><circle class="box" cx="300" cy="100" r="38"/><circle class="infect" style="--d:2s" cx="300" cy="100" r="38"/><use href="#i-system" x="280" y="80" width="40" height="40"/><text x="300" y="168">System</text>
+                <path class="wire" d="M338 100h44"/><path class="wire hot draw" style="--d:2.4s" d="M338 100h44"/><circle class="box" cx="420" cy="100" r="38"/><circle class="infect" style="--d:2.9s" cx="420" cy="100" r="38"/><use href="#i-shield" x="400" y="80" width="40" height="40"/><text x="420" y="168">Antivirus</text>
+                <g class="bad drop"><use href="#i-bug" x="194" y="40" width="44" height="44" class="solid"/></g>
+                <g class="ok pop" style="--d:3.5s"><rect class="box" x="374" y="14" width="92" height="32" rx="8"/><text x="420" y="36">All clear</text></g>
+              </svg>
             </figure>
           </li>
           <li>
             <div>
               <h3>3. Start from the stick instead</h3>
-              <p>Sam makes a Bootle stick on another computer, shuts the laptop down and starts it from the stick. Nothing on the laptop's disk runs, so the malware cannot act.</p>
-              <p>Bootle then reads the disk like a book. It does not repair, delete or change anything on it.</p>
+              <p>Sam's disk stays asleep, so the malware cannot act. Bootle only reads it.</p>
             </div>
             <figure class="pic">
-              <div class="rescue">
-                <div class="side"><b>Bootle</b>Runs from the USB stick and the laptop's memory</div>
-                <div class="side asleep"><b>Sam's disk</b>Not running
-                  <ul>
-                    <li class="bad">Start-up file: changed</li>
-                    <li>System files</li>
-                    <li>Programs that start by themselves</li>
-                  </ul>
-                </div>
-              </div>
-              <figcaption>With its system off, the disk is only data. The changed file is there to see.</figcaption>
+              <svg class="scene" viewBox="0 0 480 230" role="img" aria-label="A Bootle USB stick slides into the laptop. A scan line moves over Sam's sleeping disk and marks the start-up file in red.">
+                <rect class="box" x="88" y="44" width="160" height="106" rx="8"/><path class="box" d="M70 156h196l-8 14H78z"/>
+                <g class="stick"><rect class="usb" x="6" y="154" width="50" height="18" rx="4"/><path class="usb" d="M56 158h14v10H56z"/></g>
+                <g class="acc pop" style="--d:1s"><text class="big" x="168" y="104">BOOTLE</text></g>
+                <path class="dash acc" d="M252 98h34"/>
+                <rect class="box sleep" x="290" y="34" width="180" height="166" rx="10"/>
+                <text x="380" y="58" class="dim">Disk asleep</text>
+                <g class="dim pop" style="--d:.4s"><text x="452" y="26">z z</text></g>
+                <g><use href="#i-file" x="308" y="74" width="28" height="28"/><text class="left" x="344" y="94">Start-up file</text></g><g class="bad found"><rect class="alarm" x="300" y="69" width="160" height="38" rx="6"/></g><g><use href="#i-file" x="308" y="116" width="28" height="28"/><text class="left" x="344" y="136">System</text></g><g><use href="#i-file" x="308" y="158" width="28" height="28"/><text class="left" x="344" y="178">Programs</text></g>
+                <path class="beam" d="M292 68h176"/>
+                <text x="168" y="204">Runs from the stick</text>
+              </svg>
             </figure>
           </li>
           <li>
             <div>
               <h3>4. Get an answer</h3>
-              <p>Bootle reports that the start-up file was changed after its maker signed it, says where it is, and suggests what to do.</p>
-              <p>Sam saves the report, copies personal files to a safe place and sets the laptop up again from scratch.</p>
+              <p>Bootle shows which file was changed and what to do next.</p>
             </div>
             <figure class="pic shot">
-              <img src="assets/bootle-gui.png" width="1320" height="820" loading="lazy" alt="The Bootle app. A red banner says THREATS DETECTED. The first finding is a tampered signed EFI image, marked critical.">
-              <figcaption>The real app, showing sample data for this kind of attack.</figcaption>
+              <div class="ringed"><img src="assets/bootle-gui.png" width="1320" height="820" loading="lazy" alt="The Bootle app with sample data. A red banner says THREATS DETECTED. The first finding is a tampered signed EFI image, marked critical."></div>
+              <ol class="next">
+                <li class="pop" style="--d:1.2s"><svg class="ico" aria-hidden="true"><use href="#i-report"/></svg>Save the report</li>
+                <li class="pop" style="--d:1.7s"><svg class="ico" aria-hidden="true"><use href="#i-folder"/></svg>Copy your files</li>
+                <li class="pop" style="--d:2.2s"><svg class="ico" aria-hidden="true"><use href="#i-loop"/></svg>Install again</li>
+              </ol>
             </figure>
           </li>
         </ol>
@@ -109,14 +138,13 @@
     <section id="checks">
       <div class="wrap">
         <h2>What Bootle checks</h2>
-        <p class="lead">The places where malware can start early or come back by itself, on Windows and Linux disks.</p>
         <dl class="facts">
-          <div><dt>Start-up files</dt><dd>Are the files that start the system signed, unchanged, and not on Microsoft's list of blocked files?</dd></div>
-          <div><dt>First part of the disk</dt><dd>Is there code in the start sectors of older disks, or in the gap after them, that does not belong there?</dd></div>
-          <div><dt>Core of the system</dt><dd>Are there drivers or kernel modules that hide things, have been changed, or are not signed?</dd></div>
-          <div><dt>Programs that start by themselves</dt><dd>Do tasks, services or registry entries run something suspicious at every start?</dd></div>
-          <div><dt>System programs</dt><dd>On Linux, do the installed files still match what the distribution shipped?</dd></div>
-          <div><dt>The computer's firmware</dt><dd>Are its protections, such as Secure Boot, turned on? This is reported apart from the disk result.</dd></div>
+          <div><svg class="ico" aria-hidden="true"><use href="#i-file"/></svg><dt>Start-up files</dt><dd>Signed, unchanged and not blocked by Microsoft?</dd></div>
+          <div><svg class="ico" aria-hidden="true"><use href="#i-disk"/></svg><dt>First part of the disk</dt><dd>Any hidden code before the first partition?</dd></div>
+          <div><svg class="ico" aria-hidden="true"><use href="#i-core"/></svg><dt>Core of the system</dt><dd>Any changed or unsigned drivers?</dd></div>
+          <div><svg class="ico" aria-hidden="true"><use href="#i-loop"/></svg><dt>Programs that start by themselves</dt><dd>Anything suspicious at every start?</dd></div>
+          <div><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg><dt>System programs</dt><dd>On Linux, still as the distribution shipped them?</dd></div>
+          <div><svg class="ico" aria-hidden="true"><use href="#i-chip"/></svg><dt>Firmware settings</dt><dd>Is Secure Boot on? Reported apart from the disk result.</dd></div>
         </dl>
       </div>
     </section>
@@ -125,10 +153,10 @@
       <div class="wrap">
         <h2>What the result means</h2>
         <dl class="facts">
-          <div><dt class="v v-clean">CLEAN</dt><dd>Every check ran and found nothing.</dd></div>
-          <div><dt class="v v-sus">SUSPICIOUS</dt><dd>Something is unusual. Compare it with what the owner installed.</dd></div>
-          <div><dt class="v v-threat">THREATS</dt><dd>There are strong signs of malware. Do not trust this system.</dd></div>
-          <div><dt class="v v-inc">INCOMPLETE</dt><dd>A check could not run, for example because the disk is locked. Nothing is proven.</dd></div>
+          <div><svg class="ico v-clean" aria-hidden="true"><use href="#i-ok"/></svg><dt class="v v-clean">CLEAN</dt><dd>Every check ran and found nothing.</dd></div>
+          <div><svg class="ico v-sus" aria-hidden="true"><use href="#i-warn"/></svg><dt class="v v-sus">SUSPICIOUS</dt><dd>Something is unusual. Look closer.</dd></div>
+          <div><svg class="ico v-threat" aria-hidden="true"><use href="#i-stop"/></svg><dt class="v v-threat">THREATS</dt><dd>Strong signs of malware. Do not trust it.</dd></div>
+          <div><svg class="ico v-inc" aria-hidden="true"><use href="#i-ask"/></svg><dt class="v v-inc">INCOMPLETE</dt><dd>A check could not run. Nothing is proven.</dd></div>
         </dl>
       </div>
     </section>
@@ -136,20 +164,20 @@
     <section id="limits">
       <div class="wrap">
         <h2>What it cannot do</h2>
-        <ul class="limits">
-          <li><b>CLEAN is not proof.</b> Bootle is in beta. It has been tested on planted examples, not yet on real bootkit samples.</li>
-          <li><b>It does not remove malware.</b> It tells you what it found and what to do next.</li>
-          <li><b>It does not replace your antivirus.</b> It looks where an antivirus has trouble looking, and only when you start it.</li>
-          <li><b>It cannot see malware that lives only in memory.</b> That is gone once the computer is switched off.</li>
-        </ul>
-        <p>The <a href="docs.html">docs</a> have the full list of checks and limits.</p>
+        <dl class="facts">
+          <div><svg class="ico" aria-hidden="true"><use href="#i-ask"/></svg><dt>Prove a computer is clean</dt><dd>Bootle is in beta and not yet tested on real bootkit samples.</dd></div>
+          <div><svg class="ico" aria-hidden="true"><use href="#i-broom"/></svg><dt>Remove malware</dt><dd>It tells you what it found and what to do.</dd></div>
+          <div><svg class="ico" aria-hidden="true"><use href="#i-shield"/></svg><dt>Replace your antivirus</dt><dd>It only checks when you start it.</dd></div>
+          <div><svg class="ico" aria-hidden="true"><use href="#i-memory"/></svg><dt>See malware only in memory</dt><dd>That is gone once the computer is off.</dd></div>
+        </dl>
+        <p class="more">See the <a href="docs.html">docs</a> for every check and limit.</p>
       </div>
     </section>
 
     <section id="start">
       <div class="wrap">
         <h2>Try it yourself</h2>
-        <p class="lead">You need a USB stick of 4 GB or more and a computer you trust. The guide shows each step in 3D, with the right keys for your make of laptop or desktop.</p>
+        <p class="lead">All you need is a 4 GB USB stick and a computer you trust.</p>
         <div class="actions">
           <a class="btn btn-main" href="guide.html">Open the 3D guide</a>
           <a class="btn" href="https://github.com/Dellrall/Bootle/releases/latest" target="_blank" rel="noopener">Download Bootle</a>
@@ -160,5 +188,18 @@
   </main>
 
   <footer><div class="wrap">Bootle is free software under the <a href="https://github.com/Dellrall/Bootle/blob/main/LICENSE" target="_blank" rel="noopener">GPL 3.0 or later</a> license.</div></footer>
+  <script>
+    // Each picture plays when it scrolls into view and ends on its final frame
+    const seen = new IntersectionObserver((entries) => entries.forEach((e) => {
+      for (const a of e.target.anims) {
+        if (e.isIntersecting) a.play();
+        else { a.pause(); a.currentTime = 0; }
+      }
+    }), { threshold: 0.35 });
+    document.querySelectorAll(".pic").forEach((pic) => {
+      pic.anims = pic.getAnimations({ subtree: true });
+      seen.observe(pic);
+    });
+  </script>
 </body>
 </html>
