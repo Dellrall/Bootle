@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.17.3] - 2026-12-26
+
 ### Fixed
 - **EFI partitions could not be mounted in the default boot mode**: the live system froze kernel modules without `nls_ascii`, the character set Debian's FAT driver needs, so every scan since 1.17.0 ended with the UEFI engine in `ERROR`. SD cards (`mmc_block`), linear arrays, cached LVs and integrity-backed volumes inserted after boot open again too.
 - **Report storage works in RAM mode**: with `toram`, the default since 1.17.0, `BOOTLE_DATA` was never found and `F4` could not create it, so reports were lost at power-off. The stick is now found by its ISO UUID and pinned USB hardware; if two sticks match, neither is touched.
