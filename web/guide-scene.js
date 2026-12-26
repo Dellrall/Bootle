@@ -48,7 +48,7 @@ export function createStage(canvas, marker) {
   const trusted = buildTrusted();
   const stick = usbStick();
   scene.add(trusted.group, stick);
-  let suspect = null, machine = null, view = null, markAt = null, home = null, move = null, queued = false;
+  let suspect = null, machine = null, view = null, markAt = null, home = null, move = null, queued = false, blinking = 0;
 
   const imgs = {};
   for (const name of ["gui", "tui"]) {
@@ -133,6 +133,20 @@ export function createStage(canvas, marker) {
     invalidate();
   }
 
+  // Five blinks per step, then a steady light: endless blinking distracts from the text.
+  function blink(light, on) {
+    clearInterval(blinking);
+    if (!light) return;
+    light.visible = on;
+    if (!on || reduced.matches) return;
+    let n = 0;
+    blinking = setInterval(() => {
+      light.visible = n % 2 === 1;
+      if (++n === 10) clearInterval(blinking);
+      invalidate();
+    }, 500);
+  }
+
   function show(m, v) {
     const jump = !view || m !== machine || v.who !== view.who;
     if (m !== machine) {
@@ -150,6 +164,7 @@ export function createStage(canvas, marker) {
     suspect.powerMesh.material = v.mark === "power" ? HOT : suspect.powerPlain;
     markAt = v.mark === "usb" ? stick : v.mark ? suspect.anchors[v.mark] : null;
     marker.firstElementChild.textContent = v.markText || "";
+    blink(suspect.light, v.screen !== "off");
     paint();
     go(!jump);
     if (jump && !reduced.matches && v.usb === "in" && v.cam === "port") {

@@ -1,7 +1,8 @@
 // Procedural 3D models for the USB guide. 1 unit is about 10 cm. Every model faces +z.
 // A machine model returns { group, screen, anchors, setKeys }:
 //   anchors.port / power / key: Object3D whose local +x points out of the surface;
-//   cams: camera position and target per view, relative to the model.
+//   cams: camera position and target per view, relative to the model;
+//   light: the red lights of a ThinkPad, undefined on other machines.
 import * as THREE from "./vendor/three/three.min.js";
 import { RoundedBoxGeometry } from "./vendor/three/three.min.js";
 
@@ -95,7 +96,7 @@ function keyboard(parent, w, d, y, z, mac) {
   g.add(caps);
   const mark = anchor(g, 0, 0.05, 0);
   return {
-    mark,
+    mark, keys,
     setKeys(names) {
       for (const [n, m] of keys) m.material = names.includes(n) ? hot : plain;
       const target = keys.get(names[names.length - 1]);
@@ -156,8 +157,22 @@ function deskKeyboard(g, x, mac) {
   return kb;
 }
 
+// The red pointing stick between G, H and B, its three buttons, and a red light on the lid and on the palm rest.
+function trackPoint(g, lid, kb) {
+  const RED = 0xe2231a;
+  const [G, H, B] = ["G", "H", "B"].map((k) => kb.keys.get(k).position);
+  add(kb.mark.parent, new THREE.CylinderGeometry(0.036, 0.042, 0.06, 20), mat(RED, 0.8, 0), (G.x + H.x) / 2, 0.035, (G.z + B.z) / 2);
+  for (const x of [-0.42, 0, 0.42]) {
+    round(g, 0.4, 0.02, 0.1, mat(0x222831), x, 0.225, 0.335, 0.01);
+    if (x) block(g, 0.3, 0.004, 0.014, mat(RED), x, 0.236, 0.3);
+  }
+  const lights = [[g, 1.72, 0.225, 1.08], [lid, -1.05, 1.3, -0.083]].map(([parent, ...at]) =>
+    add(parent, new THREE.SphereGeometry(0.022, 14, 10), new THREE.MeshBasicMaterial({ color: 0xff2a1f }), ...at));
+  return { set visible(on) { for (const l of lights) l.visible = on; } };
+}
+
 // ---------- machines ----------
-function laptop(name, mac) {
+function laptop(name, mac, thinkpad) {
   const g = new THREE.Group();
   const shell = () => (mac ? mat(0xb9c0c8, 0.35, 0.75) : DARK());
   round(g, 3.6, 0.2, 2.5, shell(), 0, 0.12, 0, 0.07);
@@ -171,9 +186,10 @@ function laptop(name, mac) {
   block(lid, 3.5, 2.3, 0.01, BLACK(), 0, 1.22, 0.003);
   const screen = screenPanel(lid, 3.36, 2.1, 0, 1.24, 0.012);
   label(lid, name, 1.8, 0.3, mac ? "#5b626a" : "#aeb9c6", 0, 1.3, -0.084, [0, Math.PI, 0]);
+  label(g, name, 0.8, 0.12, mac ? "#5b626a" : "#aeb9c6", 1.25, 0.224, 1.08, [-Math.PI / 2, 0, 0]);
   const power = round(g, 0.2, 0.02, 0.1, mat(0x9aa6b4), 1.5, 0.228, -1.11, 0.01);
   return {
-    group: g, screen, setKeys: kb.setKeys, powerMesh: power,
+    group: g, screen, setKeys: kb.setKeys, powerMesh: power, light: thinkpad ? trackPoint(g, lid, kb) : undefined,
     anchors: { port: usbPort(g, -1.8, 0.12, -0.35, Math.PI, true), key: kb.mark, power: anchor(g, 1.5, 0.25, -1.11) },
     cams: {
       front: [[-3.6, 3.3, 6.2], [0, 0.95, -0.2]], screen: [[0, 2.2, 3.9], [0, 1.35, -1.4]],
@@ -191,19 +207,21 @@ function tablet(name) {
   slab.position.set(0, 0.05, -0.25);
   slab.rotation.x = -0.38;
   g.add(slab);
-  round(slab, 3.1, 2.12, 0.11, shell(), 0, 1.06, -0.055, 0.04);
+  round(slab, 3.1, 2.12, 0.14, shell(), 0, 1.06, -0.07, 0.04);
   block(slab, 3.02, 2.04, 0.01, BLACK(), 0, 1.06, 0.002);
   const screen = screenPanel(slab, 2.8, 1.75, 0, 1.06, 0.011);
-  label(slab, name, 1.6, 0.2, "#4b545f", 0, 1.4, -0.113, [0, Math.PI, 0]);
-  const leg = round(g, 2.6, 1.3, 0.05, shell(), 0, 0.55, -1.25, 0.02);
+  label(slab, name, 1.6, 0.2, "#4b545f", 0, 1.4, -0.143, [0, Math.PI, 0]);
+  const leg = round(g, 2.6, 1.3, 0.05, shell(), 0, 0.55, -1.14, 0.02);
   leg.rotation.x = 0.55;
   const power = round(slab, 0.22, 0.04, 0.05, mat(0x5f6873), -1.2, 2.13, -0.055, 0.015);
   const volume = [-0.62, -0.36].map((x) => round(slab, 0.22, 0.05, 0.06, mat(0x5f6873), x, 2.135, -0.055, 0.015));
   const plain = volume[0].material, hot = GLOW();
+  const port = usbPort(slab, 1.55, 1.3, -0.07, 0, true);
+  port.rotation.x = -Math.PI / 2; // the socket lies along the thin edge
   return {
     group: g, screen, powerMesh: power,
     setKeys(names) { volume[0].material = names.includes("Volume down") ? hot : plain; },
-    anchors: { port: usbPort(slab, 1.55, 1.3, -0.055, 0, true), key: anchor(slab, -0.62, 2.2, -0.055), power: anchor(slab, -1.2, 2.18, -0.055) },
+    anchors: { port, key: anchor(slab, -0.62, 2.2, -0.055), power: anchor(slab, -1.2, 2.18, -0.055) },
     cams: {
       front: [[-3.2, 3.0, 5.8], [0, 0.95, 0]], screen: [[0, 2.0, 3.9], [0, 1.0, -0.6]],
       keys: [[-1.4, 3.6, 2.6], [-0.35, 1.45, -0.7]], power: [[-2.2, 3.5, 2.3], [-0.6, 1.6, -0.9]],
@@ -326,7 +344,7 @@ function aio(name, mac) {
 export function buildMachine(m) {
   const name = m.generic ? (m.form === "aio" ? "ALL-IN-ONE" : m.group === "board" ? "MOTHERBOARD" : "PC") : m.name.split(/[,/(]| and | (?=IdeaPad)/)[0].trim();
   switch (m.form) {
-    case "laptop": return laptop(name, false);
+    case "laptop": return laptop(name, false, m.id === "thinkpad");
     case "macbook": return laptop("MacBook", true);
     case "tablet": return tablet("Surface");
     case "tower": return tower(name, m.group === "board");
