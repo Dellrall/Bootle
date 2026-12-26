@@ -322,7 +322,7 @@ def build_docs_html(out_dir, version):
       <div class="app-sub">Auto-generated from README, SETUP, FAQ &amp; man pages on every build</div>
     </div>
     <div class="topbar-right">
-      <a href="index.html" class="btn btn-primary-outline">Launch WebAssembly Demo</a>
+      <a href="demo.html" class="btn btn-primary-outline">Launch WebAssembly Demo</a>
       <a href="guide.html" class="btn">3D USB Guide</a>
       <a href="https://github.com/Dellrall/Bootle/releases/latest" target="_blank" rel="noopener" class="btn">Download Live ISO</a>
       <a href="https://github.com/Dellrall/Bootle" target="_blank" rel="noopener" class="btn">GitHub</a>
@@ -355,7 +355,7 @@ def build_docs_html(out_dir, version):
 
       <section id="web-vs-usb" class="doc-section">
         <h2>Live USB vs. WebAssembly Demo</h2>
-        <p>The <a href="index.html">WebAssembly demo</a> compiles Bootle's real C11 parsers with Emscripten and executes them 100% locally in your browser's memory (<code>MEMFS</code>). Hardware and kernel-level features that browsers cannot access are intentionally stripped from the web build:</p>
+        <p>The <a href="demo.html">WebAssembly demo</a> compiles Bootle's real C11 parsers with Emscripten and executes them 100% locally in your browser's memory (<code>MEMFS</code>). Hardware and kernel-level features that browsers cannot access are intentionally stripped from the web build:</p>
         <table>
           <thead><tr><th>Capability</th><th>WebAssembly Demo</th><th>Bootle Live USB ISO</th></tr></thead>
           <tbody>
@@ -423,7 +423,7 @@ def build_docs_html(out_dir, version):
 
 
 def copy_static(out_dir):
-    for fn in ("index.html", "style.css", "app.js", "tui.js", "guide.html", "guide.css", "guide.js",
+    for fn in ("index.html", "home.css", "home-hero.webp", "demo.html", "style.css", "app.js", "tui.js", "guide.html", "guide.css", "guide.js",
                "guide-data.js", "guide-models.js", "guide-scene.js", "guide-screens.js"):
         shutil.copy2(os.path.join(REPO_ROOT, "web", fn), os.path.join(out_dir, fn))
     shutil.copytree(os.path.join(REPO_ROOT, "web", "vendor"), os.path.join(out_dir, "vendor"), dirs_exist_ok=True)

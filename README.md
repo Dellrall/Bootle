@@ -1,7 +1,7 @@
 # Bootle
 
 [![CI](https://github.com/Dellrall/Bootle/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Dellrall/Bootle/actions/workflows/ci.yml)
-[![Web Demo](https://img.shields.io/badge/demo-WebAssembly%20Live-2ea043.svg)](https://dellrall.github.io/Bootle/)
+[![Web Demo](https://img.shields.io/badge/demo-WebAssembly%20Live-2ea043.svg)](https://dellrall.github.io/Bootle/demo.html)
 [![Docs](https://img.shields.io/badge/docs-online-58a6ff.svg)](https://dellrall.github.io/Bootle/docs.html)
 [![Version](https://img.shields.io/github/v/tag/Dellrall/Bootle?label=version&include_prereleases)](CHANGELOG.md)
 [![Standard](https://img.shields.io/badge/C-11-blue.svg)](https://en.wikipedia.org/wiki/C11_(C_standard_revision))
@@ -19,7 +19,7 @@
 | :---: | :---: |
 | ![Bootle GTK 3 Graphical Interface](docs/screenshots/bootle-gui.png) | ![Bootle Console TUI](docs/screenshots/bootle-tui.png) |
 
-Try the compiled C11 engines directly in your browser with the **[Live WebAssembly Demo](https://dellrall.github.io/Bootle/)**. The **[3D USB Guide](https://dellrall.github.io/Bootle/guide.html)** shows how to prepare the stick and start it on your make of laptop, desktop or motherboard.
+New to Bootle? The **[main page](https://dellrall.github.io/Bootle/)** explains what it does with a short example. Try the compiled C11 engines directly in your browser with the **[Live WebAssembly Demo](https://dellrall.github.io/Bootle/demo.html)**. The **[3D USB Guide](https://dellrall.github.io/Bootle/guide.html)** shows how to prepare the stick and start it on your make of laptop, desktop or motherboard.
 
 ---
 

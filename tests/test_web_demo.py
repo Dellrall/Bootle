@@ -33,10 +33,10 @@ class WebDemoTests(unittest.TestCase):
             self.assertIn("LKM_UNSIGNED", docs)
             self.assertIn("--inspect-file", docs)
 
-    def test_guide_files_are_bundled(self):
+    def test_linked_files_are_bundled(self):
         with tempfile.TemporaryDirectory() as out:
             subprocess.run([sys.executable, BUILD_SCRIPT, "--docs-only", "--out", out], check=True, capture_output=True, timeout=30)
-            todo, seen = ["guide.html"], set()
+            todo, seen = ["index.html"], set()
             while todo:
                 rel = todo.pop()
                 if rel in seen:
@@ -50,8 +50,8 @@ class WebDemoTests(unittest.TestCase):
                 pattern = (r'(?:href|src)="(?!https?:)([^"#]+)' if rel.endswith(".html") else r"""(?:from |import\()['"](\.[^'"]+)""")
                 refs = re.findall(pattern, text)
                 todo += [os.path.normpath(os.path.join(os.path.dirname(rel), r)) for r in set(refs)
-                         if r not in ("docs.html", "index.html")]
-            self.assertIn("vendor/three/three.min.js", seen)
+                         if r not in ("docs.html", "bootle_wasm.js")]
+            self.assertLessEqual({"demo.html", "home-hero.webp", "vendor/three/three.min.js"}, seen)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
     def test_guide_content(self):
@@ -73,7 +73,7 @@ console.log(JSON.stringify({ grub: GRUB_ENTRIES, ids: MACHINES.map((m) => m.id),
             self.assertNotRegex(page, r"undefined|\[object|null")
 
     def test_web_sources_exist(self):
-        for rel in ("web/index.html", "web/style.css", "web/app.js", "web/tui.js",
+        for rel in ("web/index.html", "web/demo.html", "web/style.css", "web/app.js", "web/tui.js",
                     "web/wasm/bootle_wasm.c", "web/wasm/wasm_stubs.c",
                     "scripts/test_web_wasm.js", ".github/workflows/web-demo.yml"):
             self.assertTrue(os.path.isfile(os.path.join(ROOT, rel)), f"missing {rel}")

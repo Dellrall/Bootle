@@ -247,5 +247,5 @@ export const STEPS = [
       "Click the red power button, or press <kbd>F10</kbd> then <kbd>P</kbd>. Bootle locks the report storage and powers off.",
       "Take the stick out. The machine then starts from its own disk again.",
       ...(m.setup ? ["If you changed a firmware setting, such as Secure Boot, change it back now."] : ["If you changed Startup Security Utility, change it back now."]),
-    ]) + tip('Try the scanner in your browser first: <a href="index.html">open the live demo</a>.') },
+    ]) + tip('Try the scanner in your browser first: <a href="demo.html">open the live demo</a>.') },
 ];

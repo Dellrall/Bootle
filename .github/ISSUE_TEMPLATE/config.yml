@@ -7,5 +7,5 @@ contact_links:
     url: https://dellrall.github.io/Bootle/docs.html
     about: Setup guide, FAQ, CLI flags, and all detection rule IDs.
   - name: Live WebAssembly Demo
-    url: https://dellrall.github.io/Bootle/
+    url: https://dellrall.github.io/Bootle/demo.html
     about: Try Bootle's C11 scan engines directly in your browser.
